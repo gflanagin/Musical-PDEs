@@ -12,7 +12,9 @@ python3 build.py          # inlines src/*.js into src/template.html -> index.htm
 open index.html           # or double-click; any recent desktop Chrome/Edge/Firefox/Safari
 ```
 
-Drop an audio file anywhere on the page (or click "Play the demo track"). Keys: Space play/pause,
+Drop an audio file anywhere on the page (or click "Play the demo track": if a `demo.mp3` sits next to
+`index.html` and the page is served over http, it plays that; otherwise a synthesized track. `demo.mp3`
+is git-ignored, so the song is never committed). Keys: Space play/pause,
 H hide panels, R reseed. Needs WebGL 2 with `EXT_color_buffer_float`.
 
 ## Layout

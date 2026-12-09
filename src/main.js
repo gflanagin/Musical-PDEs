@@ -416,7 +416,7 @@ function tex(w, h, ifmt, type, filter, data) {
   return t;
 }
 
-let P, state, velTex, vao;
+let P, state, velTex, vao, mfg = null;
 const chem = { s: null, cur: 0, n: NGS }, wave = { s: null, cur: 0, n: NW };
 const red = { t: null, f: null, buf: new Float32Array((NGS / 8) ** 2 * 4) };
 // GPU resources are (re)built here; also called after the browser restores a lost WebGL context
@@ -436,12 +436,14 @@ function initGL() {
     wave.s = [0, 1].map(() => { const t = tex(NW, NW, gl.RGBA32F, gl.FLOAT, gl.NEAREST); const f = gl.createFramebuffer();
       gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0); return { t, f }; });
     vao = gl.createVertexArray();
+    // crowd mode is optional: if it fails, Gray–Scott still runs and the mode selector says so
+    try { mfg = createMFGGPU(gl, { prog, tex, HEAD }); } catch (e) { console.error('crowd mode unavailable:', e); mfg = null; }
   } catch (e) { console.error(e); glOK = false; $('nogl').hidden = false; }
 }
 initGL();
 // if the GPU resets (driver timeout, too much load), the canvas goes black: rebuild instead of staying dead
 canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); glOK = false; sim.contextLost = (sim.contextLost || 0) + 1; });
-canvas.addEventListener('webglcontextrestored', () => { initGL(); WAVE.e0 = 40; reseed(); fluid.reset(); });
+canvas.addEventListener('webglcontextrestored', () => { initGL(); WAVE.e0 = 40; reseedAll(); });
 function bindTex(unit, t, loc) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform1i(loc, unit); }
 // run a full-screen pass reading `field` (uState) and writing its other buffer (or the screen)
 function pass(pr, setup, field = chem, toScreen = false) {
@@ -512,13 +514,13 @@ function reseed() {
 // ---------------------------------------------------------------------------
 const fluid = new SpectralFluid({ n: NFL, shells: SHELLS });
 const velData = new Float32Array(NFL * NFL * 4);
-const P0 = { stir: 3.0, flow: 2.0, rLo: 60, rHi: 600, pulse: true, flowPulse: true, stirHi: 3.0, flowHi: 3.0, waves: false, showWaves: true, beta: 1.0, alphaMax: 2.5, wspeed: 0.8, kap: 0.0025, zoom: 0.5, view: 0, audioFK: true, splats: true, guard: false, F: 0.0367, k: 0.0649 };
+const P0 = { stir: 3.0, flow: 2.0, rLo: 60, rHi: 600, pulse: true, flowPulse: true, stirHi: 3.0, flowHi: 3.0, waves: false, showWaves: true, beta: 1.0, mode: 'gs', mtau: 5, meps: 0.5, mon: 0.5, mcomp: false, mtopk: 2, mcap: false, mlam2: 0.005, mstretch: 1, mangle: 0, mpulse: true, mzoom: 1, mview: 0, alphaMax: 2.5, wspeed: 0.8, kap: 0.0025, zoom: 0.5, view: 0, audioFK: true, splats: true, guard: false, F: 0.0367, k: 0.0649 };
 const SHELL_W = SHELLS.map(() => 1);   // per-shell forcing weight (all equal)
 const WAVE = { amp: 12000, radius: 3, m2: 16, e0: 40, lam: 0.15 };   // source amplitude, radius (cells), mass², fixed energy scale (a full-strength crest ≈ e0)
 // pattern guard: watches the spatial contrast of b and steps in when the field goes uniform
 const guard = { stir: 1, dI: 0, target: 0.2, state: 'ok', acc: 0 };
 const prm = { ...P0 };
-const sim = { F: prm.F, k: prm.k, trail: [], kickEnv: 0, quiet: 0, splats: [], bMean: 0, bStd: 0.1, cover: 0.2, frame: 0, lastScramble: -1, tokens: 4, rdAcc: 0, t: 0, pulse: 0, srcPhase: 0, src: [0.5, 0.5], alpha: 0, gam: 3, sg: 0.2 };
+const sim = { F: prm.F, k: prm.k, trail: [], kickEnv: 0, quiet: 0, splats: [], bMean: 0, bStd: 0.1, cover: 0.2, frame: 0, lastScramble: -1, tokens: 4, rdAcc: 0, t: 0, pulse: 0, srcPhase: 0, src: [0.5, 0.5], alpha: 0, gam: 3, sg: 0.2, mD: [0, 0, 0, 0, 0, 0] };
 
 function addSplats(count, rmin, rmax, sign = 1) {
   for (let i = 0; i < count && sim.splats.length < 8; i++)
@@ -542,9 +544,34 @@ function guardStep(dt) {
   if (empty && guard.acc > 0.25) { guard.acc = 0; addSplats(2, 5, 9, 1); }
 }
 
+// ---- MFG mode: band envelopes → well depths D_b; kick pulse → speed ----
+const MFG_IDLE = [0, 0, 0.85, 0, 0, 0];   // no audio: low-mid clusters, so the page isn't blank
+function mfgStep(dt, live) {
+  if (live && feat.kick) sim.pulse = 1;
+  sim.pulse = ema(sim.pulse, 0, dt, clamp(1.5 * feat.kickTau, 0.08, 0.6));
+  sim.t += dt;
+  if (!glOK || !mfg) return;
+  Object.assign(MFG.opt, { stretch: prm.mstretch, angle: prm.mangle * Math.PI / 180, lam2: prm.mcap ? prm.mlam2 : 0, topK: prm.mcomp ? prm.mtopk : 6 });
+  mfgDepths(live ? feat.env : MFG_IDLE, prm.meps, sim.mD, prm.mon, MFG.opt.topK);
+  const tau = prm.mtau * (prm.mpulse ? lerp(1, 1.5, sim.pulse) : 1);
+  mfg.advance(tau * dt, sim.mD, dt);
+  const hue = 0.52 + 0.35 * feat.brightSlow + 0.08 * feat.loudSlow;
+  mfg.draw(canvas, { zoom: prm.mzoom, hue, flash: feat.flash, view: prm.mview });
+}
+function reseedAll() { reseed(); fluid.reset(); if (mfg && glOK) mfg.reseed(); }
+function setMode(m) {
+  prm.mode = m; document.body.classList.toggle('mfg', m === 'mfg');
+  $('sub').textContent = m === 'mfg'
+    ? 'A crowd that clusters at the scales of the loudest bands: each band rewards groups of its own size (myopic mean-field game).'
+    : 'Gray–Scott chemicals carried by a 2D Navier–Stokes flow. Audio bands force the flow; loudness and brightness set F and k.';
+  $('meth').textContent = m === 'mfg' ? 'Audio bands → cluster scales' : 'Audio bands → forced wavenumber shells';
+  if (m === 'mfg' && !mfg) $('sub').textContent = 'Crowd mode could not start on this GPU (details in the browser console).';
+}
+
 function step(dt) {
   const live = audio.playing || offline.on;
   feat.update(dt, live);
+  if (prm.mode === 'mfg') return mfgStep(dt, live);
 
   // ---- choose F, k ----
   let F, k;
@@ -657,6 +684,13 @@ const ui = {
     bind('beta', 'beta', (v) => v.toFixed(2)); bind('alphaMax', 'alphaMax', (v) => v.toFixed(2)); bind('wspeed', 'wspeed', (v) => v.toFixed(2));
     for (const id of ['pulse', 'waves', 'showWaves']) $(id).addEventListener('change', (e) => (prm[id] = e.target.checked)); bind('kap', 'kap', (v) => v.toFixed(4)); bind('zoom', 'zoom', (v) => v.toFixed(2) + '×');
     bind('fF', 'F', (v) => v.toFixed(4)); bind('fk', 'k', (v) => v.toFixed(4));
+    bind('mtau', 'mtau', (v) => v.toFixed(1) + '/s'); bind('meps', 'meps', (v) => v.toFixed(2)); bind('mon', 'mon', (v) => v.toFixed(2));
+    bind('mtopk', 'mtopk', (v) => String(v), (s) => parseInt(s, 10)); bind('mlam2', 'mlam2', (v) => v.toFixed(3));
+    bind('mstretch', 'mstretch', (v) => v.toFixed(2) + '×'); bind('mangle', 'mangle', (v) => v.toFixed(0) + '°');
+    for (const id of ['mcomp', 'mcap']) { $(id).addEventListener('change', (e) => (prm[id] = e.target.checked)); prm[id] = $(id).checked; } bind('mzoom', 'mzoom', (v) => v.toFixed(2) + '×');
+    $('mpulse').addEventListener('change', (e) => (prm.mpulse = e.target.checked)); prm.mpulse = $('mpulse').checked;
+    $('mview').addEventListener('change', (e) => (prm.mview = +e.target.value)); prm.mview = +$('mview').value;
+    $('mode-sel').addEventListener('change', (e) => setMode(e.target.value)); setMode($('mode-sel').value);
     $('view-sel').addEventListener('change', (e) => (prm.view = +e.target.value));
     $('audiofk').addEventListener('change', (e) => { prm.audioFK = e.target.checked; this.sync(); });
     $('splats').addEventListener('change', (e) => (prm.splats = e.target.checked));
@@ -669,7 +703,7 @@ const ui = {
     $('pick2').addEventListener('click', () => $('file').click());
     $('pick').addEventListener('click', () => $('file').click());
     $('play').addEventListener('click', togglePlay);
-    $('reseed').addEventListener('click', () => { reseed(); fluid.reset(); });
+    $('reseed').addEventListener('click', reseedAll);
     $('hide').addEventListener('click', () => toggleUI());
     $('seek').addEventListener('input', (e) => { if (!audio.buffer) return; const t = +e.target.value * audio.duration; audio.playing ? audio.play(t) : (audio.offset = t); });
     document.querySelectorAll('.preset').forEach((b) => b.addEventListener('click', () => {
@@ -681,7 +715,7 @@ const ui = {
       if (e.target.tagName === 'INPUT' && e.target.type !== 'range' && e.target.type !== 'checkbox') return;
       if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
       else if (e.key === 'h' || e.key === 'H') toggleUI();
-      else if (e.key === 'r' || e.key === 'R') { reseed(); fluid.reset(); }
+      else if (e.key === 'r' || e.key === 'R') reseedAll();
     });
     addEventListener('dragover', (e) => { e.preventDefault(); document.body.classList.add('drag'); });
     addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('drag'); });
@@ -700,6 +734,16 @@ const ui = {
   update(fps) {
     if (++this.frame % 3) return;
     for (let b = 0; b < 6; b++) this.meters[b].style.height = (100 * feat.env[b]).toFixed(0) + '%';
+    if (prm.mode === 'mfg') {
+      let on = 0; for (let b = 0; b < 6; b++) { const a = sim.mD[b] > MFG.T; on += a; this.meters[b].parentNode.classList.toggle('act', a); }
+      if (mfg) { const s = mfg.st;
+        $('mOn').textContent = on; $('mMax').textContent = s.mmax.toFixed(1); $('mRef').textContent = s.mref.toFixed(1);
+        $('mN').textContent = s.n; $('mDt').textContent = s.dt.toFixed(3); $('mSlow').textContent = s.slow > 1 ? (100 / s.slow).toFixed(0) + '%' : '100%'; }
+      $('fps').textContent = fps.toFixed(0) + ' fps'; $('dot').style.opacity = feat.flash > 0.05 ? 1 : 0.25;
+      if (audio.buffer) { $('seek').value = audio.time / audio.duration; $('time').textContent = fmtT(audio.time) + ' / ' + fmtT(audio.duration); }
+      return;
+    }
+    for (let b = 0; b < 6; b++) this.meters[b].parentNode.classList.remove('act');
     $('rF').textContent = sim.F.toFixed(4); $('rk').textContent = sim.k.toFixed(4);
     $('rd').textContent = (sim.k - ksn(sim.F) >= 0 ? '+' : '−') + Math.abs(sim.k - ksn(sim.F)).toFixed(4);
     $('ru').textContent = fluid.urms.toFixed(2); $('rw').textContent = (fluid.wrms || 0).toFixed(2);
@@ -747,18 +791,38 @@ async function loadFile(file) {
     start();
   } catch (e) { console.error(e); $('status').textContent = 'Could not decode that file. Try an mp3, wav, ogg or m4a.'; }
 }
-let demoBuf = null;
+// Optional local demo song: a demo.mp3 next to index.html (git-ignored, never committed) replaces the
+// synthesized track. Needs http(s); from file:// the fetch is skipped and the synth demo plays.
+const DEMO_FILE = 'demo.mp3', DEMO_NAME = 'Electrypnose – Awiwi (demo, loops)';
+let demoBuf = null, demoName = '';
+async function fetchDemoFile() {
+  if (location.protocol === 'file:') return null;
+  try {
+    const r = await fetch(DEMO_FILE);
+    if (!r.ok) return null;
+    return await audio.ctx.decodeAudioData(await r.arrayBuffer());
+  } catch (e) { return null; }
+}
 async function loadDemo() {
   try {
-    await audio.init(); $('status').textContent = 'Synthesizing demo track…';
-    demoBuf = demoBuf || await makeDemo(audio.ctx.sampleRate);
-    audio.pause(); audio.buffer = demoBuf; audio.loop = true; audio.name = 'Demo track (intro · groove · breakdown · drop, loops)'; audio.offset = 0;
+    await audio.init();
+    if (!demoBuf) {
+      $('status').textContent = 'Loading demo track…';
+      demoBuf = await fetchDemoFile();
+      demoName = DEMO_NAME;
+      if (!demoBuf) {
+        $('status').textContent = 'Synthesizing demo track…';
+        demoBuf = await makeDemo(audio.ctx.sampleRate);
+        demoName = 'Demo track (intro · groove · breakdown · drop, loops)';
+      }
+    }
+    audio.pause(); audio.buffer = demoBuf; audio.loop = true; audio.name = demoName; audio.offset = 0;
     start();
   } catch (e) { console.error(e); $('status').textContent = 'Audio is not available in this browser.'; }
 }
 function start() {
   $('status').textContent = ''; $('intro').hidden = true;
-  reseed(); fluid.reset(); feat.resetStats(); feat.bMin = 1; feat.bMax = 0; feat.brightMed = 0.3;
+  reseedAll(); feat.resetStats(); feat.bMin = 1; feat.bMax = 0; feat.brightMed = 0.3;
   audio.play(0); ui.sync();
 }
 async function togglePlay() {
@@ -785,13 +849,28 @@ function loop(now) {
   requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);
-window.__viz = { feat, sim, fluid, audio, prm, loadDemo, MAP, offline, guard, COVER, WAVE,
+window.__viz = { feat, sim, fluid, audio, prm, loadDemo, MAP, offline, guard, COVER, WAVE, MFG, mfgDepths, setMode, get mfg() { return mfg; },
+  // GPU step vs the float64 CPU reference (MFGRef) from the same field: max |Δm| / max m after `steps`
+  mfgCompare(steps = 30, dt = 0.01, opt = {}) {
+    const N = mfg.N, keep = prm.mode, keepOpt = { ...MFG.opt }; prm.mode = 'gs';   // keep the frame loop off the MFG state
+    Object.assign(MFG.opt, { stretch: 1, angle: 0, lam2: 0, topK: 6 }, opt);
+    let seed = 11; const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296 - 0.5);
+    const m0 = new Float32Array(N * N);
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const X = 2 * Math.PI * x / N, Y = 2 * Math.PI * y / N;
+      m0[y * N + x] = 1 + 0.6 * Math.cos(5 * X) * Math.cos(3 * Y) + 0.3 * Math.sin(10 * X + 2 * Y) + 0.05 * rnd(); }
+    const D = mfgDepths([0, 0, 1, 0, 1, 0], 0.5), ref = new MFGRef(N, FFT2D);
+    ref.D = D.slice(); ref.setField(Float64Array.from(m0)); mfg.st.D = D.slice(); mfg.upload(m0);
+    const err = () => { const r = mfg.read(); let e = 0, mm = 0; for (let i = 0; i < N * N; i++) { e = Math.max(e, Math.abs(r.m[i] - ref.m[i])); mm = Math.max(mm, ref.m[i]); } return e / mm; };
+    const out = { upload: err() };
+    for (let s = 0; s < steps; s++) { let mx = 0; for (const q of ref.m) mx = Math.max(mx, q); mfg.st.A = mfgStab(mx); mfg.step(dt); ref.step(dt); }
+    out['step' + steps] = err(); mfg.reseed(); Object.assign(MFG.opt, keepOpt); prm.mode = keep; return out;
+  },
   waveStats() { gl.bindFramebuffer(gl.FRAMEBUFFER, wave.s[wave.cur].f); const b = new Float32Array(NW * NW * 4); gl.readPixels(0, 0, NW, NW, gl.RGBA, gl.FLOAT, b);
     let mx = 0, mp = 0; for (let i = 0; i < NW * NW; i++) { mx = Math.max(mx, b[4 * i + 2]); mp = Math.max(mp, Math.abs(b[4 * i])); } return { emax: mx, phimax: mp }; },
   async runOffline(b64) {
     await audio.init(); const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
     const buf = await audio.ctx.decodeAudioData(bin.buffer);
-    $('intro').hidden = true; reseed(); fluid.reset(); feat.resetStats();
+    $('intro').hidden = true; reseedAll(); feat.resetStats();
     offline.buf = buf; offline.t = 0; offline.on = true; return buf.duration;
   }, get cpu() { return cpuMs; } };
 }

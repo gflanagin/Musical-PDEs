@@ -734,6 +734,135 @@ reaction. The frame length is $\le50\,$ms, which is short compared with every au
 constant except the fastest attacks.
 
 %===============================================================================================
+\section{Crowd mode: a myopic mean-field game}\label{sec:mfg}
+%===============================================================================================
+
+A second mode replaces the flow and the chemistry by a crowd density $m(\bx,t)\ge0$ on
+$\T^2=[0,2\pi)^2$ with $\bar m = 1$. In a mean-field game each agent minimizes
+$\int \tfrac12|\dot\bX|^2 + W(\bX,m)\,dt$, which couples a backward Hamilton--Jacobi--Bellman equation
+to a forward Fokker--Planck equation. In the myopic limit the agents only descend the current
+potential, and the system reduces to a single aggregation--diffusion equation. A song file would allow
+the full, anticipating game; that is left for an offline mode.
+
+\subsection{Equations}
+\begin{equation}\label{eq:mfg}
+  \partial_t m = \nabla\cdot\bigl(m\,\nabla(\mathcal M * W)\bigr),\qquad
+  W = \nu\log m + \lambda m + K(t) * m,
+\end{equation}
+\begin{equation}\label{eq:mfgK}
+  \widehat K(\bk,t) = -\max_{0\le b\le5} D_b(t)\,\exp\Bigl(-\frac{(|\bk|-k_b)^2}{2s_b^2}\Bigr),\qquad
+  \widehat{\mathcal M}(\bk) = \Bigl(\frac{5}{\clamp(|\bk|,2,20)}\Bigr)^{2},
+\end{equation}
+with $k_b = 2,3,5,7,10,14$ (the fluid's shells), $s_b = 0.35k_b$ for $b=0,1$ and $0.15k_b$ otherwise,
+$\nu = 0.01$, $\lambda = 0.1$. The congestion term $\lambda m$ keeps clusters from collapsing; each well of
+$\widehat K$ rewards density modulations at the scale $2\pi/k_b$. The kernel $K$ is not a positive-definite
+interaction, so the energy is not convex; this does not matter for the myopic flow. The wells are
+combined with a maximum, not a sum: with a sum, loud neighbouring bands (whose wells overlap) stacked into one deep
+broadband well, and with all six bands loud the crowd collapsed to points ($\max m\approx300$).
+
+\subsection{Linear theory}
+About $m\equiv1$,
+\begin{equation}\label{eq:mfgsigma}
+  \sigma(\bk) = -|\bk|^2\,\widehat{\mathcal M}(\bk)\,\bigl(T + \widehat K(\bk)\bigr),\qquad T = \nu + \lambda,
+\end{equation}
+so band $b$ alone clusters iff $D_b > T$, at wavenumber $k_b$. Without $\mathcal M$ the factor $|\bk|^2$ makes
+the $k=14$ band form $49\times$ faster than the $k=2$ band at the same relative depth $D_b/T$; equalizing
+the rates instead makes the bass wells deep and the bass clusters about $3\times$ denser. The mobility
+$\widehat{\mathcal M}\propto|\bk|^{-2}$ on the shells removes the factor, so the formation time depends only on
+$D_b/T$. A positive mobility does not change the fixed points of \eqref{eq:mfg} (they satisfy
+$W = \text{const}$), so cluster shape and contrast still depend only on $D_b/T$. The clip keeps $k<2$ from
+dominating the CFL limit and keeps ordinary diffusion at the grid scale.
+
+\subsection{Audio map}
+With the band envelopes $\varepsilon_b$ (\S\ref{sec:bands}), the threshold $a_{\mathrm{on}} = 0.5$ (slider $0.2$--$0.8$) and the ``pull'' $\epsilon_{\max}$
+(default $0.5$),
+\begin{equation}\label{eq:mfgdepth}
+  D_b = T\min\bigl(\varepsilon_b/a_{\mathrm{on}},1\bigr) + \epsilon_{\max}T\,\frac{\pos{\varepsilon_b-a_{\mathrm{on}}}}{1-a_{\mathrm{on}}}.
+\end{equation}
+A silent band contributes nothing, a band reaches threshold at $\varepsilon_b = a_{\mathrm{on}}$, and a full
+envelope gives $D_b = (1+\epsilon_{\max})T$. (A first version used $\max(0,\,T+\dots)$, which gave silent bands
+$D_b\approx0.83T$; the overlapping low wells then summed past threshold and the crowd collapsed.) The envelopes
+have a median of about $0.6$--$0.7$ on real material, so $a_{\mathrm{on}}=0.5$ means a band pulls only when it is above
+its usual level. Simulated time runs at $\tau$ units per second (default 5, slider 1--12),
+multiplied by $1+0.5\Pi$ with the kick pulse $\Pi$ of \S\ref{sec:pulse} when the kick pulse is on. Without audio,
+$\varepsilon = (0,0,0.85,0,0,0)$.
+
+\subsection{Options}\label{sec:mfgopt}
+Three optional terms, off or neutral by default.
+
+\emph{Anisotropic distance.} Distances along a direction $\mathbf e_\theta$ count $s$ times longer:
+$|\bx|_G^2 = s^2(\bx\cdot\mathbf e_\theta)^2 + (\bx\cdot\mathbf e_\theta^\perp)^2$, i.e.\ $|\bx|_G = |A\bx|$ with
+$A = s\,\mathbf e_\theta\mathbf e_\theta^{\mathsf T} + \mathbf e_\theta^\perp\mathbf e_\theta^{\perp\mathsf T}$. The kernel
+becomes $K_G(\bx) = K_0(|A\bx|)$, where $K_0$ is the radial kernel of \eqref{eq:mfgK}, so
+\[
+  \widehat{K_G}(\bk) = \widehat{K_0}\bigl(|A^{-\mathsf T}\bk|\bigr),\qquad
+  |A^{-\mathsf T}\bk|^2 = (\bk\cdot\mathbf e_\theta)^2/s^2 + (\bk\cdot\mathbf e_\theta^\perp)^2
+\]
+(the Jacobian $1/\det A$ is absorbed into $D_b$). On the torus this is exact for a constant metric: no geodesics
+enter, because the convolution only sees $\widehat K$ on the lattice. Only $K$ is distorted; congestion, diffusion and the
+mobility stay isotropic, so the threshold $D_b>T$ is unchanged and band $b$ clusters on the ellipse
+$|A^{-\mathsf T}\bk| = k_b$: clusters are $s$ times narrower along $\mathbf e_\theta$. Sliders: $s\in[0.5,2]$, $\theta\in[0^\circ,180^\circ]$.
+
+\emph{Peak cap.} $W \mathrel{+}= \lambda_2\,\pos{m-1}^2$. It vanishes to second order at $\bar m = 1$, so the linear theory
+\eqref{eq:mfgsigma} and the band thresholds are unchanged, but it penalizes the nested peaks that form when several scales
+are active (each active scale concentrates mass inside the clusters of the next larger one). The pressure
+$q = \lambda_2\pos{m-1}^2$ is computed in the drift pass and transformed together with $r$ as $r + iq$; the solve splits the two
+real spectra by Hermitian symmetry, $\widehat r(\bk) = \tfrac12\bigl(Z(\bk)+\overline{Z(-\bk)}\bigr)$,
+$\widehat q(\bk) = \tfrac1{2i}\bigl(Z(\bk)-\overline{Z(-\bk)}\bigr)$, and sets
+$\widehat V' = \widehat{\mathcal M}\bigl((\lambda+\widehat K)\widehat m' + \widehat q\bigr)$, so the cap costs no extra FFT. The
+stabilization constant becomes $A = \lambda\max m + 2\lambda_2\max m\,\pos{\max m-1}$, a bound on $m\,\partial_m(\lambda m + \lambda_2\pos{m-1}^2)$.
+Default $\lambda_2 = 0.005$ (slider $0.001$--$0.03$).
+
+\emph{Band competition.} Only the $K_{\mathrm{top}}$ bands with the largest envelopes keep the depth \eqref{eq:mfgdepth};
+the others are capped at $0.9T$ (present, but subcritical). $K_{\mathrm{top}}\in\{1,2,3\}$, default 2.
+
+\subsection{Discretization}
+$N=256$, $h = 2\pi/N$, cell averages $m_{ij}$. One step of size $\Delta t$:
+\begin{enumerate}[leftmargin=*]
+  \item \emph{Drift.} Face velocities $u_{i+1/2,j} = -(V_{i+1,j}-V_{ij})/h$, clamped to $|u|\le 0.5h/\Delta t$,
+    upwind fluxes $F = \pos{m_{\mathrm{up}}}u$ (a slightly negative cell exports nothing), and $r = m - \Delta t\,(\delta_xF+\delta_yF)/h$.
+  \item \emph{Implicit solve per mode.} With the 5-point symbol
+    $\Lambda(\bk) = -\tfrac{4}{h^2}\bigl(\sin^2\tfrac{k_xh}{2}+\sin^2\tfrac{k_yh}{2}\bigr)$ and $A = \lambda\max m$,
+    \[
+      \widehat m' = \frac{\widehat r - \Delta t\,A\,\widehat{\mathcal M}\Lambda\,\widehat m}{1-\Delta t\,(\nu+A)\,\widehat{\mathcal M}\Lambda},\qquad
+      \widehat m'(\mathbf 0) = N^2,\qquad
+      \widehat V' = \widehat{\mathcal M}\,(\lambda+\widehat K)\,\widehat m'.
+    \]
+    The $A$ terms stabilize the explicit congestion flux; the diffusion $\nu$ enters linearized, as $\nu\widehat{\mathcal M}\Lambda$.
+    The scheme keeps the fixed points of the semi-discrete equation, mass is exact, and the transient is first order.
+  \item \emph{Back to space.} One inverse FFT of $Z = \widehat m' + i\,\widehat V'$ returns $m'$ as its real part and
+    $V'$ as its imaginary part, because both spectra are Hermitian.
+\end{enumerate}
+Per step that is two complex FFTs (radix-2 Stockham, $2\log_2N = 16$ passes each) plus two pointwise passes.
+$\widehat K$, $\widehat{\mathcal M}$ and $\Lambda$ are evaluated in the shader from uniforms, so $K(t)$ can change at every step.
+The step size is
+\[
+  \Delta t = \min\Bigl(\frac{0.3\,h}{1.3\,u_{\max}},\ \frac{0.2}{\max_b k_b^2\widehat{\mathcal M}(k_b)D_b}\Bigr),
+\]
+where $u_{\max}$ and $\max m$ come from a $8\times8$ block reduction read back every 4 frames. There are at most 16 substeps per
+frame; beyond that the crowd runs slow (time dilation, as in \S\ref{sec:cfl}). The velocity clamp in step 1 only matters
+when the read-back estimate is stale. A non-finite reduction, or $\max m>10^4$, reseeds $m = 1+\mathcal U(-\sqrt3,\sqrt3)\cdot10^{-3}$.
+
+\subsection{Checks}
+A float64 CPU port of the same step (\texttt{tests/mfg\_test.js}) reproduces \eqref{eq:mfgsigma} to $<5\cdot10^{-3}$ relative
+(first-order in $\Delta t$) for $k = 2,\dots,20$. A single band at a full envelope clusters at $k_b$ with $\max m\approx7$--$9$,
+mass error $\sim10^{-15}$ and $\min m>0$, and a subcritical band decays. The shader's FFT index and twiddle map, emulated in
+float32, matches the reference FFT to $2\cdot10^{-7}$. In the browser (WebGL2, Intel Iris Xe) the GPU step matches the CPU port
+to $2\cdot10^{-5}$ relative after the transform round trip and $2.5\cdot10^{-4}$ after 30 nonlinear steps (float32), and the
+mode holds 60 fps at the 16-substep cap. With the options the CPU port also reproduces \eqref{eq:mfgsigma} with
+$\widehat K(|A^{-\mathsf T}\bk|)$ for oblique modes ($s=1.6$, $\theta=30^\circ$; $<3\cdot10^{-3}$), a single band with $s=1.6$
+peaks on the ellipse, and with all six bands at a full envelope ($t=12$, $N=128$) $\max m$ is $140$ without the cap,
+$19$ with $\lambda_2=0.003$ and $7.5$ with $\lambda_2 = 0.01$. On the GPU, a drop with all six bands loud ($D_b\approx1.3$--$1.45T$,
+$\tau=5$, 6\,s) gives $\max m\approx190$, $\min m\approx-12$ and $9\times$ time dilation without options; $\max m\approx9$,
+$\min m>0$ and no dilation with $\lambda_2=0.005$; and $\max m\approx42$ with competition alone (the sub and bass wells nest). The numpy prototype (\texttt{tests/mfg\_proto.py}) adds the band-balance,
+multi-band (clusters of clusters) and band-switching experiments.
+
+\subsection{Rendering}
+Tone $c = \log(1+m)/\log(1+m_{\mathrm{ref}})$, with $m_{\mathrm{ref}}\ge4$ tracking $1.15\times$ the 97th percentile of the
+block maxima ($1\s$ log-EMA). Shading and palette are as in Appendix~\ref{app:render} with normal from $\nabla c$ (gain 6) and
+coverage $\sstep(0.08,0.45,c)$. The optional second view tints the background by $\tanh(-4V)$.
+
+%===============================================================================================
 \section{Implementation remarks}
 %===============================================================================================
 
@@ -800,6 +929,18 @@ $m^2$ & 16 & Klein--Gordon mass \\
 $A_S,\ r_S$ & $12000,\ 3$ cells & source amplitude, radius \\
 $\beta,\ e_0$ & $1,\ 40$ & wave$\to$reaction gain, energy scale \\
 wave CFL & $c_{\max}\Delta t_w\le0.5$ & (stability limit $\approx0.707$) \\
+\midrule
+\multicolumn{3}{@{}l}{\emph{Crowd (MFG) mode}}\\
+$N$, domain & $256$, $[0,2\pi)^2$, $\bar m=1$ & \\
+$\nu,\ \lambda,\ T$ & $0.01,\ 0.1,\ 0.11$ & diffusion, congestion, threshold \\
+$k_b,\ s_b/k_b$ & $2,3,5,7,10,14$; $0.35,0.35,0.15,\dots$ & wells (combined by max) \\
+$\widehat{\mathcal M}$ & $(5/\clamp(|\bk|,2,20))^2$ & mobility \\
+$a_{\mathrm{on}},\ \epsilon_{\max}$ & $0.5,\ 0.5$ & onset envelope, pull \
+$s,\ \theta$ & $1,\ 0$ (option) & anisotropic distance \
+$\lambda_2$ & $0.005$ (option, off) & peak cap \
+$K_{\mathrm{top}}$, losers & $2$ (option, off); $0.9T$ & band competition \\
+$\tau$ & $5$/s ($\times1.5$ at full kick pulse) & sim time per second \\
+CFL, clamp, growth cap & $0.3,\ 0.5,\ 0.2$ & substeps $\le16$ \\
 \midrule
 \multicolumn{3}{@{}l}{\emph{Audio}}\\
 FFT & 2048, Blackman & per frame, no smoothing \\
