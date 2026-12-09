@@ -1,4 +1,4 @@
-% Stirred Turing Patterns -- full mathematical description of the model.
+% Musical PDEs -- full mathematical description of the model.
 % Kept in sync with src/fluid.js and src/main.js (Dec 2026). See docs/DESIGN.md for the
 % history of each choice; this file states what the code computes.
 \documentclass[11pt]{article}
@@ -32,7 +32,7 @@
 \theoremstyle{remark}
 \newtheorem*{remark}{Remark}
 
-\title{Stirred Turing Patterns:\\ the mathematical model}
+\title{Musical PDEs:\\ the mathematical model}
 \author{}
 \date{December 2026}
 
@@ -651,10 +651,17 @@ exactly what \eqref{eq:fk} says. If $C<0.02$, two seeds with $r\sim\mathcal U[5,
 \subsection{Flow forcing amplitudes}\label{sec:amps}
 
 \[
-  A_b(t) = \varepsilon_b(t)^{3/2}\ \ (\text{idle: } A = (0.3,0.25,0.15,0.08,0.05,0.05)),\qquad
-  A_0\leftarrow A_0+K(t),\qquad A_1\leftarrow A_1+0.6\,K(t).
+  r_b(t) = g_b\,\varepsilon_b(t)^{3/2}\ \ (\text{idle: } \varepsilon^{3/2}\to(0.3,0.25,0.15,0.08,0.05,0.05)),\qquad
+  A_b = \chi_b(t)\,r_b,\qquad
+  A_0\leftarrow A_0+g_0K(t),\qquad A_1\leftarrow A_1+0.6\,g_1K(t).
 \]
-The exponent $3/2$ expands the top of the envelope range. The kick envelope $K$ takes
+The exponent $3/2$ expands the top of the envelope range. The per-band gains $g_b\in[0,3]$ (default $1$)
+are the ``forcing gain per band'' sliders. The gate $\chi_b$ is $1$ unless ``only the strongest bands'' is
+on; then the $N\in\{1,\dots,5\}$ bands (default $N=2$) with the largest $r_b(1+0.15\,[\chi_b>\tfrac12])$ get
+target $1$ and the rest target $0$, and $\chi_b\ema{0.1\s}\text{target}$. The $15\%$ bonus for bands that
+are already on is a hysteresis so that two nearly equal bands don't trade places every frame. Ranking uses
+$g_b\varepsilon_b^{3/2}$, so a band with gain $0$ is never picked. The kick boost is scaled by $g_0,g_1$
+but not gated. The kick envelope $K$ takes
 $K\leftarrow\max\bigl(K,\ 0.5\min(1.5,\kappa_K)\bigr)$ on each kick and then $K\ema{0.18\s}0$ every
 frame. Taking the maximum instead of the sum keeps fast kick rolls from piling up.
 
@@ -783,7 +790,7 @@ A silent band contributes nothing, a band reaches threshold at $\varepsilon_b = 
 envelope gives $D_b = (1+\epsilon_{\max})T$. (A first version used $\max(0,\,T+\dots)$, which gave silent bands
 $D_b\approx0.83T$; the overlapping low wells then summed past threshold and the crowd collapsed.) The envelopes
 have a median of about $0.6$--$0.7$ on real material, so $a_{\mathrm{on}}=0.5$ means a band pulls only when it is above
-its usual level. Simulated time runs at $\tau$ units per second (default 5, slider 1--12),
+its usual level. Simulated time runs at $\tau$ units per second (default 7, slider 1--12; 5 until 2026-12-09),
 multiplied by $1+0.5\Pi$ with the kick pulse $\Pi$ of \S\ref{sec:pulse} when the kick pulse is on. Without audio,
 $\varepsilon = (0,0,0.85,0,0,0)$.
 
@@ -813,7 +820,7 @@ $\widehat V' = \widehat{\mathcal M}\bigl((\lambda+\widehat K)\widehat m' + \wide
 stabilization constant becomes $A = \lambda\max m + 2\lambda_2\max m\,\pos{\max m-1}$, a bound on $m\,\partial_m(\lambda m + \lambda_2\pos{m-1}^2)$.
 Default $\lambda_2 = 0.005$ (slider $0.001$--$0.03$).
 
-\emph{Band competition.} Only the $K_{\mathrm{top}}$ bands with the largest envelopes keep the depth \eqref{eq:mfgdepth};
+\emph{Band competition} (UI: ``Only the strongest bands'', on by default). Only the $K_{\mathrm{top}}$ bands with the largest envelopes keep the depth \eqref{eq:mfgdepth};
 the others are capped at $0.9T$ (present, but subcritical). $K_{\mathrm{top}}\in\{1,2,3\}$, default 2.
 
 \subsection{Discretization}
@@ -887,7 +894,9 @@ Lambert lighting plus a Phong lobe with exponent 28, and a cosine palette
 \[
   \mathrm{pal}(x) = \tfrac12 + \tfrac12\cos\bigl(2\pi(x + (0,0.12,0.25) + h)\bigr),\qquad h = 0.52 + 0.35\,\mathcal B + 0.08\,\mathcal L_{\mathrm{slow}},
 \]
-evaluated at $x = 0.15+0.7\chi$. The vorticity tints the background red or blue through $\tanh(0.35\,\omega)$. Wavefronts
+evaluated at $x = 0.15+0.7\chi$ (the default colormap, ``Shifting hues''). The other colormaps (Viridis, Magma,
+Inferno, Plasma, Turbo from 10 evenly spaced matplotlib samples; Ice; Grayscale) replace $\mathrm{pal}$ by the
+piecewise-linear interpolant through their sRGB stops, evaluated at $0.1+0.9\chi$, and ignore $h$. The vorticity tints the background red or blue through $\tanh(0.35\,\omega)$. Wavefronts
 add $0.28\,(0.55,0.85,1)\,\min(1,\sqrt{e/e_0})^2$. Onsets flash the frame by up to $35\%$. The
 final steps are a vignette and an output gamma of $0.9$.
 
@@ -938,8 +947,8 @@ $\widehat{\mathcal M}$ & $(5/\clamp(|\bk|,2,20))^2$ & mobility \\
 $a_{\mathrm{on}},\ \epsilon_{\max}$ & $0.5,\ 0.5$ & onset envelope, pull \
 $s,\ \theta$ & $1,\ 0$ (option) & anisotropic distance \
 $\lambda_2$ & $0.005$ (option, off) & peak cap \
-$K_{\mathrm{top}}$, losers & $2$ (option, off); $0.9T$ & band competition \\
-$\tau$ & $5$/s ($\times1.5$ at full kick pulse) & sim time per second \\
+$K_{\mathrm{top}}$, losers & $2$ (option, on); $0.9T$ & band competition \\
+$\tau$ & $7$/s ($\times1.5$ at full kick pulse) & sim time per second \\
 CFL, clamp, growth cap & $0.3,\ 0.5,\ 0.2$ & substeps $\le16$ \\
 \midrule
 \multicolumn{3}{@{}l}{\emph{Audio}}\\
@@ -952,7 +961,8 @@ onset & ratio $1.6$, refractory $0.12\s$ & strength $\min(3,r-1)$ \\
 kick & $7\dB$ rise / $100\,$ms, $-8\dB$ vs rest, $-10\dB$ vs $Q_{0.8}$(4\,s), $0.12\s$ & 40--130\,Hz \\
 $\mathcal D$ & $(r_{\mathcal D}+18)/16$ over first $80\,$ms & 30--160 vs 160--1600\,Hz \\
 $\tau_{10}$, $\tau_\Pi$ & $-10\dB$ decay; $\clamp(1.5\tau_{10},0.08,0.6)$ & pulse decay \\
-$K$ & $0.5\min(1.5,\kappa_K)$, decay $0.18\s$ & kick boost to shells 0, 1 ($\times1$, $\times0.6$) \\
+$K$ & $0.5\min(1.5,\kappa_K)$, decay $0.18\s$ & kick boost to shells 0, 1 ($\times1$, $\times0.6$) \
+$g_b$, $N$, $\chi$ & $1$ (range $0$--$3$); $2$ (off by default); $\tau=0.1\s$, bonus $15\%$ & band gains, strongest-bands gate \\
 output delay & $60\,$ms & hides detection latency \\
 \bottomrule
 \end{tabular}

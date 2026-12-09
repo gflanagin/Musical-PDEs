@@ -1,4 +1,4 @@
-# Stirred Turing Patterns
+# Musical PDEs
 
 A music visualizer built from PDEs. A song drives a **Gray–Scott reaction–diffusion** system that is
 **advected by a forced 2D Navier–Stokes flow**, with **kick-triggered shockwaves** (a damped wave

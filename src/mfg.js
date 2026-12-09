@@ -197,6 +197,7 @@ function createMFGGPU(gl, h) {
   float vAt(vec2 pc){ return F(ivec2(pc)).w; }
   float tone(float m){ return log(1.0 + max(m, 0.0))/log(1.0 + uMref); }
   vec3 pal(float t){ return 0.5 + 0.5*cos(6.28318*(vec3(1.0)*t + vec3(0.0,0.12,0.25) + uHue)); }
+  ${h.CMAP || 'vec3 cmap(float t){ return pal(0.15 + 0.7*t); }'}
   void main(){
     vec2 n = vec2(NS());
     vec2 uv = (gl_FragCoord.xy - 0.5*uRes)/min(uRes.x, uRes.y)/uZoom + 0.5;
@@ -207,7 +208,7 @@ function createMFGGPU(gl, h) {
     float dif = max(dot(N,L), 0.0), spec = pow(max(dot(reflect(-L,N), vec3(0,0,1)), 0.0), 28.0);
     vec3 bg = vec3(0.025,0.03,0.05);
     if (uView == 1) bg += 0.10*vec3(0.25,0.55,0.95)*(0.5 + 0.5*tanh(-vAt(pc)*4.0));
-    vec3 crowd = pal(0.15 + 0.7*clamp(c, 0.0, 1.0))*(0.35 + 0.85*dif) + 0.35*spec*clamp(c, 0.0, 1.0);
+    vec3 crowd = cmap(clamp(c, 0.0, 1.0))*(0.35 + 0.85*dif) + 0.35*spec*clamp(c, 0.0, 1.0);
     vec3 col = mix(bg, crowd, smoothstep(0.08, 0.45, c));
     if (any(isnan(col))) col = vec3(0.0);
     col *= 1.0 + uFlash*0.35;
@@ -312,6 +313,7 @@ function createMFGGPU(gl, h) {
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, B.t); gl.uniform1i(u.uState, 0);
     gl.uniform2f(u.uRes, canvas.width, canvas.height); gl.uniform1f(u.uZoom, o.zoom); gl.uniform1f(u.uHue, o.hue);
     gl.uniform1f(u.uFlash, o.flash); gl.uniform1f(u.uMref, st.mref); gl.uniform1i(u.uView, o.view);
+    if (o.cm && u.uCm) { gl.uniform3fv(u.uCm, o.cm.a); gl.uniform1i(u.uCmN, o.cm.n); }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, canvas.width, canvas.height);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }

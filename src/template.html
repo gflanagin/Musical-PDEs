@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Stirred Turing Patterns</title>
+<title>Musical PDEs</title>
 <meta name="description" content="A music visualizer where a song drives a Gray–Scott reaction–diffusion system advected by a forced 2D Navier–Stokes flow. Load an audio file or play the built-in demo track and watch spots, stripes and waves get stirred by the music in real time. Shows the band energies, the live (F, k) parameter point on the Gray–Scott regime map, and lets you tune stirring, reaction speed and view. Similar to cymatics or Milkdrop-style visualizers, built on PDEs.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600&family=Inter:wght@400;500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600&family=Inter:wght@400;500;600&family=display=swap" rel="stylesheet">
 <style>
 /* VOICE  quiet instrument panel around a loud picture; the picture does the talking
    IDEA   a lab readout clipped to the side of a petri dish being stirred by sound
@@ -28,105 +28,283 @@ button.pri{background:var(--acc);color:#04121a;border-color:transparent;font-wei
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
-<body>
+<body data-theme="studio">
 <canvas id="view" aria-label="Simulation view"></canvas>
 
 <style>
 #panel{position:fixed;top:14px;left:14px;width:300px;max-height:calc(100% - 110px);overflow:auto;background:var(--glass);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:16px;padding:16px;transition:opacity .25s}
 #panel h1{font:600 19px/1.15 "Inter Tight",sans-serif;margin:0 0 2px}
-#panel .sub{color:var(--dim);font-size:12.5px;margin:0 0 12px}
-#panel h2{font:600 13px/1.2 "Inter Tight",sans-serif;color:var(--dim);margin:16px 0 8px}
-#meters{display:grid;grid-template-columns:repeat(6,1fr);gap:6px;height:86px}
-.m{display:flex;flex-direction:column;justify-content:flex-end;gap:4px}
-.m i{display:block;background:linear-gradient(var(--acc),#3a7bd5);border-radius:3px;height:0;min-height:2px;flex:none;max-height:52px;transition:height .05s}
-.m span{font-size:10.5px;color:var(--dim);line-height:1.15;text-align:center}.m small{opacity:.7}
-.ro{display:grid;grid-template-columns:repeat(3,1fr);gap:6px 10px;margin-top:8px}
+#panel .sub{color:var(--dim);font-size:12.5px;margin:0 0 8px}
+#panel .eq{font:500 11.5px/1.65 "Inter Tight",Inter,sans-serif;color:var(--ink);background:rgba(255,255,255,.04);border:1px solid var(--line);border-radius:4px;padding:6px 8px;margin:0 0 12px;overflow-x:auto;white-space:nowrap}
+#panel h2{font:600 13px/1.2 "Inter Tight",sans-serif;color:var(--dim);margin:0}
+#panel h2.plain{min-height:34px;display:flex;align-items:center}
+/* blocks are separated by a rule; a .sec is collapsible: its own header button (.sec-h > .sec-t) shows or
+   hides its own .sec-body. An option row (.opt) is a checkbox whose text is the dropdown for its sliders. */
+.blk{border-top:1px solid var(--line);padding:4px 0 6px;margin-top:8px}
+.sec-t{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:8px;width:100%;min-height:34px;cursor:pointer;color:var(--dim);border-radius:6px}
+.sec-t:hover{color:var(--ink)}.sec-t:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.sec-t .car{margin-left:auto;font-size:14px;line-height:1;transition:transform .15s}
+.sec.closed > .sec-h .car{transform:rotate(-90deg)}
+.sec.closed > .sec-body{display:none}
+.opt > .sec-h{display:flex;align-items:center;gap:8px;margin:2px 0}
+.opt > .sec-h input{width:18px;height:18px;flex:none;margin:0;accent-color:var(--acc)}
+.opt > .sec-h .sec-t{color:var(--ink);font-size:13px;min-height:32px}
+.opt > .sec-h .sec-t .car{color:var(--dim)}
+.opt > .sec-body{margin:0 0 6px 8px;padding:0 0 0 12px;border-left:1px solid var(--line)}
+#meters{display:grid;grid-template-columns:repeat(6,1fr);gap:2px;margin-top:4px}
+.m{display:grid;grid-template-rows:52px auto;gap:4px;justify-items:center}
+.m .tr{width:calc(100% - 4px);height:52px;display:flex;align-items:flex-end}
+.m i{display:block;width:100%;background:linear-gradient(var(--acc),#3a7bd5);border-radius:3px;height:0;min-height:2px;transition:height .05s}
+.m span{font-size:10.5px;color:var(--dim);line-height:1.15;text-align:center;white-space:nowrap}.m small{opacity:.7}
+.ro{display:grid;grid-template-columns:repeat(3,1fr);gap:6px 10px;margin-top:4px}
 .ro div{font-size:11px;color:var(--dim)}.ro b{display:block;color:var(--ink);font:600 15px "Inter Tight",sans-serif;font-variant-numeric:tabular-nums}
 #map{width:100%;height:170px;display:block;margin-top:6px}
 .row{display:grid;grid-template-columns:86px 1fr 52px;align-items:center;gap:8px;margin:6px 0}
+.opt .row{grid-template-columns:104px 1fr 44px}
 .row label{font-size:12.5px;color:var(--dim)}.row output{font:600 12.5px "Inter Tight",sans-serif;text-align:right;font-variant-numeric:tabular-nums}
 input[type=range]{width:100%;accent-color:var(--acc);height:28px}
-.chk{display:flex;align-items:center;gap:8px;margin:6px 0;font-size:13px}.chk input{width:18px;height:18px;accent-color:var(--acc)}
+.chk{display:flex;align-items:center;gap:8px;margin:6px 0;font-size:13px;min-height:28px}.chk input{width:18px;height:18px;flex:none;margin:0;accent-color:var(--acc)}
 .chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}.chips button{min-height:30px;padding:4px 9px;font-size:12px;border-radius:999px}
+.sub2{font-size:11.5px;color:var(--dim);margin:10px 0 2px}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:0;border:1px solid var(--line);border-radius:10px;overflow:hidden;margin:2px 0 6px}
+.seg button{border:0;border-radius:0;min-height:34px;padding:6px 8px;font-size:12.5px;background:transparent;color:var(--dim)}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button[aria-checked=true]{background:rgba(127,224,255,.16);color:var(--ink);font-weight:500}
+#fkb.man .fk-music,#fkb:not(.man) .fk-manual{display:none}
 select{background:rgba(255,255,255,.08);border:1px solid var(--line);border-radius:8px;padding:6px 8px;min-height:34px;width:100%}
 select option{background:#111}
-.keys{color:var(--dim);font-size:11.5px;margin-top:14px}
-#fkmode{color:var(--acc);font-weight:500}
 body.mfg .gsonly,body:not(.mfg) .mfgonly{display:none}
 .m.act span{color:var(--acc)}.m.act i{box-shadow:0 0 8px var(--acc)}
+.m.off i{opacity:.35}
+.acts2{display:flex;gap:8px;margin-top:12px}.acts2 button{flex:1 1 auto;white-space:nowrap;padding:9px 10px}
 </style>
 <aside id="panel">
-  <h1>Stirred Turing patterns</h1>
+  <h1>Musical PDEs</h1>
   <p class="sub" id="sub">Gray–Scott chemicals carried by a 2D Navier–Stokes flow. Audio bands force the flow; loudness and brightness set F and k.</p>
-  <div class="row"><label for="mode-sel">Mode</label><select id="mode-sel" style="grid-column:span 2"><option value="gs" selected>Stirred Turing (Gray–Scott)</option><option value="mfg">Crowd (mean-field)</option></select></div>
+  <div class="eq gsonly" aria-label="Model equations">a<sub>t</sub> + u·∇a = D<sub>a</sub>Δa − ab² + F(1−a)<br>b<sub>t</sub> + u·∇b = D<sub>b</sub>Δb + ab² − (F+k)b<br>ω<sub>t</sub> + u·∇ω = νΔω − μω + Σ<sub>b</sub> A<sub>b</sub>(t) f<sub>b</sub></div>
+  <div class="eq mfgonly" aria-label="Model equations">m<sub>t</sub> = ∇·( m ∇ 𝓜∗(ν log m + λm + K∗m) )<br>K̂(k,t) = −max<sub>b</sub> D<sub>b</sub>(t) e<sup>−(|k|−k<sub>b</sub>)²/2s<sub>b</sub>²</sup></div>
+  <div class="row" style="grid-template-columns:1fr"><select id="mode-sel" aria-label="Mode"><option value="gs" selected>Stirred reaction–diffusion</option><option value="mfg">Aggregation–diffusion</option></select></div>
 
-  <h2 id="meth">Audio bands → forced wavenumber shells</h2>
-  <div id="meters"></div>
   <div class="gsonly">
-  <div class="ro">
-    <div>F<b id="rF">–</b></div><div>k<b id="rk">–</b></div><div>k − k<sub>sn</sub>(F)<b id="rd">–</b></div>
-    <div>loudness<b id="rl">–</b></div><div>brightness<b id="rb">–</b></div><div>|u| rms<b id="ru">–</b></div>
-    <div>|ω| rms<b id="rw">–</b></div><div>coverage<b id="rs">–</b></div><div>fill limiter<b id="rg">–</b></div>
+  <div class="blk" id="fkb">
+    <h2 class="plain">(F, k)</h2>
+    <div class="seg" role="radiogroup" aria-label="How F and k are set">
+      <button role="radio" id="fkMusic" aria-checked="true">Set by music</button><button role="radio" id="fkManual" aria-checked="false">Set manually</button>
+    </div>
+    <div class="fk-music">
+      <canvas id="map" aria-label="Gray–Scott parameter map with the saddle-node curve and the current point"></canvas>
+    </div>
+    <div class="fk-manual">
+      <div class="row"><label for="fF">F (feed)</label><input type="range" id="fF" min="0.005" max="0.09" step="0.0005" value="0.0367"><output id="fFv"></output></div>
+      <div class="row"><label for="fk">k (kill)</label><input type="range" id="fk" min="0.035" max="0.07" step="0.0001" value="0.0649"><output id="fkv"></output></div>
+      <div class="chips">
+        <button class="preset" data-r="mitosis">mitosis</button><button class="preset" data-r="coral">coral</button>
+        <button class="preset" data-r="maze">maze</button><button class="preset" data-r="chaos">chaos</button>
+        <button class="preset" data-r="waves">waves</button><button class="preset" data-r="worms">worms</button>
+        <button class="preset" data-r="u-skate">u-skate</button><button class="preset" data-r="solitons">solitons</button>
+      </div>
+    </div>
+    <div class="row"><label for="kap">k swing by ω</label><input type="range" id="kap" min="0" max="0.006" step="0.0001" value="0.0025"><output id="kapv"></output></div>
   </div>
 
-  <h2>(F, k) — <span id="fkmode">manual</span></h2>
-  <canvas id="map" aria-label="Gray–Scott parameter map with the saddle-node curve and the current point"></canvas>
-  <label class="chk"><input type="checkbox" id="audiofk" checked> Let the music drive F and k</label>
-  <div class="row"><label for="fF">F (feed)</label><input type="range" id="fF" min="0.005" max="0.09" step="0.0005" value="0.0367"><output id="fFv"></output></div>
-  <div class="row"><label for="fk">k (kill)</label><input type="range" id="fk" min="0.035" max="0.07" step="0.0001" value="0.0649"><output id="fkv"></output></div>
-  <div class="chips">
-    <button class="preset" data-r="mitosis">mitosis</button><button class="preset" data-r="coral">coral</button>
-    <button class="preset" data-r="maze">maze</button><button class="preset" data-r="chaos">chaos</button>
-    <button class="preset" data-r="waves">waves</button><button class="preset" data-r="worms">worms</button>
-    <button class="preset" data-r="u-skate">u-skate</button><button class="preset" data-r="solitons">solitons</button>
+  <div class="blk">
+    <label class="chk"><input type="checkbox" id="guard"> Fill limiter</label>
+    <label class="chk"><input type="checkbox" id="splats" checked> Onsets drop new seeds</label>
   </div>
 
-  <h2>Flow and chemistry</h2>
-  <div class="row"><label for="stir">Stir gain</label><input type="range" id="stir" min="0" max="3" step="0.05" value="3"><output id="stirv"></output></div>
-  <div class="row"><label for="flow">Flow speed</label><input type="range" id="flow" min="0" max="3" step="0.05" value="2"><output id="flowv"></output></div>
-  <label class="chk"><input type="checkbox" id="flowPulse" checked> Flow pulse (kicks push gain and speed toward the values below)</label>
-  <label class="chk"><input type="checkbox" id="pulse" checked> Reaction pulse (kicks push the reaction toward the kick rate below)</label>
-  <div class="row"><label for="stirHi">Kick stir gain</label><input type="range" id="stirHi" min="0" max="3" step="0.05" value="3"><output id="stirHiv"></output></div>
-  <div class="row"><label for="flowHi">Kick flow speed</label><input type="range" id="flowHi" min="0" max="3" step="0.05" value="3"><output id="flowHiv"></output></div>
-  <div class="row"><label for="rLo">Idle reaction</label><input type="range" id="rLo" min="60" max="1800" step="30" value="60"><output id="rLov"></output></div>
-  <div class="row"><label for="rHi">Kick reaction</label><input type="range" id="rHi" min="300" max="2400" step="30" value="600"><output id="rHiv"></output></div>
-
-  <h2>Kick shockwaves</h2>
-  <label class="chk"><input type="checkbox" id="waves"> Shockwave on each kick</label>
-  <label class="chk"><input type="checkbox" id="showWaves" checked> Show wavefronts</label>
-  <div class="row"><label for="beta">Wave → reaction</label><input type="range" id="beta" min="0" max="3" step="0.05" value="1"><output id="betav"></output></div>
-  <div class="row"><label for="alphaMax">Refraction α max</label><input type="range" id="alphaMax" min="0" max="4" step="0.05" value="2.5"><output id="alphaMaxv"></output></div>
-  <div class="row"><label for="wspeed">Wave speed</label><input type="range" id="wspeed" min="0.3" max="3" step="0.05" value="0.8"><output id="wspeedv"></output></div>
-  <div class="ro"><div>kick sub+bass<b id="kS">–</b></div><div>kick distortion D<b id="kD">–</b></div><div>kick decay<b id="kT">–</b></div><div>α now<b id="kA">–</b></div></div>
-  <div class="row"><label for="kap">k swing by ω</label><input type="range" id="kap" min="0" max="0.006" step="0.0001" value="0.0025"><output id="kapv"></output></div>
-  <div class="row"><label for="zoom">Zoom (tiles)</label><input type="range" id="zoom" min="0.5" max="3" step="0.05" value="0.5"><output id="zoomv"></output></div>
-  <div class="row"><label for="view-sel">View</label><select id="view-sel" style="grid-column:span 2"><option value="0" selected>Chemicals</option><option value="1">Chemicals + vorticity</option><option value="2">Vorticity</option></select></div>
-  <label class="chk"><input type="checkbox" id="splats" checked> Onsets drop new seeds</label>
-  <label class="chk"><input type="checkbox" id="guard"> Fill limiter (only above 55% coverage)</label>
+  <section class="blk sec" data-sec="flow">
+    <h2 class="sec-h"><button class="sec-t" aria-expanded="true"><span>Flow and reaction</span><span class="car" aria-hidden="true">▾</span></button></h2>
+    <div class="sec-body">
+      <div class="row"><label for="stir">Stir gain</label><input type="range" id="stir" min="0" max="3" step="0.05" value="3"><output id="stirv"></output></div>
+      <div class="row"><label for="flow">Flow speed</label><input type="range" id="flow" min="0" max="3" step="0.05" value="2"><output id="flowv"></output></div>
+      <div class="row"><label for="rLo">Idle reaction</label><input type="range" id="rLo" min="60" max="1800" step="30" value="60"><output id="rLov"></output></div>
+    <div class="sec opt closed" data-sec="flowPulse">
+      <div class="sec-h"><input type="checkbox" id="flowPulse" checked aria-label="Flow pulse"><button class="sec-t" aria-expanded="false"><span>Flow pulse</span><span class="car" aria-hidden="true">▾</span></button></div>
+      <div class="sec-body">
+        <div class="row"><label for="stirHi">Kick stir gain</label><input type="range" id="stirHi" min="0" max="3" step="0.05" value="3"><output id="stirHiv"></output></div>
+        <div class="row"><label for="flowHi">Kick flow speed</label><input type="range" id="flowHi" min="0" max="3" step="0.05" value="3"><output id="flowHiv"></output></div>
+      </div>
+    </div>
+    <div class="sec opt closed" data-sec="pulse">
+      <div class="sec-h"><input type="checkbox" id="pulse" checked aria-label="Reaction pulse"><button class="sec-t" aria-expanded="false"><span>Reaction pulse</span><span class="car" aria-hidden="true">▾</span></button></div>
+      <div class="sec-body">
+        <div class="row"><label for="rHi">Kick reaction</label><input type="range" id="rHi" min="300" max="2400" step="30" value="600"><output id="rHiv"></output></div>
+      </div>
+    </div>
+    <div class="sec opt closed" data-sec="waves">
+      <div class="sec-h"><input type="checkbox" id="waves" aria-label="Kick shockwaves"><button class="sec-t" aria-expanded="false"><span>Kick shockwaves</span><span class="car" aria-hidden="true">▾</span></button></div>
+      <div class="sec-body">
+        <label class="chk"><input type="checkbox" id="showWaves" checked> Show wavefronts</label>
+        <div class="row"><label for="beta">Wave → reaction</label><input type="range" id="beta" min="0" max="3" step="0.05" value="1"><output id="betav"></output></div>
+        <div class="row"><label for="alphaMax">Refraction α max</label><input type="range" id="alphaMax" min="0" max="4" step="0.05" value="2.5"><output id="alphaMaxv"></output></div>
+        <div class="row"><label for="wspeed">Wave speed</label><input type="range" id="wspeed" min="0.3" max="3" step="0.05" value="0.8"><output id="wspeedv"></output></div>
+        <div class="ro"><div>kick sub+bass<b id="kS">–</b></div><div>kick distortion D<b id="kD">–</b></div><div>kick decay<b id="kT">–</b></div><div>α now<b id="kA">–</b></div></div>
+      </div>
+    </div>
+    <div class="sec opt closed" data-sec="btop">
+      <div class="sec-h"><input type="checkbox" id="btop" aria-label="Only the strongest bands"><button class="sec-t" aria-expanded="false"><span>Only the strongest bands</span><span class="car" aria-hidden="true">▾</span></button></div>
+      <div class="sec-body">
+        <div class="row"><label for="btopk">Bands at once</label><input type="range" id="btopk" min="1" max="5" step="1" value="2"><output id="btopkv"></output></div>
+      </div>
+    </div>
+    </div>
+  </section>
   </div>
+
+  <section class="blk sec gsonly closed" data-sec="bands">
+    <h2 class="sec-h"><button class="sec-t" aria-expanded="false"><span id="meth">Audio bands and band specific forcing</span><span class="car" aria-hidden="true">▾</span></button></h2>
+    <div class="sec-body">
+      <div id="gsMeters"><div id="meters"></div></div>
+      <div>
+        <p class="sub2">Forcing gain per band</p>
+        <div id="gains"></div>
+        <div class="chips"><button id="gainReset">Reset gains</button></div>
+      </div>
+    </div>
+  </section>
+
+  <div class="gsonly">
+  <section class="blk sec closed" data-sec="view">
+    <h2 class="sec-h"><button class="sec-t" aria-expanded="false"><span>View</span><span class="car" aria-hidden="true">▾</span></button></h2>
+    <div class="sec-body">
+      <div class="row"><label for="view-sel">Show</label><select id="view-sel" style="grid-column:span 2"><option value="0" selected>Chemicals</option><option value="1">Chemicals + vorticity</option><option value="2">Vorticity</option></select></div>
+      <div class="row"><label for="cmap-sel">Colors</label><select id="cmap-sel" class="cmap-sel" style="grid-column:span 2"></select></div>
+      <div class="row"><label for="zoom">Zoom</label><input type="range" id="zoom" min="0.5" max="3" step="0.05" value="0.5"><output id="zoomv"></output></div>
+    </div>
+  </section>
+  </div>
+
   <div class="mfgonly">
-  <div class="ro">
-    <div>bands on<b id="mOn">–</b></div><div>max density<b id="mMax">–</b></div><div>tone ref<b id="mRef">–</b></div>
-    <div>steps/frame<b id="mN">–</b></div><div>dt<b id="mDt">–</b></div><div>speed held<b id="mSlow">–</b></div>
+  <section class="blk sec" data-sec="crowd">
+    <h2 class="sec-h"><button class="sec-t" aria-expanded="true"><span>Aggregation</span><span class="car" aria-hidden="true">▾</span></button></h2>
+    <div class="sec-body">
+      <div class="row"><label for="mtau">Speed</label><input type="range" id="mtau" min="1" max="12" step="0.5" value="7"><output id="mtauv"></output></div>
+      <div class="row"><label for="mon">Threshold</label><input type="range" id="mon" min="0.2" max="0.8" step="0.05" value="0.5"><output id="monv"></output></div>
+      <div class="row"><label for="meps">Pull</label><input type="range" id="meps" min="0.2" max="2" step="0.05" value="0.5"><output id="mepsv"></output></div>
+    <label class="chk"><input type="checkbox" id="mpulse" checked> Kick pulse</label>
+    <div class="sec opt closed" data-sec="mcap">
+      <div class="sec-h"><input type="checkbox" id="mcap" aria-label="Peak cap"><button class="sec-t" aria-expanded="false"><span>Peak cap</span><span class="car" aria-hidden="true">▾</span></button></div>
+      <div class="sec-body">
+        <div class="row"><label for="mlam2">Cap strength</label><input type="range" id="mlam2" min="0.001" max="0.03" step="0.001" value="0.005"><output id="mlam2v"></output></div>
+      </div>
+    </div>
+    <div class="sec opt closed" data-sec="mcomp">
+      <div class="sec-h"><input type="checkbox" id="mcomp" checked aria-label="Only the strongest bands"><button class="sec-t" aria-expanded="false"><span>Only the strongest bands</span><span class="car" aria-hidden="true">▾</span></button></div>
+      <div class="sec-body">
+        <div class="row"><label for="mtopk">Bands at once</label><input type="range" id="mtopk" min="1" max="3" step="1" value="2"><output id="mtopkv"></output></div>
+      </div>
+    </div>
+    </div>
+  </section>
+  <section class="blk sec closed" data-sec="mbands">
+    <h2 class="sec-h"><button class="sec-t" aria-expanded="false"><span>Audio bands</span><span class="car" aria-hidden="true">▾</span></button></h2>
+    <div class="sec-body"><div id="mMeters"></div></div>
+  </section>
+  <section class="blk sec closed" data-sec="dist">
+    <h2 class="sec-h"><button class="sec-t" aria-expanded="false"><span>Distance and view</span><span class="car" aria-hidden="true">▾</span></button></h2>
+    <div class="sec-body">
+      <div class="row"><label for="mview">Show</label><select id="mview" style="grid-column:span 2"><option value="0" selected>Density</option><option value="1">Density + potential</option></select></div>
+      <div class="row"><label for="mcmap-sel">Colors</label><select id="mcmap-sel" class="cmap-sel" style="grid-column:span 2"></select></div>
+      <div class="row"><label for="mstretch">Stretch</label><input type="range" id="mstretch" min="0.5" max="2" step="0.05" value="1"><output id="mstretchv"></output></div>
+      <div class="row"><label for="mangle">Angle</label><input type="range" id="mangle" min="0" max="180" step="5" value="0"><output id="manglev"></output></div>
+      <div class="row"><label for="mzoom">Zoom</label><input type="range" id="mzoom" min="0.5" max="3" step="0.05" value="0.5"><output id="mzoomv"></output></div>
+    </div>
+  </section>
   </div>
-  <h2>Crowd</h2>
-  <div class="row"><label for="mtau">Speed</label><input type="range" id="mtau" min="1" max="12" step="0.5" value="5"><output id="mtauv"></output></div>
-  <div class="row"><label for="mon">Threshold</label><input type="range" id="mon" min="0.2" max="0.8" step="0.05" value="0.5"><output id="monv"></output></div>
-  <div class="row"><label for="meps">Pull</label><input type="range" id="meps" min="0.2" max="2" step="0.05" value="0.5"><output id="mepsv"></output></div>
-  <label class="chk"><input type="checkbox" id="mpulse" checked> Kick pulse (kicks speed the crowd up 1.5×)</label>
-  <label class="chk"><input type="checkbox" id="mcomp"> Band competition (only the loudest bands form clusters)</label>
-  <div class="row"><label for="mtopk">Bands at once</label><input type="range" id="mtopk" min="1" max="3" step="1" value="2"><output id="mtopkv"></output></div>
-  <label class="chk"><input type="checkbox" id="mcap"> Peak cap (extra crowding cost above the mean density)</label>
-  <div class="row"><label for="mlam2">Cap strength</label><input type="range" id="mlam2" min="0.001" max="0.03" step="0.001" value="0.005"><output id="mlam2v"></output></div>
-  <h2>Distance</h2>
-  <div class="row"><label for="mstretch">Stretch</label><input type="range" id="mstretch" min="0.5" max="2" step="0.05" value="1"><output id="mstretchv"></output></div>
-  <div class="row"><label for="mangle">Angle</label><input type="range" id="mangle" min="0" max="180" step="5" value="0"><output id="manglev"></output></div>
-  <div class="row"><label for="mzoom">Zoom (tiles)</label><input type="range" id="mzoom" min="0.5" max="3" step="0.05" value="1"><output id="mzoomv"></output></div>
-  <div class="row"><label for="mview">View</label><select id="mview" style="grid-column:span 2"><option value="0" selected>Crowd</option><option value="1">Crowd + potential</option></select></div>
-  </div>
-  <div style="display:flex;gap:8px;margin-top:8px"><button id="reseed">Reseed</button><button id="hide">Hide panels</button></div>
-  <p class="keys">Space play/pause · H hide panels · R reseed · drop an audio file anywhere</p>
+
+  <section class="blk sec closed" data-sec="readout">
+    <h2 class="sec-h"><button class="sec-t" aria-expanded="false"><span>Readout</span><span class="car" aria-hidden="true">▾</span></button></h2>
+    <div class="sec-body">
+      <div class="ro gsonly">
+        <div>F<b id="rF">–</b></div><div>k<b id="rk">–</b></div><div>k − k<sub>sn</sub>(F)<b id="rd">–</b></div>
+        <div>loudness<b id="rl">–</b></div><div>brightness<b id="rb">–</b></div><div>|u| rms<b id="ru">–</b></div>
+        <div>|ω| rms<b id="rw">–</b></div><div>coverage<b id="rs">–</b></div><div>fill limiter<b id="rg">–</b></div>
+      </div>
+      <div class="ro mfgonly">
+        <div>bands on<b id="mOn">–</b></div><div>max density<b id="mMax">–</b></div><div>tone ref<b id="mRef">–</b></div>
+        <div>steps/frame<b id="mN">–</b></div><div>dt<b id="mDt">–</b></div><div>speed held<b id="mSlow">–</b></div>
+      </div>
+    </div>
+  </section>
+  <div class="acts2"><button id="reseed">Reseed</button><button id="hide">Hide panels</button><button id="infoBtn" aria-haspopup="dialog">Info</button></div>
 </aside>
+
+<style>
+#info{position:fixed;inset:0;z-index:15;display:grid;place-items:center;padding:20px;background:rgba(5,7,11,.55)}
+#info .card{position:relative;width:min(560px,100%);max-height:calc(100% - 40px);overflow:auto;background:var(--glass);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border:1px solid var(--line);border-radius:18px;padding:22px 24px}
+#info h2{font:600 22px/1.15 "Inter Tight",sans-serif;margin:0 0 4px}
+#info h3{font:600 13.5px/1.2 "Inter Tight",sans-serif;color:var(--acc);margin:18px 0 6px}
+#info dl{margin:0;display:grid;grid-template-columns:auto;gap:6px}
+#info dt{font-weight:500;font-size:13.5px}
+#info dd{margin:0 0 6px;color:var(--dim);font-size:13px}
+#info p{color:var(--dim);font-size:13px;margin:0 0 6px}
+#info .eq{font:500 13px/1.6 "Inter Tight",sans-serif;color:var(--ink);background:rgba(255,255,255,.05);border-radius:10px;padding:10px 12px;margin:4px 0 8px;overflow-x:auto;white-space:nowrap}
+#infoClose{position:absolute;top:12px;right:12px;min-height:34px;padding:4px 12px}
+</style>
+<div id="info" hidden role="dialog" aria-modal="true" aria-labelledby="infoTitle">
+  <div class="card">
+    <button id="infoClose" aria-label="Close">Close</button>
+    <h2 id="infoTitle">What the controls do</h2>
+    <p>Space play/pause · H hide panels · R reseed · Esc closes this · drop an audio file anywhere.</p>
+    <div class="gsonly">
+    <h3>Stirred reaction–diffusion</h3>
+    <p>The music forces a 2D fluid band by band: bass drives large eddies, treble small ones. The fluid carries two Gray–Scott chemicals that keep forming spots, stripes and waves as they are stretched.</p>
+    <div class="eq">a<sub>t</sub> + u·∇a = D<sub>a</sub>Δa − ab² + F(1−a)<br>b<sub>t</sub> + u·∇b = D<sub>b</sub>Δb + ab² − (F+k)b<br>ω<sub>t</sub> + u·∇ω = νΔω − μω + Σ<sub>bands</sub> A<sub>b</sub>(t)·(shell |k| ≈ k<sub>b</sub>)</div>
+    <h3>(F, k)</h3>
+    <dl>
+      <dt>Set by music</dt><dd>Brightness (spectral centroid) sets the feed rate F; loudness sets how far k sits from the saddle-node curve k = √F/2 − F. The map shows the curve, named regimes and the live point. With no song playing, the manual values are used.</dd>
+      <dt>Set manually</dt><dd>F and k come from the sliders; the presets jump to known regimes.</dd>
+      <dt>k swing by ω</dt><dd>The kill rate varies with the local vorticity, k + κ·tanh(ω / 1.5 ω<sub>rms</sub>), so eddies of opposite spin sit in different regimes.</dd>
+    </dl>
+    <h3>Flow and reaction</h3>
+    <dl>
+      <dt>Stir gain</dt><dd>Overall strength of the audio forcing. It multiplies every band's gain.</dd>
+      <dt>Flow speed</dt><dd>How much fluid time passes per second.</dd>
+      <dt>Idle reaction</dt><dd>Reaction steps per second between kicks. Low rate + strong stirring gives a marbled look; high rate gives crisp separate blobs.</dd>
+      <dt>Flow pulse</dt><dd>Kicks push stir gain and flow speed toward the kick values, then relax with the kick's decay.</dd>
+      <dt>Reaction pulse</dt><dd>Kicks push the reaction rate toward the kick rate, then relax with the kick's decay.</dd>
+    </dl>
+    <h3>Kick shockwaves</h3>
+    <dl>
+      <dt>Kick shockwaves</dt><dd>Each kick launches a damped wave from a random point. The pattern and the eddies bend it.</dd>
+      <dt>Wave → reaction</dt><dd>How much the wave speeds up the reaction where it passes.</dd>
+      <dt>Refraction α max</dt><dd>How strongly the pattern and eddies slow or speed the wave, scaled by how distorted the kick is.</dd>
+      <dt>Wave speed</dt><dd>In screens per second.</dd>
+    </dl>
+    <h3>Audio bands</h3>
+    <dl>
+      <dt>Only the strongest bands</dt><dd>Only the N loudest bands (after their gains) stir the flow; the rest fade out over 0.1 s. Lit meters are the bands in use.</dd>
+      <dt>Forcing gain per band</dt><dd>Scales how hard each band stirs its eddy size (sub = biggest eddies, air = smallest). Kicks' extra push on sub and bass is scaled by those two gains.</dd>
+      <dt>Fill limiter</dt><dd>Only acts when the pattern covers more than 55% of the canvas: it nudges k up slightly until coverage drops. It also reseeds a canvas that has died out.</dd>
+      <dt>Onsets drop new seeds</dt><dd>Note onsets drop small new spots of chemical.</dd>
+    </dl>
+    <h3>View</h3>
+    <dl>
+      <dt>Show</dt><dd>Chemicals, chemicals over the vorticity field, or vorticity alone.</dd>
+      <dt>Colors</dt><dd>Colormap for the chemical. Shifting hues drifts with the music’s brightness and loudness; Viridis, Magma, Inferno, Plasma and Turbo are the standard scientific maps.</dd>
+      <dt>Zoom</dt><dd>How many tiles of the periodic domain fit on screen.</dd>
+    </dl>
+    <h3>Readout</h3>
+    <p>Live F, k and distance from the curve, the loudness and brightness that drive them, flow speed and vorticity r.m.s., pattern coverage and the fill limiter state.</p>
+    </div>
+    <div class="mfgonly">
+    <h3>Aggregation–diffusion</h3>
+    <p>A density that clusters at the scales of the loudest bands: each band adds an attractive well of its own size to the interaction kernel K. It is the myopic limit of a mean-field game.</p>
+    <div class="eq">m<sub>t</sub> = ∇·( m ∇ 𝓜∗(ν log m + λm + K(t)∗m) )<br>K̂(k, t) = −max<sub>b</sub> D<sub>b</sub>(t) · exp(−(|k| − k<sub>b</sub>)² / 2s<sub>b</sub>²)</div>
+    <h3>Aggregation</h3>
+    <dl>
+      <dt>Speed</dt><dd>Simulation time per second.</dd>
+      <dt>Threshold</dt><dd>Band level at which that band starts forming clusters.</dd>
+      <dt>Pull</dt><dd>How strongly a loud band pulls the density together above the threshold.</dd>
+      <dt>Kick pulse</dt><dd>Kicks speed the dynamics up 1.5×.</dd>
+      <dt>Only the strongest bands</dt><dd>Only the N loudest bands form clusters; the others stay just below threshold. Lit meters are the bands forming clusters.</dd>
+      <dt>Peak cap</dt><dd>Extra crowding cost above the mean density, so clusters inside clusters can't pile up into spikes.</dd>
+      <dt>Stretch, Angle</dt><dd>Distances along the angle count stretch× longer, so clusters come out that much narrower in that direction.</dd>
+      <dt>Show, Colors, Zoom</dt><dd>Density alone or with the potential; the colormap (Shifting hues follows the music, the rest are fixed); tiles on screen.</dd>
+    </dl>
+    </div>
+  </div>
+</div>
 
 <style>
 #bar{position:fixed;left:14px;right:14px;bottom:14px;display:flex;align-items:center;gap:12px;background:var(--glass);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:14px;padding:10px 14px;transition:opacity .25s}
@@ -136,6 +314,7 @@ body.mfg .gsonly,body:not(.mfg) .mfgonly{display:none}
 #seek{flex:1}
 #dot{width:10px;height:10px;border-radius:50%;background:var(--amb);flex:none;transition:opacity .08s}
 #fps{color:var(--dim);font-size:11.5px;white-space:nowrap}
+#status{color:var(--amb);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#status:empty{display:none}
 body.bare #panel,body.bare #bar{opacity:0;pointer-events:none}
 body.bare::after{content:"H to show panels";position:fixed;right:16px;top:12px;color:rgba(255,255,255,.35);font-size:12px}
 body.drag::before{content:"Drop to play";position:fixed;inset:12px;border:2px dashed var(--acc);border-radius:20px;display:grid;place-items:center;font:600 28px "Inter Tight",sans-serif;z-index:20;background:rgba(5,7,11,.6)}
@@ -143,32 +322,65 @@ body.drag::before{content:"Drop to play";position:fixed;inset:12px;border:2px da
 </style>
 <div id="bar">
   <button id="play" class="pri" disabled>Play</button>
+  <button id="demo">Demo</button>
   <button id="pick">Song…</button>
-  <div class="meta"><div id="track">No track loaded</div><div id="time"></div></div>
+  <div class="meta"><div id="track">No song loaded</div><div id="time"></div><div id="status">Pick a song, play the demo, or drop an audio file anywhere.</div></div>
   <input type="range" id="seek" min="0" max="1" step="0.0005" value="0" aria-label="Seek">
   <span id="dot" title="Onset"></span><span id="fps"></span>
   <input type="file" id="file" accept="audio/*" hidden>
 </div>
 
 <style>
-#intro{position:fixed;inset:0;display:grid;place-items:center;padding:20px;background:radial-gradient(ellipse at center,rgba(5,7,11,.35),rgba(5,7,11,.75));z-index:10}
-#intro .card{max-width:520px;background:var(--glass);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border:1px solid var(--line);border-radius:20px;padding:28px}
-#intro h2{font:600 clamp(26px,5vw,40px)/1.05 "Inter Tight",sans-serif;margin:0 0 10px;text-wrap:balance}
-#intro p{color:var(--dim);margin:0 0 12px;font-size:15.5px}
-#intro .eq{font:500 13px/1.6 "Inter Tight",sans-serif;color:var(--ink);background:rgba(255,255,255,.05);border-radius:10px;padding:10px 12px;margin:0 0 16px;overflow-x:auto;white-space:nowrap}
-#intro .acts{display:flex;gap:10px;flex-wrap:wrap}
-#status{color:var(--amb);margin-top:10px;min-height:1.2em;font-size:13px}
 #nogl{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);z-index:30;background:#2a0f12;border:1px solid #803;padding:16px;border-radius:12px;max-width:420px}
 </style>
-<div id="intro">
-  <div class="card">
-    <h2>Let a song stir a reaction</h2>
-    <p>The music forces a 2D fluid, band by band: bass drives large eddies and treble drives small ones. The fluid carries two Gray–Scott chemicals that keep forming spots, stripes and waves as they are stretched.</p>
-    <div class="eq">a<sub>t</sub> + u·∇a = D<sub>a</sub>Δa − ab² + F(1−a) &nbsp;·&nbsp; b<sub>t</sub> + u·∇b = D<sub>b</sub>Δb + ab² − (F+k)b<br>ω<sub>t</sub> + u·∇ω = νΔω − μω + Σ<sub>bands</sub> a<sub>b</sub>(t)·(shell |k|≈k<sub>b</sub>)</div>
-    <div class="acts"><button class="pri" id="demo">Play the demo track</button><button id="pick2">Choose a song…</button></div>
-    <div id="status">Or drop an audio file anywhere.</div>
-  </div>
-</div>
+<style>
+/* ===================== PANEL STYLE: "Studio" (chosen 2026-12-09) =====================
+   A flat DAW-style device panel layered over the base styles above, via <body data-theme="studio">:
+   custom sliders with a filled portion (--p, set by fillRange in main.js), square toggles, segmented
+   meters, grey section title bars, orange accent. (Rack and Console were the other trial styles.) */
+body[data-theme] #panel,body[data-theme] #bar,body[data-theme] #info .card{backdrop-filter:none;-webkit-backdrop-filter:none}
+body[data-theme] input[type=range]{-webkit-appearance:none;appearance:none;background:transparent;height:26px;cursor:pointer}
+body[data-theme] input[type=range]::-webkit-slider-runnable-track{height:var(--trk-h);border-radius:var(--trk-r);background:linear-gradient(to right,var(--trk-fill) var(--p,0%),var(--trk-bg) var(--p,0%));box-shadow:var(--trk-sh,none)}
+body[data-theme] input[type=range]::-moz-range-track{height:var(--trk-h);border-radius:var(--trk-r);background:linear-gradient(to right,var(--trk-fill) var(--p,0%),var(--trk-bg) var(--p,0%));box-shadow:var(--trk-sh,none)}
+body[data-theme] input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:var(--th-w);height:var(--th-h);border-radius:var(--th-r);background:var(--th-bg);box-shadow:var(--th-sh,none);border:var(--th-bd,0);margin-top:calc((var(--trk-h) - var(--th-h)) / 2)}
+body[data-theme] input[type=range]::-moz-range-thumb{width:var(--th-w);height:var(--th-h);border-radius:var(--th-r);background:var(--th-bg);box-shadow:var(--th-sh,none);border:var(--th-bd,0)}
+body[data-theme] input[type=range]:disabled{opacity:.4}
+body[data-theme] input[type=checkbox]{-webkit-appearance:none;appearance:none;width:var(--cb-s);height:var(--cb-s);border-radius:var(--cb-r);background:var(--cb-off);border:1px solid var(--cb-bd);margin:0 3px;cursor:pointer;flex:none}
+body[data-theme] input[type=checkbox]:checked{background:var(--cb-on);border-color:var(--cb-on-bd);box-shadow:var(--cb-glow,none)}
+body[data-theme] .m .tr{background:var(--mt-off);-webkit-mask:repeating-linear-gradient(to top,#000 0 var(--seg-on),transparent var(--seg-on) var(--seg-p));mask:repeating-linear-gradient(to top,#000 0 var(--seg-on),transparent var(--seg-on) var(--seg-p))}
+body[data-theme] .m i{background:var(--mt-on) bottom/100% 52px no-repeat;border-radius:0;box-shadow:none;transition:height .04s}
+body[data-theme] .m.act i{box-shadow:none;filter:brightness(1.15)}
+body[data-theme] .m span{font-family:inherit}
+body[data-theme] #map{border-radius:var(--ctl-r)}
+
+body[data-theme=studio]{--ink:#e7e8ea;--dim:#9a9ea5;--line:#33353a;--acc:#ff8f3f;--amb:#ff8f3f;--ctl-r:2px;
+  --trk-h:4px;--trk-r:1px;--trk-bg:#131416;--trk-fill:#ff8f3f;--trk-sh:inset 0 0 0 1px #0b0b0c;
+  --th-w:8px;--th-h:16px;--th-r:1px;--th-bg:#d9dbdf;--th-bd:1px solid #0c0d0e;
+  --cb-s:14px;--cb-r:2px;--cb-off:#141517;--cb-bd:#55585e;--cb-on:#ff8f3f url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M1.6 5.3l2.2 2.2 4.6-4.9' fill='none' stroke='%23151515' stroke-width='1.8'/%3E%3C/svg%3E") center/10px no-repeat;--cb-on-bd:#ff8f3f;
+  --mt-off:#141517;--mt-on:linear-gradient(to top,#5bd16d 0 65%,#e0d04a 65% 85%,#ff5a4a 85%);--seg-on:2px;--seg-p:3px;
+  --map-pt:#ff8f3f;--map-curve:rgba(150,185,255,.6);--map-trail:rgba(255,143,63,.5)}
+body[data-theme=studio] #panel,body[data-theme=studio] #bar,body[data-theme=studio] #info .card{background:rgba(30,31,34,.98);border:1px solid #0c0d0e;border-radius:4px;box-shadow:inset 0 0 0 1px #2d2f33,0 10px 26px rgba(0,0,0,.45)}
+body[data-theme=studio] #panel{font-size:12.5px}
+body[data-theme=studio] #panel h1{font:600 14px/1.2 Inter,sans-serif;letter-spacing:.01em}
+body[data-theme=studio] #panel .sub{font-size:11.5px}
+body[data-theme=studio] #panel .eq{background:#151618;border-color:#393b40;border-radius:2px}
+body[data-theme=studio] .blk{border-top:0;margin-top:10px;padding-top:0}
+body[data-theme=studio] #panel h2{font:600 11.5px/1.2 Inter,sans-serif;color:#d3d5d9;background:#2a2c30;margin:0 -16px 4px;padding:0 16px;border-top:1px solid #36383d;border-bottom:1px solid #151618}
+body[data-theme=studio] #panel h2.plain,body[data-theme=studio] #panel h2 .sec-t{min-height:28px}
+body[data-theme=studio] .blk:not(.sec):not(#fkb){border-top:1px solid var(--line);padding-top:4px}
+body[data-theme=studio] .row label{font-size:12px;color:#a3a7ad}
+body[data-theme=studio] .chk,body[data-theme=studio] .opt > .sec-h .sec-t{font-size:12.5px}
+body[data-theme=studio] .row output{font:500 11.5px Inter,sans-serif;font-variant-numeric:tabular-nums;color:#e7e8ea;background:#151618;border:1px solid #393b40;border-radius:2px;padding:2px 4px}
+body[data-theme=studio] .ro b{font:600 13.5px Inter,sans-serif;font-variant-numeric:tabular-nums}
+body[data-theme=studio] button:not(.sec-t),body[data-theme=studio] select{background:#2c2e32;border:1px solid #3d4045;border-radius:3px;font-size:12px}
+body[data-theme=studio] button:not(.sec-t):hover{background:#35373c}
+body[data-theme=studio] button.pri{background:#ff8f3f;color:#1a0f06;border-color:#ff8f3f}
+body[data-theme=studio] .seg{border-color:#3d4045;border-radius:3px}
+body[data-theme=studio] .seg button{border-radius:0;background:#2c2e32}
+body[data-theme=studio] .seg button[aria-checked=true]{background:#ff8f3f;color:#1a0f06;font-weight:600}
+body[data-theme=studio] .chips button{border-radius:3px}
+
+</style>
 <div id="nogl" hidden>This visualizer needs WebGL 2 with floating-point render targets, which this browser does not provide. Try a recent desktop Chrome, Firefox or Safari.</div>
 
 <script>

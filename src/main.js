@@ -369,11 +369,34 @@ const FS_RED = HEAD + `
 void main(){ ivec2 p = ivec2(gl_FragCoord.xy)*8; vec4 s = vec4(0.0);
   for(int j=0;j<8;j++) for(int i=0;i<8;i++){ vec2 c = texelFetch(uState, p+ivec2(i,j), 0).xy; s += vec4(c.y, c.y*c.y, c.x, step(0.1, c.y)); }
   o = s/64.0; }`;
+// colormaps: "Shifting hues" (index 0) is the cosine palette whose hue follows brightness/loudness;
+// the others are fixed, piecewise-linear through ≤ 16 sRGB stops (10 evenly spaced matplotlib samples)
+const COLORMAPS = [
+  ['Shifting hues', null],
+  ['Viridis', ['440154', '482878', '3e4989', '31688e', '26828e', '1f9e89', '35b779', '6ece58', 'b5de2b', 'fde725']],
+  ['Magma', ['000004', '180f3d', '440f76', '721f81', '9e2f7f', 'cd4071', 'f1605d', 'fd9668', 'feca8d', 'fcfdbf']],
+  ['Inferno', ['000004', '1b0c41', '4a0c6b', '781c6d', 'a52c60', 'cf4446', 'ed6925', 'fb9b06', 'f7d13d', 'fcffa4']],
+  ['Plasma', ['0d0887', '46039f', '7201a8', '9c179e', 'bd3786', 'd8576b', 'ed7953', 'fb9f3a', 'fdca26', 'f0f921']],
+  ['Turbo', ['30123b', '4662d7', '36aaf9', '1ae4b6', '72fe5e', 'c8ef34', 'faba39', 'f66b19', 'ca2a04', '7a0403']],
+  ['Ice', ['0b1d3a', '1f4e8c', '4a8fd0', '9fd3f2', 'f0fbff']],
+  ['Grayscale', ['262626', 'ffffff']],
+];
+const cmapData = (i) => { const s = COLORMAPS[i] && COLORMAPS[i][1], a = new Float32Array(48);
+  if (s) s.forEach((h, j) => { for (let c = 0; c < 3; c++) a[3 * j + c] = parseInt(h.slice(2 * c, 2 * c + 2), 16) / 255; });
+  return { a, n: s ? s.length : 0 }; };
+// needs pal() defined first; t = 0 → faint edge of a blob, 1 → its core
+const CMAP_GLSL = `
+uniform vec3 uCm[16]; uniform int uCmN;
+vec3 cmap(float t){
+  if (uCmN < 2) return pal(0.15 + 0.7*t);
+  float x = (0.1 + 0.9*clamp(t, 0.0, 1.0))*float(uCmN - 1); int i = min(int(x), uCmN - 2);
+  return mix(uCm[i], uCm[i+1], x - float(i)); }`;
 const FS_DRAW = HEAD + `
 uniform sampler2D uVel, uWave; uniform vec2 uRes; uniform float uZoom, uHue, uFlash, uVoff, uWaveVis, uE0; uniform int uView;
 vec4 bil(vec2 pc){ vec2 q=pc-0.5, fl=floor(q), f=q-fl; ivec2 i=ivec2(fl);
   return mix(mix(F(i),F(i+ivec2(1,0)),f.x), mix(F(i+ivec2(0,1)),F(i+ivec2(1,1)),f.x), f.y); }
 vec3 pal(float t){ return 0.5 + 0.5*cos(6.28318*(vec3(1.0,1.0,1.0)*t + vec3(0.0,0.12,0.25) + uHue)); }
+${CMAP_GLSL}
 void main(){
   vec2 n = vec2(NS());
   vec2 uv = (gl_FragCoord.xy - 0.5*uRes)/min(uRes.x,uRes.y)/uZoom + 0.5;
@@ -387,7 +410,7 @@ void main(){
   vec3 flow = mix(vec3(0.10,0.55,0.95), vec3(0.98,0.35,0.30), 0.5+0.5*tanh(0.35*w)) * min(1.0, abs(tanh(0.35*w))*1.4);
   vec3 bg = vec3(0.025,0.03,0.05);
   if(uView>=1) bg += 0.22*flow;
-  vec3 chem = pal(0.15 + 0.7*c) * (0.35 + 0.85*dif) + 0.35*spec*c;
+  vec3 chem = cmap(c) * (0.35 + 0.85*dif) + 0.35*spec*c;
   vec3 col = mix(bg, chem, smoothstep(0.0, 0.35, c));
   if(uView==2) col = bg*0.4 + 0.9*flow + 0.10*c;
   if (uWaveVis > 0.0) { float ring = min(1.0, sqrt(max(texelFetch(uWave, ivec2(fract(uv)*vec2(textureSize(uWave,0))), 0).z, 0.0)/uE0));
@@ -437,7 +460,7 @@ function initGL() {
       gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0); return { t, f }; });
     vao = gl.createVertexArray();
     // crowd mode is optional: if it fails, Gray–Scott still runs and the mode selector says so
-    try { mfg = createMFGGPU(gl, { prog, tex, HEAD }); } catch (e) { console.error('crowd mode unavailable:', e); mfg = null; }
+    try { mfg = createMFGGPU(gl, { prog, tex, HEAD, CMAP: CMAP_GLSL }); } catch (e) { console.error('crowd mode unavailable:', e); mfg = null; }
   } catch (e) { console.error(e); glOK = false; $('nogl').hidden = false; }
 }
 initGL();
@@ -514,13 +537,13 @@ function reseed() {
 // ---------------------------------------------------------------------------
 const fluid = new SpectralFluid({ n: NFL, shells: SHELLS });
 const velData = new Float32Array(NFL * NFL * 4);
-const P0 = { stir: 3.0, flow: 2.0, rLo: 60, rHi: 600, pulse: true, flowPulse: true, stirHi: 3.0, flowHi: 3.0, waves: false, showWaves: true, beta: 1.0, mode: 'gs', mtau: 5, meps: 0.5, mon: 0.5, mcomp: false, mtopk: 2, mcap: false, mlam2: 0.005, mstretch: 1, mangle: 0, mpulse: true, mzoom: 1, mview: 0, alphaMax: 2.5, wspeed: 0.8, kap: 0.0025, zoom: 0.5, view: 0, audioFK: true, splats: true, guard: false, F: 0.0367, k: 0.0649 };
-const SHELL_W = SHELLS.map(() => 1);   // per-shell forcing weight (all equal)
+const P0 = { stir: 3.0, flow: 2.0, rLo: 60, rHi: 600, pulse: true, flowPulse: true, stirHi: 3.0, flowHi: 3.0, waves: false, showWaves: true, beta: 1.0, mode: 'gs', mtau: 7, meps: 0.5, mon: 0.5, mcomp: true, mtopk: 2, mcap: false, mlam2: 0.005, mstretch: 1, mangle: 0, mpulse: true, mzoom: 0.5, mview: 0, cmap: 0, btop: false, btopk: 2, gain: [1, 1, 1, 1, 1, 1], alphaMax: 2.5, wspeed: 0.8, kap: 0.0025, zoom: 0.5, view: 0, audioFK: true, splats: true, guard: false, F: 0.0367, k: 0.0649 };
+const IDLE_AMPS = [0.3, 0.25, 0.15, 0.08, 0.05, 0.05];   // shell forcing with no audio, so the page isn't still
 const WAVE = { amp: 12000, radius: 3, m2: 16, e0: 40, lam: 0.15 };   // source amplitude, radius (cells), mass², fixed energy scale (a full-strength crest ≈ e0)
 // pattern guard: watches the spatial contrast of b and steps in when the field goes uniform
 const guard = { stir: 1, dI: 0, target: 0.2, state: 'ok', acc: 0 };
-const prm = { ...P0 };
-const sim = { F: prm.F, k: prm.k, trail: [], kickEnv: 0, quiet: 0, splats: [], bMean: 0, bStd: 0.1, cover: 0.2, frame: 0, lastScramble: -1, tokens: 4, rdAcc: 0, t: 0, pulse: 0, srcPhase: 0, src: [0.5, 0.5], alpha: 0, gam: 3, sg: 0.2, mD: [0, 0, 0, 0, 0, 0] };
+const prm = { ...P0, gain: P0.gain.slice() };
+const sim = { cm: cmapData(0), bGate: [1, 1, 1, 1, 1, 1], F: prm.F, k: prm.k, trail: [], kickEnv: 0, quiet: 0, splats: [], bMean: 0, bStd: 0.1, cover: 0.2, frame: 0, lastScramble: -1, tokens: 4, rdAcc: 0, t: 0, pulse: 0, srcPhase: 0, src: [0.5, 0.5], alpha: 0, gam: 3, sg: 0.2, mD: [0, 0, 0, 0, 0, 0] };
 
 function addSplats(count, rmin, rmax, sign = 1) {
   for (let i = 0; i < count && sim.splats.length < 8; i++)
@@ -556,16 +579,16 @@ function mfgStep(dt, live) {
   const tau = prm.mtau * (prm.mpulse ? lerp(1, 1.5, sim.pulse) : 1);
   mfg.advance(tau * dt, sim.mD, dt);
   const hue = 0.52 + 0.35 * feat.brightSlow + 0.08 * feat.loudSlow;
-  mfg.draw(canvas, { zoom: prm.mzoom, hue, flash: feat.flash, view: prm.mview });
+  mfg.draw(canvas, { zoom: prm.mzoom, hue, flash: feat.flash, view: prm.mview, cm: sim.cm });
 }
 function reseedAll() { reseed(); fluid.reset(); if (mfg && glOK) mfg.reseed(); }
 function setMode(m) {
   prm.mode = m; document.body.classList.toggle('mfg', m === 'mfg');
   $('sub').textContent = m === 'mfg'
-    ? 'A crowd that clusters at the scales of the loudest bands: each band rewards groups of its own size (myopic mean-field game).'
+    ? 'A density that clusters at the scales of the loudest bands: each band adds an attractive well of its own size.'
     : 'Gray–Scott chemicals carried by a 2D Navier–Stokes flow. Audio bands force the flow; loudness and brightness set F and k.';
-  $('meth').textContent = m === 'mfg' ? 'Audio bands → cluster scales' : 'Audio bands → forced wavenumber shells';
-  if (m === 'mfg' && !mfg) $('sub').textContent = 'Crowd mode could not start on this GPU (details in the browser console).';
+  (m === 'mfg' ? $('mMeters') : $('gsMeters')).appendChild($('meters'));   // crowd mode: meters sit under its strongest-bands option
+  if (m === 'mfg' && !mfg) $('sub').textContent = 'Aggregation–diffusion could not start on this GPU (details in the browser console).';
 }
 
 function step(dt) {
@@ -594,9 +617,16 @@ function step(dt) {
   if (sim.quiet > 2.0) { addSplats(1, 5, 9); sim.quiet = 0; }
 
   // ---- fluid ----
-  const amps = new Array(6);
-  for (let b = 0; b < 6; b++) amps[b] = SHELL_W[b] * (live ? Math.pow(feat.env[b], 1.5) : [0.3, 0.25, 0.15, 0.08, 0.05, 0.05][b]);
-  amps[0] += sim.kickEnv; amps[1] += 0.6 * sim.kickEnv;
+  // band b forces shell b with amplitude g_b · gate_b · env_b^1.5 (g_b = per-band gain slider). With
+  // "only the strongest bands" on, gate_b → 1 for the top-N bands ranked by g_b · env_b^1.5 and → 0 for
+  // the rest (τ = 0.1 s; a band that is on gets a 15% ranking bonus so near-ties don't flicker).
+  // The kick boost to shells 0–1 is scaled by those shells' gains but never gated.
+  const raw = new Array(6), amps = new Array(6);
+  for (let b = 0; b < 6; b++) raw[b] = prm.gain[b] * (live ? Math.pow(feat.env[b], 1.5) : IDLE_AMPS[b]);
+  const order = [0, 1, 2, 3, 4, 5].sort((i, j) => raw[j] * (sim.bGate[j] > 0.5 ? 1.15 : 1) - raw[i] * (sim.bGate[i] > 0.5 ? 1.15 : 1));
+  for (let r = 0; r < 6; r++) { const b = order[r]; sim.bGate[b] = ema(sim.bGate[b], !prm.btop || r < prm.btopk ? 1 : 0, dt, 0.1); }
+  for (let b = 0; b < 6; b++) amps[b] = sim.bGate[b] * raw[b];
+  amps[0] += prm.gain[0] * sim.kickEnv; amps[1] += 0.6 * prm.gain[1] * sim.kickEnv;
   // kick pulse envelope: jumps to 1 on a kick, decays at a rate set by how fast the kick dies
   if (live && feat.kick) sim.pulse = 1;
   sim.pulse = ema(sim.pulse, 0, dt, clamp(1.5 * feat.kickTau, 0.08, 0.6));
@@ -660,6 +690,7 @@ function step(dt) {
     gl.uniform2f(u.uRes, canvas.width, canvas.height); gl.uniform1f(u.uZoom, prm.zoom);
     gl.uniform1f(u.uHue, hue); gl.uniform1f(u.uFlash, feat.flash); gl.uniform1i(u.uView, prm.view);
     gl.uniform1f(u.uWaveVis, prm.waves && prm.showWaves ? 1 : 0); gl.uniform1f(u.uE0, WAVE.e0);
+    gl.uniform3fv(u.uCm, sim.cm.a); gl.uniform1i(u.uCmN, sim.cm.n);
   }, chem, true);
 }
 
@@ -670,8 +701,19 @@ const ui = {
   meters: [],
   init() {
     const m = $('meters');
-    m.innerHTML = BAND_NAMES.map((n, i) => `<div class="m"><i id="mb${i}"></i><span>${n}<br><small>k=${SHELLS[i]}</small></span></div>`).join('');
+    const nb = (n) => n.replace('-', '‑');   // non-breaking hyphen: labels stay on one line
+    m.innerHTML = BAND_NAMES.map((n, i) => `<div class="m"><div class="tr"><i id="mb${i}"></i></div><span>${nb(n)}<br><small>k=${SHELLS[i]}</small></span></div>`).join('');
     this.meters = BAND_NAMES.map((_, i) => $('mb' + i));
+    $('gains').innerHTML = BAND_NAMES.map((n, i) => `<div class="row"><label for="g${i}">${nb(n)} <small>k=${SHELLS[i]}</small></label><input type="range" id="g${i}" min="0" max="3" step="0.05" value="${P0.gain[i]}"><output id="g${i}v"></output></div>`).join('');
+    // collapsible sections; which ones are open is remembered across visits
+    let secOpen = {}; try { secOpen = JSON.parse(localStorage.getItem('stp.panel.v2')) || {}; } catch (e) {}
+    document.querySelectorAll('.sec').forEach((s) => {
+      const btn = s.querySelector(':scope > .sec-h .sec-t'), id = s.dataset.sec;   // its own header, not a nested one's
+      const set = (open) => { s.classList.toggle('closed', !open); btn.setAttribute('aria-expanded', String(open)); };
+      if (id in secOpen) set(!!secOpen[id]);
+      btn.addEventListener('click', () => { const open = s.classList.contains('closed'); set(open); secOpen[id] = open;
+        try { localStorage.setItem('stp.panel.v2', JSON.stringify(secOpen)); } catch (e) {} });
+    });
     const bind = (id, key, fmt, parse = parseFloat) => {
       const el = $(id), out = $(id + 'v');
       const set = () => { prm[key] = parse(el.value); if (out) out.textContent = fmt(prm[key]); };
@@ -683,6 +725,12 @@ const ui = {
     bind('rLo', 'rLo', (v) => v + '/s', (s) => parseInt(s, 10)); bind('rHi', 'rHi', (v) => v + '/s', (s) => parseInt(s, 10));
     bind('beta', 'beta', (v) => v.toFixed(2)); bind('alphaMax', 'alphaMax', (v) => v.toFixed(2)); bind('wspeed', 'wspeed', (v) => v.toFixed(2));
     for (const id of ['pulse', 'waves', 'showWaves']) $(id).addEventListener('change', (e) => (prm[id] = e.target.checked)); bind('kap', 'kap', (v) => v.toFixed(4)); bind('zoom', 'zoom', (v) => v.toFixed(2) + '×');
+    for (let i = 0; i < 6; i++) { const el = $('g' + i), out = $('g' + i + 'v');
+      const set = () => { prm.gain[i] = parseFloat(el.value); out.textContent = prm.gain[i].toFixed(2) + '×'; };
+      el.addEventListener('input', set); set(); }
+    $('gainReset').addEventListener('click', () => { for (let i = 0; i < 6; i++) { $('g' + i).value = P0.gain[i]; $('g' + i).dispatchEvent(new Event('input')); } });
+    bind('btopk', 'btopk', (v) => String(v), (s) => parseInt(s, 10));
+    $('btop').addEventListener('change', (e) => (prm.btop = e.target.checked));
     bind('fF', 'F', (v) => v.toFixed(4)); bind('fk', 'k', (v) => v.toFixed(4));
     bind('mtau', 'mtau', (v) => v.toFixed(1) + '/s'); bind('meps', 'meps', (v) => v.toFixed(2)); bind('mon', 'mon', (v) => v.toFixed(2));
     bind('mtopk', 'mtopk', (v) => String(v), (s) => parseInt(s, 10)); bind('mlam2', 'mlam2', (v) => v.toFixed(3));
@@ -690,17 +738,33 @@ const ui = {
     for (const id of ['mcomp', 'mcap']) { $(id).addEventListener('change', (e) => (prm[id] = e.target.checked)); prm[id] = $(id).checked; } bind('mzoom', 'mzoom', (v) => v.toFixed(2) + '×');
     $('mpulse').addEventListener('change', (e) => (prm.mpulse = e.target.checked)); prm.mpulse = $('mpulse').checked;
     $('mview').addEventListener('change', (e) => (prm.mview = +e.target.value)); prm.mview = +$('mview').value;
+    // colormap: one setting shared by both modes, shown in each mode's view section
+    const cmSel = document.querySelectorAll('.cmap-sel');
+    const setCmap = (i) => { prm.cmap = i; sim.cm = cmapData(i); cmSel.forEach((s) => (s.value = String(i))); };
+    cmSel.forEach((s) => { s.innerHTML = COLORMAPS.map(([n], i) => `<option value="${i}">${n}</option>`).join('');
+      s.addEventListener('change', (e) => setCmap(+e.target.value)); });
+    setCmap(prm.cmap);
     $('mode-sel').addEventListener('change', (e) => setMode(e.target.value)); setMode($('mode-sel').value);
     $('view-sel').addEventListener('change', (e) => (prm.view = +e.target.value));
-    $('audiofk').addEventListener('change', (e) => { prm.audioFK = e.target.checked; this.sync(); });
+    // (F, k): two-way switch; music shows the regime map, manual shows the sliders and presets
+    const setFK = (music) => { prm.audioFK = music; $('fkMusic').setAttribute('aria-checked', String(music)); $('fkManual').setAttribute('aria-checked', String(!music));
+      $('fkb').classList.toggle('man', !music); this.sync(); };
+    this.setFK = setFK;
+    $('fkMusic').addEventListener('click', () => setFK(true)); $('fkManual').addEventListener('click', () => setFK(false));
+    setFK(prm.audioFK);
+    // info dialog: the longer explanations that used to sit in the control labels
+    const info = $('info'); let infoFrom = null;
+    const showInfo = (on) => { info.hidden = !on; if (on) { infoFrom = document.activeElement; $('infoClose').focus(); } else if (infoFrom) infoFrom.focus(); };
+    $('infoBtn').addEventListener('click', () => showInfo(true)); $('infoClose').addEventListener('click', () => showInfo(false));
+    info.addEventListener('click', (e) => { if (e.target === info) showInfo(false); });
+    this.showInfo = showInfo;
     $('splats').addEventListener('change', (e) => (prm.splats = e.target.checked));
     $('guard').addEventListener('change', (e) => (prm.guard = e.target.checked));
     // read toggles back from the DOM (browsers may restore form state on reload)
-    for (const [id, key] of [['pulse', 'pulse'], ['flowPulse', 'flowPulse'], ['waves', 'waves'], ['showWaves', 'showWaves'], ['splats', 'splats'], ['guard', 'guard']]) prm[key] = $(id).checked;
+    for (const [id, key] of [['pulse', 'pulse'], ['flowPulse', 'flowPulse'], ['waves', 'waves'], ['showWaves', 'showWaves'], ['splats', 'splats'], ['guard', 'guard'], ['btop', 'btop']]) prm[key] = $(id).checked;
     prm.view = +$('view-sel').value;
     $('file').addEventListener('change', (e) => e.target.files[0] && loadFile(e.target.files[0]));
     $('demo').addEventListener('click', loadDemo);
-    $('pick2').addEventListener('click', () => $('file').click());
     $('pick').addEventListener('click', () => $('file').click());
     $('play').addEventListener('click', togglePlay);
     $('reseed').addEventListener('click', reseedAll);
@@ -709,10 +773,11 @@ const ui = {
     document.querySelectorAll('.preset').forEach((b) => b.addEventListener('click', () => {
       const r = REGIMES.find((x) => x[0] === b.dataset.r); $('fF').value = r[1]; $('fk').value = r[2];
       $('fF').dispatchEvent(new Event('input')); $('fk').dispatchEvent(new Event('input'));
-      $('audiofk').checked = false; prm.audioFK = false; this.sync();
+      setFK(false);
     }));
     addEventListener('keydown', (e) => {
       if (e.target.tagName === 'INPUT' && e.target.type !== 'range' && e.target.type !== 'checkbox') return;
+      if (!info.hidden) { if (e.key === 'Escape') showInfo(false); return; }
       if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
       else if (e.key === 'h' || e.key === 'H') toggleUI();
       else if (e.key === 'r' || e.key === 'R') reseedAll();
@@ -720,30 +785,33 @@ const ui = {
     addEventListener('dragover', (e) => { e.preventDefault(); document.body.classList.add('drag'); });
     addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('drag'); });
     addEventListener('drop', (e) => { e.preventDefault(); document.body.classList.remove('drag'); const f = e.dataTransfer.files[0]; if (f) loadFile(f); });
+    document.querySelectorAll('input[type=range]').forEach(fillRange);
+    addEventListener('input', (e) => { if (e.target.type === 'range') fillRange(e.target); });
+    readMapColors();
     this.sync();
   },
   sync() {
     $('play').textContent = audio.playing ? 'Pause' : 'Play';
     $('play').disabled = !audio.buffer;
-    $('track').textContent = audio.buffer ? audio.name : 'No track loaded · manual F, k';
+    $('track').textContent = audio.buffer ? audio.name : 'No song loaded';
     const auto = prm.audioFK && audio.playing;
     $('fF').disabled = auto; $('fk').disabled = auto;
-    $('fkmode').textContent = auto ? 'driven by the music' : 'manual';
   },
   frame: 0,
   update(fps) {
     if (++this.frame % 3) return;
     for (let b = 0; b < 6; b++) this.meters[b].style.height = (100 * feat.env[b]).toFixed(0) + '%';
     if (prm.mode === 'mfg') {
-      let on = 0; for (let b = 0; b < 6; b++) { const a = sim.mD[b] > MFG.T; on += a; this.meters[b].parentNode.classList.toggle('act', a); }
+      let on = 0; for (let b = 0; b < 6; b++) { const a = sim.mD[b] > MFG.T; on += a; const mm = this.meters[b].closest('.m'); mm.classList.toggle('act', a); mm.classList.remove('off'); }
       if (mfg) { const s = mfg.st;
         $('mOn').textContent = on; $('mMax').textContent = s.mmax.toFixed(1); $('mRef').textContent = s.mref.toFixed(1);
         $('mN').textContent = s.n; $('mDt').textContent = s.dt.toFixed(3); $('mSlow').textContent = s.slow > 1 ? (100 / s.slow).toFixed(0) + '%' : '100%'; }
       $('fps').textContent = fps.toFixed(0) + ' fps'; $('dot').style.opacity = feat.flash > 0.05 ? 1 : 0.25;
-      if (audio.buffer) { $('seek').value = audio.time / audio.duration; $('time').textContent = fmtT(audio.time) + ' / ' + fmtT(audio.duration); }
+      if (audio.buffer) { $('seek').value = audio.time / audio.duration; fillRange($('seek')); $('time').textContent = fmtT(audio.time) + ' / ' + fmtT(audio.duration); }
       return;
     }
-    for (let b = 0; b < 6; b++) this.meters[b].parentNode.classList.remove('act');
+    for (let b = 0; b < 6; b++) { const mm = this.meters[b].closest('.m'), on = sim.bGate[b] > 0.5;
+      mm.classList.toggle('act', prm.btop && on); mm.classList.toggle('off', prm.btop && !on); }
     $('rF').textContent = sim.F.toFixed(4); $('rk').textContent = sim.k.toFixed(4);
     $('rd').textContent = (sim.k - ksn(sim.F) >= 0 ? '+' : '−') + Math.abs(sim.k - ksn(sim.F)).toFixed(4);
     $('ru').textContent = fluid.urms.toFixed(2); $('rw').textContent = (fluid.wrms || 0).toFixed(2);
@@ -752,8 +820,8 @@ const ui = {
     $('rl').textContent = feat.loudMed.toFixed(2); $('rb').textContent = feat.brightSlow.toFixed(2);
     $('fps').textContent = fps.toFixed(0) + ' fps';
     $('dot').style.opacity = feat.flash > 0.05 ? 1 : 0.25;
-    if (audio.buffer) { $('seek').value = audio.time / audio.duration; $('time').textContent = fmtT(audio.time) + ' / ' + fmtT(audio.duration); }
-    if (prm.audioFK && audio.playing) { $('fF').value = sim.F; $('fk').value = sim.k; $('fFv').textContent = sim.F.toFixed(4); $('fkv').textContent = sim.k.toFixed(4); }
+    if (audio.buffer) { $('seek').value = audio.time / audio.duration; fillRange($('seek')); $('time').textContent = fmtT(audio.time) + ' / ' + fmtT(audio.duration); }
+    if (prm.audioFK && audio.playing) { $('fF').value = sim.F; $('fk').value = sim.k; fillRange($('fF')); fillRange($('fk')); $('fFv').textContent = sim.F.toFixed(4); $('fkv').textContent = sim.k.toFixed(4); }
     drawMap();
   },
 };
@@ -763,24 +831,37 @@ function toggleUI(force) { document.body.classList.toggle('bare', force); }
 // (F,k) map with the saddle-node curve and the current point
 const mapC = $('map'), mctx = mapC.getContext('2d');
 const KX = [0.035, 0.07], FY = [0, 0.09];
+// map colours follow the panel style (CSS --map-* variables); defaults are the original look
+const MAPC = { pt: '#7fe0ff', curve: 'rgba(255,214,120,.65)', trail: 'rgba(120,220,255,.55)' };
+function readMapColors() {
+  const cs = getComputedStyle(document.body);
+  MAPC.pt = cs.getPropertyValue('--map-pt').trim() || '#7fe0ff';
+  MAPC.curve = cs.getPropertyValue('--map-curve').trim() || 'rgba(255,214,120,.65)';
+  MAPC.trail = cs.getPropertyValue('--map-trail').trim() || 'rgba(120,220,255,.55)';
+}
+// slider fill: --p = how far the thumb is along the track, for styles that colour the filled part
+const fillRange = (el) => el.style.setProperty('--p', (100 * (el.value - el.min) / ((el.max - el.min) || 1)).toFixed(2) + '%');
 function drawMap() {
   const dpr = Math.min(2, devicePixelRatio || 1), W = mapC.clientWidth, H = mapC.clientHeight;
   if (mapC.width !== W * dpr) { mapC.width = W * dpr; mapC.height = H * dpr; }
+  sim.trail.push([sim.k, sim.F]); if (sim.trail.length > 120) sim.trail.shift();
+  if (!W || !H) return;   // (F, k) section collapsed
   const c = mctx; c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H);
   const X = (k) => 28 + (W - 36) * (k - KX[0]) / (KX[1] - KX[0]), Y = (F) => H - 18 - (H - 26) * (F - FY[0]) / (FY[1] - FY[0]);
   c.strokeStyle = 'rgba(255,255,255,.14)'; c.lineWidth = 1; c.strokeRect(X(KX[0]), Y(FY[1]), X(KX[1]) - X(KX[0]), Y(FY[0]) - Y(FY[1]));
   c.fillStyle = 'rgba(255,255,255,.45)'; c.font = '10px system-ui, sans-serif';
-  c.fillText('k →', W - 26, H - 4); c.fillText('F ↑', 2, Y(0.045) + 3);
+  c.fillText('k →', W - 26, H - 4);
+  c.textAlign = 'center'; c.font = '13px system-ui, sans-serif'; c.fillText('↑', 9, Y(0.045) - 6);   // F axis: arrow stacked above the F
+  c.font = '10px system-ui, sans-serif'; c.fillText('F', 9, Y(0.045) + 8); c.textAlign = 'start';
   c.fillText(KX[0].toFixed(3), X(KX[0]), H - 4); c.fillText(FY[1].toFixed(2), 2, Y(FY[1]) + 9); c.fillText(KX[1].toFixed(2), X(KX[1]) - 58, H - 4);
   // saddle-node curve k = √F/2 − F
   c.beginPath();
   for (let i = 0; i <= 120; i++) { const F = 0.0625 * i / 120, k = ksn(F); const x = X(k), y = Y(F); i ? c.lineTo(x, y) : c.moveTo(x, y); }
-  c.strokeStyle = 'rgba(255,214,120,.65)'; c.lineWidth = 1.5; c.stroke();
+  c.strokeStyle = MAPC.curve; c.lineWidth = 1.5; c.stroke();
   for (const [n, F, k] of REGIMES) { c.fillStyle = 'rgba(255,255,255,.35)'; c.beginPath(); c.arc(X(k), Y(F), 2, 0, 7); c.fill(); c.fillStyle = 'rgba(255,255,255,.5)'; c.fillText(n, X(k) + 4, Y(F) + 3); }
-  sim.trail.push([sim.k, sim.F]); if (sim.trail.length > 120) sim.trail.shift();
   c.beginPath(); sim.trail.forEach(([k, F], i) => (i ? c.lineTo(X(k), Y(F)) : c.moveTo(X(k), Y(F))));
-  c.strokeStyle = 'rgba(120,220,255,.55)'; c.lineWidth = 2; c.stroke();
-  c.fillStyle = '#7fe0ff'; c.beginPath(); c.arc(X(sim.k), Y(sim.F), 4.5, 0, 7); c.fill();
+  c.strokeStyle = MAPC.trail; c.lineWidth = 2; c.stroke();
+  c.fillStyle = MAPC.pt; c.beginPath(); c.arc(X(sim.k), Y(sim.F), 4.5, 0, 7); c.fill();
 }
 
 async function loadFile(file) {
@@ -821,7 +902,7 @@ async function loadDemo() {
   } catch (e) { console.error(e); $('status').textContent = 'Audio is not available in this browser.'; }
 }
 function start() {
-  $('status').textContent = ''; $('intro').hidden = true;
+  $('status').textContent = '';
   reseedAll(); feat.resetStats(); feat.bMin = 1; feat.bMax = 0; feat.brightMed = 0.3;
   audio.play(0); ui.sync();
 }
@@ -870,7 +951,7 @@ window.__viz = { feat, sim, fluid, audio, prm, loadDemo, MAP, offline, guard, CO
   async runOffline(b64) {
     await audio.init(); const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
     const buf = await audio.ctx.decodeAudioData(bin.buffer);
-    $('intro').hidden = true; reseedAll(); feat.resetStats();
+    reseedAll(); feat.resetStats();
     offline.buf = buf; offline.t = 0; offline.on = true; return buf.duration;
   }, get cpu() { return cpuMs; } };
 }
