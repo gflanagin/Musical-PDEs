@@ -1,0 +1,820 @@
+% Stirred Turing Patterns -- full mathematical description of the model.
+% Kept in sync with src/fluid.js and src/main.js (Dec 2026). See docs/DESIGN.md for the
+% history of each choice; this file states what the code computes.
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!50!black,citecolor=blue!50!black]{hyperref}
+
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\Z}{\mathbb{Z}}
+\newcommand{\T}{\mathbb{T}}
+\newcommand{\bu}{\mathbf{u}}
+\newcommand{\bU}{\mathbf{U}}
+\newcommand{\bx}{\mathbf{x}}
+\newcommand{\bX}{\mathbf{X}}
+\newcommand{\bk}{\mathbf{k}}
+\newcommand{\bq}{\mathbf{q}}
+\newcommand{\clamp}{\operatorname{clamp}}
+\newcommand{\sstep}{\operatorname{smoothstep}}
+\newcommand{\pos}[1]{\left(#1\right)_{+}}
+\newcommand{\dB}{\,\mathrm{dB}}
+\newcommand{\Hz}{\,\mathrm{Hz}}
+\newcommand{\kHz}{\,\mathrm{kHz}}
+\newcommand{\s}{\,\mathrm{s}}
+\newcommand{\ema}[1]{\xleftarrow{\;#1\;}}
+\newcommand{\rms}{\mathrm{rms}}
+
+\theoremstyle{remark}
+\newtheorem*{remark}{Remark}
+
+\title{Stirred Turing Patterns:\\ the mathematical model}
+\author{}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+A song drives three coupled fields on a doubly periodic square.
+A two-dimensional incompressible Navier--Stokes flow is forced in wavenumber shells by the
+energies of six audio bands. That flow transports a pair of Gray--Scott chemicals and a
+damped Klein--Gordon wave field, and each kick drum launches a wave packet from a random point.
+The coupling runs one way from the flow to the chemistry. The chemistry and the waves are coupled
+both ways: the pattern and the flow's vorticity set the local wave speed, and wave energy locally
+speeds up the reaction clock. Slow audio features (brightness, loudness) move the Gray--Scott
+parameters $(F,k)$ along the saddle-node curve of the homogeneous system. Kick descriptors
+(distortion, decay time, pitch, strength) set the refraction strength, damping, frequency and
+amplitude of the waves. This note gives the equations, the discretizations, the audio feature
+extraction and every constant, as implemented.
+\end{abstract}
+
+\tableofcontents
+
+%===============================================================================================
+\section{Overview}
+%===============================================================================================
+
+\subsection{The coupled system}
+
+Let $t$ be song time in seconds. The model consists of the following parts.
+
+\paragraph{Flow.} On $\T^2 = [0,2\pi)^2$, in a \emph{fluid time} $\tau$ with
+$d\tau/dt = \Phi(t)$ (the ``flow speed''),
+\begin{equation}\label{eq:ns}
+  \partial_\tau \omega + \bu\cdot\nabla\omega = \nu\Delta\omega - \mu_{\mathrm{eff}}\,\omega + G(t)\,f(\bx,\tau),
+  \qquad -\Delta\psi = \omega,\qquad \bu = (\psi_y,\,-\psi_x).
+\end{equation}
+
+\paragraph{Chemistry.} On a $512\times 512$ periodic lattice with unit spacing (coordinates $\bX$, ``cells''),
+\begin{equation}\label{eq:gs}
+\begin{aligned}
+  \partial_t a + \bU\cdot\nabla a &= R(t)\,s(\bX,t)\,\bigl[D_a\Delta a - ab^2 + F(t)\,(1-a)\bigr],\\
+  \partial_t b + \bU\cdot\nabla b &= R(t)\,s(\bX,t)\,\bigl[D_b\Delta b + ab^2 - \bigl(F(t)+k(\bX,t)\bigr)\,b\bigr],
+\end{aligned}
+\end{equation}
+where $\bU = \Phi\,\tfrac{512}{2\pi}\,\bu$ is the fluid velocity in cells per second, $R$ is a
+reaction rate (Gray--Scott steps per second), and $s\in[0.03,1]$ is a local clock factor.
+
+\paragraph{Shockwaves.} On a $256\times256$ periodic lattice (coordinates $\bX_w$), transported by the same flow,
+\begin{equation}\label{eq:wave}
+  \partial_t^2\phi = \nabla\cdot\bigl(c^2\nabla\phi\bigr) - \gamma(t)\,\partial_t\phi - m^2\phi + S(\bX_w,t).
+\end{equation}
+
+\paragraph{Couplings.}
+\begin{align}
+  k(\bX,t) &= \bar k(t) + \kappa\tanh\!\bigl(\omega/\omega_s\bigr), \label{eq:kloc}\\
+  c(\bX,t) &= c_0\,\clamp\!\Bigl(1 - \alpha(t)\bigl[\,b + \lambda\tanh(\omega/\omega_s)\bigr],\ 0.15,\ 1.6\Bigr), \label{eq:cloc}\\
+  s(\bX,t) &= \clamp\!\Bigl(s_g(t) + \beta\,\min\bigl(1,\sqrt{e/e_0}\bigr),\ 0.03,\ 1\Bigr), \label{eq:sloc}
+\end{align}
+with $\omega_s = 1.5\,\omega_\rms + 10^{-3}$ and $e$ the wave energy density
+(Section~\ref{sec:wave}). The flow does not feel the chemistry. The chemistry sets the wave speed
+through $b$, and the waves set the chemistry's clock through $e$.
+
+\paragraph{Audio.} Everything with an explicit $t$ above is a function of the audio:
+$f$ through band energies, $F$ and $\bar k$ through brightness and loudness, and $R$, $S$, $\alpha$, $\gamma$
+through kick detection and kick descriptors. Sections~\ref{sec:audio}--\ref{sec:map} define these maps.
+
+\subsection{Grids, units and clocks}
+
+\begin{center}
+\begin{tabular}{@{}llll@{}}
+\toprule
+Field & Grid & Space unit & Where \\
+\midrule
+Vorticity $\omega$ & $N_f = 64$, pseudo-spectral & $\T^2=[0,2\pi)^2$ & CPU, double precision \\
+Chemicals $a,b$ & $N_c = 512$, finite differences & cell ($h=1$) & GPU, float32 \\
+Wave $\phi,\ \varpi=\partial_t\phi,\ e$ & $N_w = 256$, finite differences & cell ($h=1$) & GPU, float32 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+All three grids cover the same torus. A point $\bx\in\T^2$ corresponds to
+$\bX = \tfrac{N_c}{2\pi}\bx$ and $\bX_w = \tfrac{N_w}{2\pi}\bx$.
+
+The program advances in frames of length $\Delta t_n = \min(0.05\s,\ \text{wall-clock frame time})$
+($\Delta t_n = 1/60\s$ in offline mode). Three clocks run inside a frame:
+\begin{itemize}[nosep]
+  \item the fluid advances by $T_n = \Phi(t_n)\,\Delta t_n$ units of fluid time $\tau$ (less if the CFL budget runs out, \S\ref{sec:cfl});
+  \item the chemistry takes an integer number of Gray--Scott steps of unit size, at a mean rate $R_{\mathrm{run}}$ per second (\S\ref{sec:clock});
+  \item the wave field takes $n_w$ symplectic substeps of size $\Delta t_w$ in seconds (\S\ref{sec:wavedisc}).
+\end{itemize}
+
+%===============================================================================================
+\section{The forced two-dimensional flow}\label{sec:fluid}
+%===============================================================================================
+
+\subsection{Equations}
+
+Equation~\eqref{eq:ns} is the vorticity form of 2D incompressible Navier--Stokes with viscosity
+$\nu = 4\times10^{-3}$ and linear (Ekman/Rayleigh) drag $\mu = 0.2$. The drag matters because of
+the 2D inverse energy cascade: without it, energy injected at the forcing shells piles up in the
+gravest modes $|\bk|=1$ and the flow turns into one large dipole. With $\mu$, the large-scale
+friction time is $1/\mu = 5$ units of fluid time. The direct enstrophy cascade toward small scales
+is dissipated by $\nu|\bk|^2$, which is $0.78$ at $|\bk|=14$ and $1.8$ at the dealiasing cutoff
+$|\bk|\approx 21$. The energy balance is
+\[
+  \frac{d}{d\tau}\,\tfrac12\langle|\bu|^2\rangle = -\nu\langle\omega^2\rangle - \mu_{\mathrm{eff}}\langle|\bu|^2\rangle + G\langle\psi f\rangle,
+\]
+where $\langle\cdot\rangle$ is the spatial mean and the last term is the work done by the forcing
+(obtained by pairing \eqref{eq:ns} with $\psi$; the advection term drops out).
+The mean vorticity is zero on the torus, and $\hat\omega_{\mathbf 0}$ is set to $0$ every step.
+
+\subsection{Shell forcing}\label{sec:forcing}
+
+Each audio band $b\in\{0,\dots,5\}$ forces one wavenumber shell. Its centre is
+$k_b\in\{2,3,5,7,10,14\}$ and its half-plane set of wavevectors is
+\[
+  \mathcal S_b^+ = \bigl\{\bk\in\Z^2:\ k_b - \tfrac12 \le |\bk| < k_b+\tfrac12,\ \ k_y>0 \text{ or } (k_y=0,\,k_x>0)\bigr\},
+  \qquad M_b = |\mathcal S_b^+| = (6,8,14,20,28,44).
+\]
+The forcing is
+\begin{equation}\label{eq:forcing}
+  f(\bx,\tau) = \sum_{b=0}^{5}\frac{A_b(t)}{\sqrt{M_b}}\sum_{\bk\in\mathcal S_b^+} 2\cos\bigl(\bk\cdot\bx + \theta_{\bk}(\tau)\bigr),
+\end{equation}
+so each shell contributes a real field with spatial r.m.s.\ $\sqrt2\,A_b$. The normalization
+$1/\sqrt{M_b}$ makes a band's power independent of how many lattice points its shell contains.
+In the code, $\hat f_{\bk} = N_f^2 A_b M_b^{-1/2} e^{i\theta_{\bk}}$ and
+$\hat f_{-\bk} = \overline{\hat f_{\bk}}$, because the inverse FFT carries the factor $N_f^{-2}$.
+
+\paragraph{Phases.} Each phase performs a Brownian motion in fluid time,
+\[
+  d\theta_{\bk} = \sigma_\theta\,dW_{\bk}(\tau),\qquad \sigma_\theta = 1.2\ \text{rad}/\sqrt{\text{time}},
+\]
+discretized as $\theta_{\bk}\leftarrow\theta_{\bk} + \sigma_\theta\sqrt{\Delta\tau}\,\xi$ with
+$\xi\sim\mathcal N(0,1)$ (Box--Muller) once per substep. Since
+$\mathbb E\,e^{i(\theta(\tau+r)-\theta(\tau))} = e^{-\sigma_\theta^2 r/2}$, the forcing
+decorrelates on the time scale $2/\sigma_\theta^2\approx1.4$ units of fluid time. The forcing is
+therefore a smooth, slowly wandering stirring pattern and not white noise.
+
+\paragraph{Kick scrambles.} When a kick is detected (\S\ref{sec:kickdet}) and at least $0.35\s$ have
+passed since the last scramble, every phase in shells $0$ and $1$ is redrawn i.i.d.\ uniform on
+$[0,2\pi)$. Each kick thus gets a new large-eddy configuration.
+
+\paragraph{Amplitudes.} The band amplitudes are $A_b(t)$ (\S\ref{sec:amps}), and the global gain is the stir
+gain $G(t)$ (default $3$, pulsed toward $3$ on kicks; \S\ref{sec:pulse}).
+
+\subsection{Spectral discretization}
+
+$\omega$ is represented by its $64\times64$ DFT $\hat\omega_{\bk}$ with $k_x,k_y\in\{-32,\dots,31\}$.
+The velocity is recovered from
+\[
+  \hat\psi_{\bk} = \hat\omega_{\bk}/|\bk|^2\ (\bk\neq0),\qquad \hat u_{\bk} = ik_y\hat\psi_{\bk},\qquad \hat v_{\bk} = -ik_x\hat\psi_{\bk}.
+\]
+Because $u,v$ are real, the code packs both into one complex inverse FFT,
+$u + iv = \mathcal F^{-1}\bigl[\hat\psi(k_x + ik_y)\bigr]$, and does the same for
+$\omega_x + i\omega_y = \mathcal F^{-1}[\hat\omega(ik_x - k_y)]$. The advection term
+$\bu\cdot\nabla\omega$ is formed pointwise in physical space and transformed back. It is then
+dealiased with the $2/3$ rule on a square: modes with $|k_x|\ge N_f/3$ or $|k_y|\ge N_f/3$ (that is,
+beyond $|k_{x,y}|\le21$) are zeroed. The explicit right-hand side is
+\[
+  \hat N_{\bk} = -\mathbb 1_{\{|k_x|,|k_y|<N_f/3\}}\,\widehat{(\bu\cdot\nabla\omega)}_{\bk} + G\hat f_{\bk}.
+\]
+
+\subsection{Time stepping: IMEX AB2 / backward Euler}
+
+Advection and forcing are treated with second-order Adams--Bashforth. The linear damping is
+treated with backward Euler, which is exact to integrate in Fourier space:
+\begin{equation}\label{eq:imex}
+  \hat\omega^{n+1}_{\bk} = \frac{\hat\omega^n_{\bk} + \Delta\tau\bigl(\tfrac32\hat N^n_{\bk} - \tfrac12\hat N^{n-1}_{\bk}\bigr)}
+  {1 + \Delta\tau\bigl(\nu|\bk|^2 + \mu_{\mathrm{eff}}^n\bigr)},\qquad \hat\omega^{n+1}_{\mathbf 0}=0.
+\end{equation}
+The first step after a reset, and any step whose $\Delta\tau$ differs from the previous one by more
+than $0.1\%$, uses forward Euler for the explicit part ($\tfrac32,-\tfrac12\to1,0$). AB2 assumes a
+constant step.
+
+\begin{remark}[AB2 on the imaginary axis]
+Advection has purely imaginary eigenvalues $i\,\bk\cdot\bu$. For $y'=i\beta y$, the principal root
+of the AB2 characteristic polynomial $\zeta^2-\zeta = i\beta h(\tfrac32\zeta-\tfrac12)$ satisfies
+$|\zeta| = 1 + \tfrac14(\beta h)^4 + O((\beta h)^6)$, so AB2 is weakly unstable there. The CFL
+rule below keeps $\beta h\le|\bk|_{\max}u_{\max}\Delta\tau\le0.5$, where the exact root grows by
+$2.7\%$ per step (leading-order estimate $1.6\%$); at $\beta h = 0.1$ the growth is $0.0025\%$.
+This growth is absorbed by the implicit viscous and drag damping, and by the soft caps below.
+\end{remark}
+
+\subsection{Soft caps}
+
+The drag coefficient is raised whenever the flow becomes too energetic or mixes too fast:
+\[
+  \mu_{\mathrm{eff}} = \mu\Bigl[1 + 6\pos{\tfrac{u_\rms}{u_{\mathrm{cap}}}-1} + 8\pos{\tfrac{\omega_\rms}{\omega_{\mathrm{cap}}}-1}\Bigr],
+  \qquad u_{\mathrm{cap}} = 1.2,\ \ \omega_{\mathrm{cap}} = 5,
+\]
+where $u_\rms$ and $\omega_\rms$ are spatial r.m.s.\ values of the current state. For $\omega$ this
+follows from Parseval: $\omega_\rms = N_f^{-2}\bigl(\sum_{\bk}|\hat\omega_{\bk}|^2\bigr)^{1/2}$. A cap on
+$\omega_\rms$ is a cap on the typical strain rate, so it bounds how quickly the chemistry is
+stretched. If $u_\rms\ge25$, or if it is not finite, the flow is reset to $\omega\equiv0$.
+
+\subsection{Adaptive substepping and time dilation}\label{sec:cfl}
+
+With $k_{\max} = \sqrt2\lfloor N_f/3\rfloor = 21\sqrt2$, the spectral CFL condition used is
+$u_{\max}k_{\max}\Delta\tau\le C$ with $C = 0.5$. Define the largest safe step
+$\Delta\tau_{\mathrm{safe}}(u) = C/(\max(u,10^{-3})\,k_{\max})$. To advance the fluid by $T_n$ in a frame:
+\[
+  n_{\mathrm{sub}} = \min\Bigl(16,\ \max\bigl(1,\ \lceil T_n/\Delta\tau_{\mathrm{safe}}(1.3\,u_{\max})\rceil\bigr)\Bigr),\qquad
+  \Delta\tau = \begin{cases} T_n/n_{\mathrm{sub}}, & n_{\mathrm{sub}}<16,\\ \min\bigl(T_n/16,\ \Delta\tau_{\mathrm{safe}}(1.3\,u_{\max})\bigr), & n_{\mathrm{sub}} = 16.\end{cases}
+\]
+The factor $1.3$ leaves headroom for growth of $u_{\max}$ within the frame. If the step budget is
+exhausted, the fluid advances less than $T_n$ in that frame (``time dilation'') rather than going
+unstable. The loop also stops early if $u_{\max}k_{\max}\Delta\tau$ exceeds $1.5C$ after any substep.
+
+\subsection{Hand-off to the GPU}
+
+After the substeps, $(u,v,\omega)$ are synthesized on the $64^2$ grid and uploaded as a
+half-precision texture. The chemistry and wave shaders sample it with periodic bilinear
+interpolation. Texel centres are aligned so that chemistry cell $\bX$ reads the fluid at
+$\bx = 2\pi\bX/N_c$. Within a frame the velocity is frozen.
+
+%===============================================================================================
+\section{Gray--Scott chemistry}\label{sec:gs}
+%===============================================================================================
+
+\subsection{Homogeneous states and the saddle-node curve}
+
+Without transport, the reaction kinetics of \eqref{eq:gs} are
+$\dot a = -ab^2 + F(1-a)$ and $\dot b = ab^2-(F+k)b$. The trivial state $(1,0)$ is always linearly
+stable, with eigenvalues $-F$ and $-(F+k)$. A nontrivial state satisfies $ab = F+k$ and
+$(F+k)b = F(1-a)$. Eliminating $a$ gives
+\[
+  \frac{F+k}{F}\,b^2 - b + (F+k) = 0,
+\]
+which has real roots if and only if $1 - 4(F+k)^2/F\ge0$, that is,
+\begin{equation}\label{eq:ksn}
+  k \le k_{\mathrm{sn}}(F) := \tfrac12\sqrt F - F .
+\end{equation}
+On the curve $k=k_{\mathrm{sn}}(F)$, the two nontrivial states are born in a saddle-node
+bifurcation. The curve reaches its maximum $k=1/16$ at $F=1/16$. The rich Pearson regimes
+(spots, mitosis, labyrinths, waves, chaos) live in a thin band around this curve. The audio
+mapping (\S\ref{sec:fk}) therefore parameterizes $k = k_{\mathrm{sn}}(F)+\delta$ with $|\delta|\lesssim 0.004$.
+
+\subsection{Linear stability (orientation only)}
+
+At a nontrivial state $(a^*,b^*)$, using $a^*b^* = F+k$, the Jacobian is
+\[
+  J = \begin{pmatrix} -b^{*2}-F & -2(F+k)\\ b^{*2} & F+k\end{pmatrix}.
+\]
+A Fourier mode $e^{i\bq\cdot\bX}$ grows if $J - |\bq|^2\operatorname{diag}(D_a,D_b)$ has an eigenvalue
+with positive real part. The diffusion-driven (Turing) condition is that
+$\det\bigl(J-q^2D\bigr)<0$ for some $q$ while $J$ itself is stable. With $D_a = 2D_b$, the ratio is
+modest, and most of the visually interesting regimes are finite-amplitude, self-replicating
+structures near the saddle-node rather than small-amplitude Turing modes of $(a^*,b^*)$. This
+explains why the regime map is organized by distance to $k_{\mathrm{sn}}$ and not by a Turing
+threshold.
+
+\subsection{Units}
+
+The code uses $D_a = 0.2097$, $D_b = 0.105$, grid spacing $h=1$ and one unit of time per step.
+These are Pearson's (1993) values $D_u = 2\times10^{-5}$ and $D_v = 10^{-5}$ on a $2.5\times2.5$
+domain with $256^2$ points, rescaled to lattice units: $2\times10^{-5}\cdot(256/2.5)^2 = 0.2097$.
+Only $D_a/D_b = 2$ and the time unit enter the $(F,k)$ regime map, so Pearson's and Munafo's maps
+apply directly.
+
+\subsection{Vorticity-dependent kill rate}
+
+The kill rate varies in space with the flow, as in \eqref{eq:kloc}:
+\[
+  k(\bX,t) = \bar k(t) + \kappa\tanh\bigl(\omega(\bX)/\omega_s\bigr),\qquad \kappa = 0.0025,\quad \omega_s = 1.5\,\omega_\rms+10^{-3}.
+\]
+Because $\kappa$ is comparable to the loudness-driven offset $|\delta|\le0.004$, eddies of one sign
+sit on the dense side of the saddle-node curve and eddies of the other sign on the sparse side. The
+pattern then inherits the flow's spatial structure instead of being one uniform texture. The
+normalization by $\omega_\rms$ makes this independent of overall flow strength.
+
+\subsection{Reaction clock}\label{sec:clock}
+
+The chemistry advances by an integer number of steps per frame. An accumulator $Q$ gives
+\[
+  Q\leftarrow Q + R_{\mathrm{run}}\Delta t_n,\qquad n_{\mathrm{rd}} = \min(64,\lfloor Q\rfloor),\qquad Q\leftarrow Q - n_{\mathrm{rd}},\qquad Q\leftarrow0\ \text{if } Q>4 .
+\]
+Each step is scaled pointwise by $s(\bX)$ from \eqref{eq:sloc}. The global part $s_g$ and the run
+rate $R_{\mathrm{run}}$ depend on whether shockwaves are enabled:
+\[
+  R_{\mathrm{run}} = \begin{cases} R(t), & \text{waves off},\\ \max(R_{\mathrm{hi}},R(t)) = R_{\mathrm{hi}}, & \text{waves on},\end{cases}
+  \qquad s_g = R(t)/R_{\mathrm{run}} .
+\]
+With waves off, $s\equiv1$ and the chemistry takes full-size steps at rate $R(t)$. With waves on,
+it always steps at the kick rate $R_{\mathrm{hi}}$ with reduced steps $s_g\in[R_{\mathrm{lo}}/R_{\mathrm{hi}},1] = [0.2,1]$.
+That leaves room for a wavefront to raise $s$ locally up to $1$, giving the medium the kick
+reaction rate exactly where the wave is. In either case the effective rate is
+$R_{\mathrm{run}}\,s_g = R(t)$ wherever $e=0$. The definition of $R(t)$ is in \S\ref{sec:pulse}.
+
+\begin{remark}
+In \eqref{eq:gs} the factor $Rs$ multiplies the diffusion as well as the reaction, so changing it
+changes the speed of the whole reaction--diffusion clock relative to advection. This is the
+Damk\"ohler-number control of \S\ref{sec:scales}. It does not change the pattern wavelength, which
+is set by the ratio of diffusion to reaction.
+\end{remark}
+
+\subsection{Reaction--diffusion step}
+
+One step (Jacobi style: every update reads the previous state) is
+\begin{align*}
+  a &\leftarrow \clamp_{[0,1]}\Bigl(a + s\bigl[D_a\Delta_h a - ab^2 + F(1-a)\bigr]\Bigr),\\
+  b &\leftarrow \clamp_{[0,1]}\Bigl(b + s\bigl[D_b\Delta_h b + ab^2 - (F+k)b\bigr]\Bigr),
+\end{align*}
+with the periodic five-point Laplacian $\Delta_h a_{ij} = a_{i+1,j}+a_{i-1,j}+a_{i,j+1}+a_{i,j-1}-4a_{ij}$.
+Forward Euler on the diffusion part is stable when $sD\le1/4$ (the symbol of $\Delta_h$ lies in
+$[-8,0]$). Here $D_a = 0.2097<0.25$ and $s\le1$, so the scheme is stable. The clamp to $[0,1]$ keeps
+the discrete map in the invariant region of the continuous kinetics, and non-finite values are reset
+to $(1,0)$.
+
+\subsection{Transport: semi-Lagrangian advection}\label{sec:sl}
+
+Advection is applied once per frame, split from the reaction. The displacement per unit fluid velocity is
+$d_n = T_n N_c/(2\pi)$ cells. Each cell traces back with the RK2 midpoint rule,
+\[
+  \bX_m = \bX - \tfrac12 d_n\,\bu(\bX),\qquad \bX^* = \bX - d_n\,\bu(\bX_m),\qquad
+  a^{+}(\bX) = \mathcal I[a](\bX^*),
+\]
+and likewise for $b$. Here $\mathcal I$ is tensor-product Catmull--Rom interpolation clamped to the
+local range. If $\bX^*-\tfrac12 = \mathbf i + \boldsymbol\vartheta$ with $\mathbf i\in\Z^2$ and
+$\boldsymbol\vartheta\in[0,1)^2$, the 1D weights on nodes $i-1,i,i+1,i+2$ are
+\[
+  w_{-1} = -\tfrac12\vartheta + \vartheta^2 - \tfrac12\vartheta^3,\quad
+  w_0 = 1 - \tfrac52\vartheta^2 + \tfrac32\vartheta^3,\quad
+  w_1 = \tfrac12\vartheta + 2\vartheta^2 - \tfrac32\vartheta^3,\quad
+  w_2 = -\tfrac12\vartheta^2 + \tfrac12\vartheta^3,
+\]
+and the result is clamped to $[\min,\max]$ of the four nodes of the enclosing cell
+$\{\mathbf i,\mathbf i+\mathbf e_x,\mathbf i+\mathbf e_y,\mathbf i+\mathbf e_x+\mathbf e_y\}$.
+The clamp gives a local discrete maximum principle (no new extrema, so no over/undershoot at sharp
+spot edges). Where the clamp is inactive, the interpolant is third-order accurate.
+
+\begin{remark}[Why not bilinear]
+Linear interpolation at fractional offset $\vartheta$ acts on a smooth profile like a random shift
+with variance $\vartheta(1-\vartheta)h^2$, so it adds a numerical diffusion of $\vartheta(1-\vartheta)/2\le1/8$
+cells$^2$ per frame and axis. That is the same order as a whole reaction step's $D_b = 0.105$, and
+it is applied every frame. In practice it erased the Turing patterns. The clamped cubic has no
+$O(h^2)$ diffusion term.
+\end{remark}
+
+The semi-Lagrangian step is unconditionally stable, so it needs no CFL restriction. Its accuracy
+degrades only when $d_n|\nabla\bu|$ is not small, which the soft cap on $\omega_\rms$ prevents.
+
+\subsection{Seeds, initial data and reseeding}\label{sec:seeds}
+
+\paragraph{Initial data.} $a\equiv1$, $b\equiv0$, except for 40 squares at uniformly random centres
+with half-width $r\in\{3,\dots,10\}$. Inside them, $a = 0.5+0.02\,U$ and $b = 0.25+0.02\,U$, with
+$U\sim\mathcal U[0,1]$ i.i.d.\ per cell.
+
+\paragraph{Splats.} A seed at $\bX_s$ with radius $r$ (in cells) applies, with the periodic distance $|\cdot|_{\mathrm{per}}$,
+\[
+  m(\bX) = 1 - \sstep\bigl(0.55r,\ r,\ |\bX-\bX_s|_{\mathrm{per}}\bigr),\qquad
+  a\leftarrow(1-m)\,a + 0.5\,m,\qquad b\leftarrow\max(b,\ 0.25\,m),
+\]
+where $\sstep(e_0,e_1,x) = 3\xi^2-2\xi^3$ with $\xi = \clamp((x-e_0)/(e_1-e_0),0,1)$. At most 8 seeds
+are applied per frame. Seeds come from audio onsets (\S\ref{sec:onset}), from 2\,s of silence (one
+seed, $r\sim\mathcal U[5,9]$), and from the fill limiter when the canvas has died out (\S\ref{sec:fill}).
+
+%===============================================================================================
+\section{Kick shockwaves}\label{sec:wave}
+%===============================================================================================
+
+\subsection{Equation and medium}
+
+Equation \eqref{eq:wave} is a damped Klein--Gordon equation in divergence form with variable speed.
+The state is $(\phi,\varpi)$ with $\varpi = \partial_t\phi$. Space is measured in cells of the $256^2$
+grid and time in seconds. The background speed is $c_0 = v_w N_w$ cells/s, with
+$v_w = 0.8$ screens per second by default. The medium is
+\[
+  c(\bX_w) = c_0\,\clamp\Bigl(1-\alpha\bigl[b + \lambda\tanh(\omega/\omega_s)\bigr],\ 0.15,\ 1.6\Bigr),\qquad \lambda = 0.15 .
+\]
+Here $b$ is read from the chemistry at the corresponding cell (nearest sample, every second cell
+of the $512^2$ grid) and $\omega$ is read bilinearly from the fluid. The pattern slows the wave, so
+rays bend toward high-$b$ blobs and fronts crumple on them. The eddy term speeds the wave up in
+eddies of one sign and slows it in the other, so fronts also wobble at the eddy scale. The
+refraction strength $\alpha(t)$ follows the kick's distortion (\S\ref{sec:wavepar}).
+
+\subsection{Source}
+
+At each detected kick, a new source position $\bX_S$ is drawn uniformly on the torus and the source
+phase is reset to $\theta_S = 0$. The source is
+\[
+  S(\bX_w,t) = A_S\,E_K(t)\,\sin\theta_S(t)\,\exp\!\bigl(-|\bX_w-\bX_S|_{\mathrm{per}}^2/r_S^2\bigr),\qquad
+  \dot\theta_S = 2\pi f_K/8,
+\]
+with $A_S = 12000$ and $r_S = 3$ cells. $E_K(t)\in[0,1]$ is the live low-end amplitude of the current
+kick (\S\ref{sec:kickdesc}), which is zero $0.8\s$ after the kick. $f_K$ is the kick pitch, scaled
+down by a factor of 8 to a visible ripple frequency.
+
+\begin{remark}[Why the source oscillates]
+For a constant source $S_0$, the steady state solves the screened Poisson equation
+$-c^2\Delta\phi + m^2\phi = S_0$. Its solution is a static bump with screening length
+$c/m\approx 51$ cells at $c=c_0$, which is a bright spot that never radiates. Only the time-varying
+part of $S$ radiates.
+\end{remark}
+
+\subsection{Dispersion and scales}
+
+For constant $c$, plane waves $e^{i(\bq\cdot\bX-\Omega t)}$ satisfy
+\[
+  \Omega^2 + i\gamma\Omega = c^2|\bq|^2 + m^2,\qquad
+  \Omega\approx\pm\sqrt{c^2|\bq|^2+m^2} - \tfrac{i}{2}\gamma\quad(\gamma\ll\Omega).
+\]
+The mass $m = 4\s^{-1}$ ($m^2 = 16$) is far below the source frequencies $2\pi f_K/8\in[27,126]\s^{-1}$
+($f_K\in[35,160]\Hz$). The waves are therefore nearly non-dispersive, with group velocity
+$c\,(1-m^2/2\Omega^2)\approx c$, and the wavelength is $8c/f_K$: about $27$ cells for a $60\Hz$
+kick at $c=c_0$. The mass only removes static offsets. Amplitude decays like $e^{-\gamma t/2}$,
+so energy decays like $e^{-\gamma t}$, and a front travels roughly $c/\gamma$ cells (51 to 410 cells
+for $\gamma\in[0.5,4]$) before its energy drops by $1/e$.
+
+\subsection{Discretization}\label{sec:wavedisc}
+
+\paragraph{Spatial operator.} The flux form uses face-averaged $c^2$:
+\[
+  (L_h\phi)_p = \tfrac12\sum_{q\in\mathcal N(p)}\bigl(c_q^2 + c_p^2\bigr)(\phi_q-\phi_p),
+\]
+where $\mathcal N(p)$ are the four lattice neighbours. $L_h$ is symmetric and negative semidefinite:
+$\sum_p\phi_p(L_h\phi)_p = -\tfrac12\sum_{\langle p,q\rangle}(c_p^2+c_q^2)(\phi_q-\phi_p)^2\le0$. The
+undamped, unforced semi-discrete system therefore conserves
+$H = \tfrac12\sum_p\bigl(\varpi_p^2 + m^2\phi_p^2\bigr) - \tfrac12\sum_p\phi_p(L_h\phi)_p$.
+
+\paragraph{Time stepping.} Symplectic Euler (``kick then drift''):
+\[
+  \varpi^{j+1} = \varpi^j + \Delta t_w\bigl(L_h\phi^j - \gamma\varpi^j - m^2\phi^j + S^j\bigr),\qquad
+  \phi^{j+1} = \phi^j + \Delta t_w\,\varpi^{j+1}.
+\]
+For $\phi'' = -K\phi$ with $K = -L_h+m^2$ symmetric positive definite, this is stable if and only if
+$\Delta t_w^2\lambda_{\max}(K)<4$. By Gershgorin, $\lambda_{\max}(-L_h)\le 8c_{\max}^2$, so the
+condition is $c_{\max}\Delta t_w\lesssim1/\sqrt2\approx0.707$ (the $m^2$ correction is negligible).
+The code uses $0.5$:
+\[
+  c_{\max} = c_0\min\bigl(1.6,\ 1+\alpha\lambda\bigr),\qquad
+  n_w = \min\Bigl(64,\max\bigl(1,\lceil \Delta t_n c_{\max}/0.5\rceil\bigr)\Bigr),\qquad
+  \Delta t_w = \min\bigl(\Delta t_n/n_w,\ 0.5/c_{\max}\bigr).
+\]
+The bound $c\le c_{\max}$ holds because $b\ge0$ and $\tanh\ge-1$. With $\gamma\le4$ and
+$\Delta t_w\le 0.5/c_0\approx2.4\,$ms, $\gamma\Delta t_w\le0.01$, so explicit damping is harmless.
+The source phase advances by $2\pi(f_K/8)\Delta t_w$ before each substep.
+
+\paragraph{Energy density.} A third channel stores
+\[
+  e_p = \varpi_p^2 + c_p^2\,|\nabla_h\phi|_p^2,\qquad \nabla_h\phi = \tfrac12(\phi_E-\phi_W,\ \phi_N-\phi_S),
+\]
+which is twice the kinetic plus gradient energy density (the mass term is omitted). It drives the
+coupling \eqref{eq:sloc} and the wavefront overlay.
+
+\paragraph{Guards.} If $e$ is not finite, or $|\phi|>10^4$, or $|\varpi|>10^7$, the cell is set to $(0,0,0)$, so a local blow-up cannot spread.
+
+\paragraph{Transport.} After the wave substeps, the triple $(\phi,\varpi,e)$ is advected by the same
+clamped semi-Lagrangian scheme with displacement $d_n^{w} = T_n N_w/(2\pi)$.
+
+\subsection{Wave-to-reaction coupling}
+
+With $e_0 = 40$ fixed (a full-strength crest is $\approx e_0$) and $\beta = 1$ by default,
+\[
+  s(\bX) = \clamp\Bigl(s_g + \beta\min\bigl(1,\sqrt{e(\bX_w)/e_0}\bigr),\ 0.03,\ 1\Bigr),
+\]
+where $e$ is read at the corresponding wave cell (nearest sample). The square root makes the boost
+proportional to the local wave amplitude. An earlier adaptive $e_0$ normalized away the loudness
+differences between kicks and was replaced by this constant.
+
+%===============================================================================================
+\section{Audio analysis}\label{sec:audio}
+%===============================================================================================
+
+\subsection{Spectrum}
+
+Every frame, the last $N=2048$ samples $x_n$ (sample rate $f_s$) are windowed with the Blackman window
+$w_n = 0.42-0.5\cos(2\pi n/N)+0.08\cos(4\pi n/N)$ and transformed:
+\[
+  m_j = \frac1N\Bigl|\sum_{n=0}^{N-1}w_nx_n\,e^{-2\pi\mathrm{i}\,nj/N}\Bigr|,\qquad f_j = j\,f_s/N,\qquad p_j = m_j^2,\qquad j=1,\dots,1023.
+\]
+No temporal smoothing is applied (Web Audio \texttt{AnalyserNode} with smoothing $0$; offline mode
+reproduces it). For a frequency range $I$, write $P_I = \sum_{f_j\in I}p_j$. The audio output is
+delayed by $60\,$ms to hide the analysis and detection latency (about 40\,ms).
+
+\subsection{Two operators}
+
+\paragraph{Exponential moving average.} The notation $y\ema{\tau}x$ means
+\[
+  y \leftarrow y + (x-y)\bigl(1-e^{-\Delta t/\tau}\bigr),
+\]
+which is the exact update of $\dot y = (x-y)/\tau$ with $x$ held over the frame. With an
+attack/release pair, $y\ema{\tau_a/\tau_r}x$ uses $\tau_a$ if $x>y$ and $\tau_r$ otherwise.
+
+\paragraph{Running score.} For a level $L(t)$ (in dB unless noted), the score
+$\mathcal S(L;\tau,s_{\min},c,w)\in[0,1]$ keeps a running mean and variance
+\[
+  \mu\ema{\tau_e}L,\qquad v\ema{\tau_e}(L-\mu)^2,\qquad \tau_e = \min(\tau,\ 1+\mathrm{age}),
+\]
+(initialized $\mu=L$, $v=36$; the window grows while the song warms up) and returns
+\[
+  \mathcal S = \clamp\Bigl(c + \frac{L-\mu}{w\,\max(s_{\min},\sqrt v)},\ 0,\ 1\Bigr),
+\]
+or $0$ if $L<-90\dB$. This is a z-score with a floor on the spread. It lets a heavily compressed
+master still sweep the full range.
+
+\subsection{Band envelopes}\label{sec:bands}
+
+The band edges are $(30,100,250,600,1500,4000,12000)\Hz$, giving bands sub, bass, low-mid, mid,
+presence and air. For band $b$ with $n_b$ bins and geometric centre $f_{c,b}=\sqrt{e_be_{b+1}}$,
+\[
+  L_b = 10\log_{10}\!\Bigl(\frac{P_b}{\max(1,n_b)}+10^{-12}\Bigr) + 10\log_{10}\frac{f_{c,b}}{1000\Hz}.
+\]
+The second term is a $+3\dB$/octave tilt, which makes pink noise ($\text{PSD}\propto1/f$) read flat. Then
+\[
+  x_b = \mathcal S(L_b;\,20\s,\,3\dB,\,0.4,\,3.5),\qquad
+  \pi_b = \clamp\Bigl(1-\frac{\mu_{\max}-\mu_b-18}{24},\,0,\,1\Bigr),\qquad
+  \varepsilon_b\ema{0.02/0.25\s}x_b\pi_b,
+\]
+where $\mu_b$ is band $b$'s running mean and $\mu_{\max} = \max_b\mu_b$. The presence gate $\pi_b$
+fades a band out linearly between $18$ and $42\dB$ below the strongest band, so the z-score cannot
+inflate an empty band.
+
+\subsection{Loudness}
+
+\[
+  L_{\mathrm{tot}} = 10\log_{10}\Bigl(\tfrac1{1024}\textstyle\sum_jp_j + 10^{-12}\Bigr),\qquad
+  \ell\ema{0.03/0.3\s}\mathcal S(L_{\mathrm{tot}};\,30\s,\,2\dB,\,0.5,\,2.5),\qquad
+  \mathcal L\ema{0.8\s}\ell .
+\]
+$\mathcal L$ (``loudness'') drives $k$. A slower copy $\ema{3\s}$ only tints the palette.
+
+\subsection{Brightness}
+
+With the amplitude-weighted spectral centroid $\bar f = \sum_jf_jm_j/\sum_jm_j$,
+\[
+  \eta_0 = \clamp\Bigl(\frac{\log_2(\bar f/200\Hz)}{\log_2 40},\,0,\,1\Bigr),\qquad
+  \eta_1\ema{1\s}\eta_0,\qquad
+  \mathcal B\ema{2\s}\mathcal S(\eta_1;\,20\s,\,0.03,\,0.5,\,2).
+\]
+Here $\eta_0$ maps $200\Hz$ to $8\kHz$ logarithmically onto $[0,1]$. The score maps $\mu\pm\sigma$ of
+the song's recent brightness onto $[0,1]$, so every song sweeps the whole $F$ range.
+
+\subsection{Onsets}\label{sec:onset}
+
+With log-compressed magnitudes $\ell_j = \ln(1+1000\,m_j)$, the spectral flux and its ratio to a running mean are
+\[
+  \Xi = \sum_{f_j<10\kHz}\pos{\ell_j^{\,n}-\ell_j^{\,n-1}},\qquad \bar\Xi\ema{1\s}\Xi,\qquad r = \Xi/(\bar\Xi+10^{-6}).
+\]
+An onset fires when $r>1.6$, at least $0.12\s$ have passed since the last onset, and $\ell>0.12$.
+Its strength is $o = \min(3,\,r-1)$.
+
+\subsection{Kick detector}\label{sec:kickdet}
+
+Let $L_K = 10\log_{10}P_{[40,130)}$ and $L_O = 10\log_{10}P_{[130,10^4)}$, and define the rises over
+the last 100\,ms
+\[
+  \rho_K(t) = L_K(t) - \min_{t'\in[t-0.1,\,t]}L_K(t'),\qquad \rho_O(t) = L_O(t) - \min_{t'\in[t-0.1,\,t]}L_O(t').
+\]
+Let $Q_{0.8}(t)$ be the 80th percentile of $L_K$ over $(t-4,t]$. A kick fires at $t$ if and only if
+\[
+  \rho_K\ge7\dB,\qquad \rho_K\ge\rho_O-8\dB,\qquad L_K\ge Q_{0.8}-10\dB,\qquad L_K>-90\dB,\qquad t-t_K^{\mathrm{last}}>0.12\s .
+\]
+The second condition rejects broadband swells, crashes and drops, where everything rises together.
+The third rejects quiet low-end blips. The kick strength is $\kappa_K = \min\bigl(3,\ 1+(\rho_K-7)/6\bigr)$.
+On a hand-labelled test, the detector found 69 of 71 kicks with 9 false triggers (8 of them low toms).
+
+\subsection{Kick descriptors}\label{sec:kickdesc}
+
+Let $t_K$ be the time of the last kick and $\mathrm{age} = t-t_K$. Write
+$P_B = P_{[30,160)}$ (kick body), $P_H = P_{[160,1600)}$ (where a distorted kick's harmonics land) and
+$P_L = P_{[20,160)}$ (sub + bass). Values from the frame just before the kick are marked with a superscript $-$.
+
+\paragraph{Distortion $\mathcal D$.} Over the first $80\,$ms, track $B_{\max} = \max P_B$ and $H_{\max} = \max P_H$. Then
+\[
+  \Delta B = \max\bigl(B_{\max}-P_B^-,\ 0.3B_{\max}\bigr),\quad \Delta H = \max\bigl(H_{\max}-P_H^-,\ 0\bigr),\quad
+  r_{\mathcal D} = 10\log_{10}\frac{\Delta H+10^{-6}B_{\max}}{\Delta B},
+\]
+and if $r_{\mathcal D}>-40\dB$, set $\mathcal D = \clamp\bigl((r_{\mathcal D}+18)/16,\,0,\,1\bigr)$. Reference values of
+$r_{\mathcal D}$: clean 808 about $-50$, industrial hardcore about $-8$ to $-5$, gabber about $0\dB$.
+
+\paragraph{Decay $\tau_{10}$.} After a kick, $t_{\mathrm{pk}}$ tracks the time of the peak of $10\log_{10}P_B$.
+The first time $P_B$ falls $10\dB$ below that peak, the sample $\hat\tau = \clamp(t-t_{\mathrm{pk}},0.03,0.8)$
+is taken. The sample is $0.8$ if this has not happened by age $0.8\s$, and $t-t_{\mathrm{pk}}$ if the next
+kick arrives first. Then $\tau_{10}\leftarrow0.6\,\tau_{10}+0.4\,\hat\tau$ (initially $0.18\s$).
+
+\paragraph{Pitch $f_K$.} After the first kick, every frame,
+$f_K\ema{0.05\s}\clamp\bigl(\sum_{[30,160)}f_jp_j/P_B,\ 35,\ 160\bigr)$ (initially $60\Hz$).
+
+\paragraph{Strength $E_K(t)$.} A reference level $L_{\mathrm{top}}$ is the running maximum of
+$10\log_{10}\max_{\mathrm{age}}P_L$ over kicks, forgetting $0.3\dB/\mathrm{s}$. With $P_{\mathrm{ref}} = 10^{L_{\mathrm{top}}/10}$,
+\[
+  E_K(t) = \begin{cases}\clamp\bigl(\sqrt{P_L(t)/P_{\mathrm{ref}}},\,0,\,1\bigr), & \mathrm{age}<0.8\s,\\ 0, & \text{otherwise}.\end{cases}
+\]
+The emitted amplitude is proportional to the live low-end amplitude, so the energy a kick radiates
+scales with the low-end energy it actually has, long sub tails included. The loudest kicks of the
+song peak at $1$.
+
+%===============================================================================================
+\section{From audio features to model parameters}\label{sec:map}
+%===============================================================================================
+
+\subsection{The $(F,k)$ map}\label{sec:fk}
+
+\begin{equation}\label{eq:fk}
+  F(t) = F_{\mathrm{d}} + (F_{\mathrm{b}}-F_{\mathrm{d}})\,\mathcal B(t),\qquad
+  \bar k(t) = \min\Bigl(k_{\mathrm{cap}},\ k_{\mathrm{sn}}(F) + \delta_q + (\delta_l-\delta_q)\,\mathcal L(t)\Bigr) + \delta_I(t),
+\end{equation}
+with $F_{\mathrm d} = 0.060$, $F_{\mathrm b} = 0.010$, $\delta_q = +0.004$, $\delta_l = -0.004$ and $k_{\mathrm{cap}} = 0.0655$.
+Dark music gives large $F$ (coral and holes); bright music gives small $F$ (maze, then chaos, then
+waves). Quiet music sits just outside the saddle-node curve (sparse spots, mitosis); loud music sits
+inside it (labyrinths, waves). The cap only binds near $F\approx F_{\mathrm d}$ in quiet passages,
+where $k_{\mathrm{sn}}+\delta_q$ would exceed $0.0655$. When the music does not drive $(F,k)$, they are
+set by hand.
+
+\subsection{Fill limiter}\label{sec:fill}
+
+Every 8 frames the coverage $C = |\{\bX:b(\bX)>0.1\}|/N_c^2$ is measured. When audio drives $(F,k)$:
+\[
+  \delta_I\leftarrow\begin{cases}\min\bigl(0.003,\ \delta_I + 0.004\,(C-0.55)\,\Delta t_n\bigr), & C>0.55,\\[2pt]
+  \delta_I\ \text{relaxed toward } 0 \text{ with } \ema{3\s}, & \text{otherwise}.\end{cases}
+\]
+This is an integral controller with a dead zone below $55\%$ coverage and a saturation at $+0.003$. It
+only pushes $k$ up (thinning the pattern) when the canvas is nearly full, so normally $(F,k)$ is
+exactly what \eqref{eq:fk} says. If $C<0.02$, two seeds with $r\sim\mathcal U[5,9]$ are dropped every $0.25\s$.
+
+\subsection{Flow forcing amplitudes}\label{sec:amps}
+
+\[
+  A_b(t) = \varepsilon_b(t)^{3/2}\ \ (\text{idle: } A = (0.3,0.25,0.15,0.08,0.05,0.05)),\qquad
+  A_0\leftarrow A_0+K(t),\qquad A_1\leftarrow A_1+0.6\,K(t).
+\]
+The exponent $3/2$ expands the top of the envelope range. The kick envelope $K$ takes
+$K\leftarrow\max\bigl(K,\ 0.5\min(1.5,\kappa_K)\bigr)$ on each kick and then $K\ema{0.18\s}0$ every
+frame. Taking the maximum instead of the sum keeps fast kick rolls from piling up.
+
+\subsection{Reaction pulse, reaction rate and flow pulse}\label{sec:pulse}
+
+The pulse $\Pi$ jumps to $1$ on each kick and decays as $\Pi\ema{\tau_\Pi}0$ with
+$\tau_\Pi = \clamp(1.5\,\tau_{10},\,0.08,\,0.6)\s$: a short click gives a short pulse and a boomy kick a long one. Then
+\[
+  R(t) = R_{\mathrm{lo}} + (R_{\mathrm{hi}}-R_{\mathrm{lo}})\,\Pi(t),\qquad R_{\mathrm{lo}} = 60\s^{-1},\quad R_{\mathrm{hi}} = 600\s^{-1}
+\]
+($R\equiv R_{\mathrm{lo}}$ when the reaction pulse is off). The flow pulse (on by default) applies the same
+interpolation to the stir gain, $G = G_{\mathrm{lo}}+(G_{\mathrm{hi}}-G_{\mathrm{lo}})\Pi$, and to the flow speed,
+$\Phi = \Phi_{\mathrm{lo}}+(\Phi_{\mathrm{hi}}-\Phi_{\mathrm{lo}})\Pi$, with defaults $G:3\to3$ and $\Phi:2\to3$.
+
+\paragraph{Default settings.} Both pulses on, shockwaves off ($\beta$ coupling inactive, so
+$R_{\mathrm{run}} = R$), fill limiter off ($\delta_I\equiv0$), zoom $z = 0.5$, chemicals-only view.
+
+\subsection{Wave parameters}\label{sec:wavepar}
+
+\[
+  \alpha\ema{0.3\s}\alpha_{\max}\,\mathcal D,\quad \alpha_{\max} = 2.5;\qquad
+  \gamma = \clamp\bigl(0.25/\tau_{10},\ 0.5,\ 4\bigr)\s^{-1};\qquad m^2 = 16\s^{-2}.
+\]
+Distorted kicks refract strongly. Fast-dying kicks fade fast: when unclamped, the energy e-folding
+time is $1/\gamma = 4\tau_{10}$. There is a single $\alpha$ for the whole field, so overlapping rings
+share the latest kick's refraction.
+
+%===============================================================================================
+\section{Scales and dimensionless groups}\label{sec:scales}
+%===============================================================================================
+
+\paragraph{Forcing scales on screen.} Shell $k_b$ has wavelength $N_c/k_b$ cells:
+$256,171,102,73,51,37$ for $k_b = 2,\dots,14$. Bass drives screen-sized eddies, and the air band drives eddies a few spot diameters across.
+
+\paragraph{Damk\"ohler number.} In song time the chemistry runs at $Rs$ steps per second, and an
+intrinsic Gray--Scott rate per step is $O(F+k)\approx0.1$. The strain rate seen by the chemistry is
+$\Phi|\nabla\bu|$, since the factor $N_c/2\pi$ cancels between $\bU$ and $\nabla_{\bX}$, and its
+typical size is $\Phi\,\omega_\rms$. A working definition is
+\[
+  \mathrm{Da} \sim \frac{R\,s\,(F+k)}{\Phi\,\omega_\rms}.
+\]
+With the defaults ($R = 60\to600\s^{-1}$, $\Phi = 2\to3$) and $\omega_\rms\in[1,5]$, this gives
+$\mathrm{Da}\approx0.6$--$3$ at idle and $4$--$20$ at the peak of a kick pulse (the earlier defaults
+$R = 360\to1800$, $\Phi = 1$ gave $7$--$36$ and $36$--$180$). High Da gives crisp, separate structures
+that reform faster than they are stretched. Low Da gives marbled, stirred-in streaks. The reaction
+pulse and the wave coupling are modulations of Da in time and in space.
+
+\paragraph{Batchelor-type scale.} The effective diffusivity of $b$ in cells$^2$/s is $RsD_b$ (about
+$6$ at the default idle rate). Balancing it against strain gives
+$\ell_B = \sqrt{RsD_b/(\Phi\omega_\rms)}\approx0.8$--$1.8$ cells at idle and $2$--$5$ cells at a kick
+with the defaults ($3$--$6$ and $6$--$14$ with the earlier $R = 360\to1800$, $\Phi = 1$).
+These lengths are comparable to the spot size, so stirring and pattern formation compete at the
+same scale. That competition is the intended effect, and it is also why the numerical diffusion of
+the transport scheme (\S\ref{sec:sl}) mattered.
+
+%===============================================================================================
+\section{One frame, in order}\label{sec:frame}
+%===============================================================================================
+
+\begin{enumerate}[leftmargin=*]
+  \item \textbf{Analyse audio.} Spectrum, band envelopes $\varepsilon_b$, loudness $\mathcal L$, brightness $\mathcal B$, onset detection, kick detection, kick descriptors $(\mathcal D,\tau_{10},f_K,E_K)$.
+  \item \textbf{Set parameters.} $F$ and $\bar k$ from \eqref{eq:fk}, using the $\delta_I$ from the previous frame.
+  \item \textbf{Handle events.} Queue onset seeds (token bucket: capacity 4, refill 4/s, $\min(\lfloor\text{tokens}\rfloor,1+\mathrm{round}(o))$ seeds of radius $\mathcal U[4,9]$). On a kick, scramble shells 0--1 (at most every $0.35\s$) and raise $K$. Decay $K$. Add a quiet-time seed after $2\s$ without onsets.
+  \item \textbf{Advance the flow.} Compute $A_b$, update $\Pi$ (and $G$, $\Phi$ if the flow pulse is on), then advance by $T_n = \Phi\Delta t_n$ with adaptive AB2/BE substeps.
+  \item \textbf{Fill limiter.} Update $\delta_I$ from the last measured $C$.
+  \item \textbf{Upload.} Synthesize $(u,v,\omega)$ on $64^2$ and upload; compute $\omega_s$.
+  \item \textbf{Transport chemistry.} Advect $(a,b)$ with displacement $d_n = T_nN_c/2\pi$ (clamped Catmull--Rom, RK2 backtrace).
+  \item \textbf{Apply seeds.}
+  \item \textbf{Waves.} On a kick, draw a new $\bX_S$ and set $\theta_S = 0$. Update $\alpha$ and $\gamma$. Take $n_w$ symplectic substeps, which read $b$ after steps 7--8. Advect $(\phi,\varpi,e)$.
+  \item \textbf{React.} Take $n_{\mathrm{rd}}$ Gray--Scott steps with local $k(\bX)$ and $s(\bX)$.
+  \item \textbf{Measure.} Every 8 frames, measure $C$ (and reseed everything if the mean of $b$ is not finite).
+  \item \textbf{Render.} See Appendix~\ref{app:render}.
+\end{enumerate}
+
+Within one frame this is a Lie splitting: flow, then transport, then sources, then waves, then
+reaction. The frame length is $\le50\,$ms, which is short compared with every audio envelope time
+constant except the fastest attacks.
+
+%===============================================================================================
+\section{Implementation remarks}
+%===============================================================================================
+
+The following points are worth knowing when reading the results. None of them is a numerical instability.
+\begin{itemize}[leftmargin=*]
+  \item Time dilation (\S\ref{sec:cfl}) slows only the fluid's evolution. The chemistry and the waves are still displaced by $T_n\bu$.
+  \item The reaction step budget is capped at 64 per frame. It binds when $R_{\mathrm{run}}\Delta t_n>64$: at the default $R_{\mathrm{hi}} = 600\s^{-1}$ only for $\Delta t_n>107\,$ms, but at $R_{\mathrm{run}} = 1800\s^{-1}$ already for $\Delta t_n>35\,$ms, so at low frame rates the chemistry also runs slow.
+  \item The $\mathcal D$ update is skipped when $r_{\mathcal D}\le-40\dB$. A clean 808 at about $-50\dB$ therefore leaves $\mathcal D$ at its previous value (initially $0.5$), not at $0$.
+  \item The forgetting of $L_{\mathrm{top}}$ ($0.3/60\dB$ per frame) and the $f_K$ smoothing ($\Delta t = 1/60$) are written per frame. They assume 60 fps.
+  \item Overlapping rings share one $\alpha$ (a per-ring $\alpha$ is listed as a future idea).
+\end{itemize}
+
+\appendix
+%===============================================================================================
+\section{Rendering}\label{app:render}
+%===============================================================================================
+
+For each screen pixel, the tiled view (zoom $z$) samples $b$ bilinearly, with coverage
+$\chi = \sstep(0.02,0.38,b)$. It shades a height field with normal
+$\mathbf n\propto(-9\,\partial_xb,\,-9\,\partial_yb,\,1)$ (central differences),
+Lambert lighting plus a Phong lobe with exponent 28, and a cosine palette
+\[
+  \mathrm{pal}(x) = \tfrac12 + \tfrac12\cos\bigl(2\pi(x + (0,0.12,0.25) + h)\bigr),\qquad h = 0.52 + 0.35\,\mathcal B + 0.08\,\mathcal L_{\mathrm{slow}},
+\]
+evaluated at $x = 0.15+0.7\chi$. The vorticity tints the background red or blue through $\tanh(0.35\,\omega)$. Wavefronts
+add $0.28\,(0.55,0.85,1)\,\min(1,\sqrt{e/e_0})^2$. Onsets flash the frame by up to $35\%$. The
+final steps are a vignette and an output gamma of $0.9$.
+
+%===============================================================================================
+\section{Constants}
+%===============================================================================================
+
+\begin{center}
+\small
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{1.35in}>{\raggedright\arraybackslash}p{2.75in}>{\raggedright\arraybackslash}p{2.2in}@{}}
+\toprule
+Symbol & Value & Meaning \\
+\midrule
+\multicolumn{3}{@{}l}{\emph{Flow}}\\
+$N_f$ & 64 & spectral grid \\
+$\nu,\ \mu$ & $4\times10^{-3},\ 0.2$ & viscosity, linear drag \\
+$u_{\mathrm{cap}},\ \omega_{\mathrm{cap}}$ & $1.2,\ 5$ & soft caps (extra drag gains 6 and 8) \\
+$k_b$ & $2,3,5,7,10,14$ & forced shells (bands sub \dots\ air) \\
+$\sigma_\theta$ & 1.2 & phase random-walk rate \\
+$C$, $n_{\mathrm{sub,max}}$ & 0.5, 16 & spectral CFL number, substep cap \\
+scramble interval & $0.35\s$ & min.\ time between shell 0--1 phase scrambles \\
+\midrule
+\multicolumn{3}{@{}l}{\emph{Chemistry}}\\
+$N_c$ & 512 & lattice \\
+$D_a,\ D_b$ & $0.2097,\ 0.105$ & diffusivities (cells$^2$/step) \\
+$\kappa$ & 0.0025 & vorticity swing of $k$ \\
+$R_{\mathrm{lo}},\ R_{\mathrm{hi}}$ & $60,\ 600\s^{-1}$ & idle / kick reaction rate (UI defaults) \\
+$G_{\mathrm{lo}},\ G_{\mathrm{hi}}$; $\Phi_{\mathrm{lo}},\ \Phi_{\mathrm{hi}}$ & $3,\ 3$; $2,\ 3$ & stir gain, flow speed: idle / kick (UI defaults) \\
+$F_{\mathrm d},\ F_{\mathrm b}$ & $0.060,\ 0.010$ & feed at dark / bright \\
+$\delta_q,\ \delta_l,\ k_{\mathrm{cap}}$ & $+0.004,\ -0.004,\ 0.0655$ & offset from $k_{\mathrm{sn}}$ at quiet / loud; cap \\
+fill limiter & $0.55,\ 0.004,\ 0.003,\ 3\s$ & coverage ceiling, gain, max $\delta_I$, relax time \\
+\midrule
+\multicolumn{3}{@{}l}{\emph{Waves}}\\
+$N_w$ & 256 & lattice \\
+$c_0$ & $0.8\cdot256$ cells/s & background speed \\
+$\alpha_{\max},\ \lambda$ & $2.5,\ 0.15$ & refraction by distortion; eddy weight \\
+$\gamma$ & $\clamp(0.25/\tau_{10},0.5,4)$ & damping \\
+$m^2$ & 16 & Klein--Gordon mass \\
+$A_S,\ r_S$ & $12000,\ 3$ cells & source amplitude, radius \\
+$\beta,\ e_0$ & $1,\ 40$ & wave$\to$reaction gain, energy scale \\
+wave CFL & $c_{\max}\Delta t_w\le0.5$ & (stability limit $\approx0.707$) \\
+\midrule
+\multicolumn{3}{@{}l}{\emph{Audio}}\\
+FFT & 2048, Blackman & per frame, no smoothing \\
+band edges & $30,100,250,600,1500,4000,12000\Hz$ & 6 bands \\
+band score & $(20\s,3\dB,0.4,3.5)$, env.\ $0.02/0.25\s$ & presence gate $18$--$42\dB$ \\
+loudness & $(30\s,2\dB,0.5,2.5)$, $0.03/0.3\s$, then $0.8\s$ & $\mathcal L$ \\
+brightness & $1\s$, $(20\s,0.03,0.5,2)$, $2\s$ & $\mathcal B$ \\
+onset & ratio $1.6$, refractory $0.12\s$ & strength $\min(3,r-1)$ \\
+kick & $7\dB$ rise / $100\,$ms, $-8\dB$ vs rest, $-10\dB$ vs $Q_{0.8}$(4\,s), $0.12\s$ & 40--130\,Hz \\
+$\mathcal D$ & $(r_{\mathcal D}+18)/16$ over first $80\,$ms & 30--160 vs 160--1600\,Hz \\
+$\tau_{10}$, $\tau_\Pi$ & $-10\dB$ decay; $\clamp(1.5\tau_{10},0.08,0.6)$ & pulse decay \\
+$K$ & $0.5\min(1.5,\kappa_K)$, decay $0.18\s$ & kick boost to shells 0, 1 ($\times1$, $\times0.6$) \\
+output delay & $60\,$ms & hides detection latency \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\end{document}

@@ -1,0 +1,257 @@
+// ---------------------------------------------------------------------------
+// 2D incompressible Navier–Stokes, vorticity form, periodic box [0, 2π)^2
+//   ω_t + u·∇ω = ν Δω − μ ω + f(x,t),   Δψ = −ω,   u = (ψ_y, −ψ_x)
+// Pseudo-spectral, 2/3-rule dealiasing, AB2 on the nonlinear + forcing term,
+// backward Euler on the linear (viscous + drag) term.
+// Forcing: each audio band b drives a shell of wavevectors |k| ≈ k_b with
+// slowly decorrelating random phases.
+// ---------------------------------------------------------------------------
+
+class FFT {
+  constructor(n) {
+    this.n = n;
+    this.levels = Math.log2(n) | 0;
+    if (1 << this.levels !== n) throw new Error('FFT size must be a power of 2');
+    this.cos = new Float64Array(n / 2);
+    this.sin = new Float64Array(n / 2);
+    for (let i = 0; i < n / 2; i++) {
+      this.cos[i] = Math.cos((2 * Math.PI * i) / n);
+      this.sin[i] = Math.sin((2 * Math.PI * i) / n);
+    }
+    this.rev = new Uint32Array(n);
+    for (let i = 0; i < n; i++) {
+      let r = 0;
+      for (let b = 0; b < this.levels; b++) r = (r << 1) | ((i >>> b) & 1);
+      this.rev[i] = r;
+    }
+  }
+  // in-place complex FFT on (re, im) of length n; sign = -1 forward, +1 inverse (unscaled)
+  transform(re, im, sign) {
+    const n = this.n, rev = this.rev;
+    for (let i = 0; i < n; i++) {
+      const j = rev[i];
+      if (j > i) {
+        let t = re[i]; re[i] = re[j]; re[j] = t;
+        t = im[i]; im[i] = im[j]; im[j] = t;
+      }
+    }
+    for (let size = 2; size <= n; size <<= 1) {
+      const half = size >> 1, step = n / size;
+      for (let i = 0; i < n; i += size) {
+        for (let j = i, k = 0; j < i + half; j++, k += step) {
+          const c = this.cos[k], s = sign * this.sin[k];
+          const l = j + half;
+          const tre = re[l] * c - im[l] * s;
+          const tim = re[l] * s + im[l] * c;
+          re[l] = re[j] - tre; im[l] = im[j] - tim;
+          re[j] += tre; im[j] += tim;
+        }
+      }
+    }
+  }
+}
+
+class FFT2D {
+  constructor(n) {
+    this.n = n;
+    this.fft = new FFT(n);
+    this.tr = new Float64Array(n);
+    this.ti = new Float64Array(n);
+  }
+  // row-major data, index = y*n + x
+  transform(re, im, sign) {
+    const n = this.n, tr = this.tr, ti = this.ti, f = this.fft;
+    for (let y = 0; y < n; y++) {
+      const o = y * n;
+      for (let x = 0; x < n; x++) { tr[x] = re[o + x]; ti[x] = im[o + x]; }
+      f.transform(tr, ti, sign);
+      for (let x = 0; x < n; x++) { re[o + x] = tr[x]; im[o + x] = ti[x]; }
+    }
+    for (let x = 0; x < n; x++) {
+      for (let y = 0; y < n; y++) { tr[y] = re[y * n + x]; ti[y] = im[y * n + x]; }
+      f.transform(tr, ti, sign);
+      for (let y = 0; y < n; y++) { re[y * n + x] = tr[y]; im[y * n + x] = ti[y]; }
+    }
+    if (sign > 0) {
+      const s = 1 / (n * n);
+      for (let i = 0; i < n * n; i++) { re[i] *= s; im[i] *= s; }
+    }
+  }
+}
+
+class SpectralFluid {
+  constructor(opts = {}) {
+    const n = (this.n = opts.n || 64);
+    this.cfl = opts.cfl ?? 0.5;
+    this.nu = opts.nu ?? 4e-3;          // viscosity
+    this.mu = opts.mu ?? 0.2;          // linear drag (stops inverse-cascade pile-up)
+    this.uCap = opts.uCap ?? 1.2;       // soft velocity cap (extra drag above this rms)
+    this.wCap = opts.wCap ?? 5.0;       // soft vorticity (strain-rate) cap: limits how fast the flow mixes
+    this.shells = opts.shells || [2, 3, 5, 7, 10, 14];
+    this.phaseRate = opts.phaseRate ?? 1.2; // phase random-walk rate (rad / sqrt(time))
+    this.rng = opts.rng || Math.random;
+
+    const N2 = n * n;
+    this.fft = new FFT2D(n);
+    this.wr = new Float64Array(N2); this.wi = new Float64Array(N2); // ω̂
+    this.nr0 = new Float64Array(N2); this.ni0 = new Float64Array(N2); // previous RHS
+    this.hasPrev = false;
+    this.ar = new Float64Array(N2); this.ai = new Float64Array(N2);   // work: u + i v
+    this.br = new Float64Array(N2); this.bi = new Float64Array(N2);   // work: ω_x + i ω_y
+    this.cr = new Float64Array(N2); this.ci = new Float64Array(N2);   // work: nonlinear term
+    this.kx = new Float64Array(N2); this.ky = new Float64Array(N2);
+    this.k2 = new Float64Array(N2); this.mask = new Uint8Array(N2);
+    const kc = n / 3;
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const i = y * n + x;
+      const kx = x < n / 2 ? x : x - n, ky = y < n / 2 ? y : y - n;
+      this.kx[i] = kx; this.ky[i] = ky; this.k2[i] = kx * kx + ky * ky;
+      this.mask[i] = Math.abs(kx) < kc && Math.abs(ky) < kc ? 1 : 0;
+    }
+    // physical-space outputs (float32 for GPU upload): u, v, ω
+    this.u = new Float32Array(N2); this.v = new Float32Array(N2); this.w = new Float32Array(N2);
+    this.urms = 0;
+
+    // forcing modes: half-plane wavevectors in each shell
+    this.bands = this.shells.map((kb) => {
+      const modes = [];
+      for (let ky = 0; ky <= Math.ceil(kb + 1); ky++)
+        for (let kx = -Math.ceil(kb + 1); kx <= Math.ceil(kb + 1); kx++) {
+          if (ky === 0 && kx <= 0) continue;
+          const k = Math.hypot(kx, ky);
+          if (k < kb - 0.5 || k >= kb + 0.5) continue;
+          const idx = ((ky + n) % n) * n + ((kx + n) % n);
+          const cidx = ((-ky + n) % n) * n + ((-kx + n) % n);
+          modes.push({ idx, cidx, k, phase: this.rng() * 2 * Math.PI });
+        }
+      return { k: kb, modes, norm: 1 / Math.sqrt(modes.length) };
+    });
+  }
+
+  reset() {
+    this.wr.fill(0); this.wi.fill(0); this.nr0.fill(0); this.ni0.fill(0);
+    this.hasPrev = false; this.umax = 0; this.urms = 0;
+  }
+
+  // scramble the phases of one band (used on a bass hit: new eddy configuration)
+  kickBand(b) {
+    for (const m of this.bands[b].modes) m.phase = this.rng() * 2 * Math.PI;
+  }
+
+  // amps[b] in [0, ~1]; gain scales overall forcing
+  step(dt, amps, gain) {
+    const n = this.n, N2 = n * n;
+    const { wr, wi, ar, ai, br, bi, cr, ci, kx, ky, k2, mask } = this;
+
+    // velocity and vorticity gradient, two real fields per complex IFFT
+    for (let i = 0; i < N2; i++) {
+      const q = k2[i] > 0 ? 1 / k2[i] : 0;
+      const pr = wr[i] * q, pi = wi[i] * q;           // ψ̂
+      // û + i v̂ = ψ̂ (kx + i ky)
+      ar[i] = pr * kx[i] - pi * ky[i];
+      ai[i] = pr * ky[i] + pi * kx[i];
+      // ω̂_x + i ω̂_y = ω̂ (i kx − ky)
+      br[i] = -wi[i] * kx[i] - wr[i] * ky[i];
+      bi[i] = wr[i] * kx[i] - wi[i] * ky[i];
+    }
+    this.fft.transform(ar, ai, +1);
+    this.fft.transform(br, bi, +1);
+
+    let e = 0, um = 0;
+    for (let i = 0; i < N2; i++) {
+      const u = ar[i], v = ai[i];
+      cr[i] = u * br[i] + v * bi[i]; // u·∇ω
+      ci[i] = 0;
+      const s2 = u * u + v * v;
+      e += s2; if (s2 > um) um = s2;
+    }
+    this.urms = Math.sqrt(e / N2);
+    this.umax = Math.sqrt(um);
+    this.fft.transform(cr, ci, -1);
+
+    // RHS = −(u·∇ω)^ (dealiased) + f̂
+    for (let i = 0; i < N2; i++) {
+      if (mask[i]) { cr[i] = -cr[i]; ci[i] = -ci[i]; } else { cr[i] = 0; ci[i] = 0; }
+    }
+    const sq = Math.sqrt(dt) * this.phaseRate;
+    for (let b = 0; b < this.bands.length; b++) {
+      const band = this.bands[b];
+      const a = (amps[b] || 0) * gain * band.norm * N2;
+      for (const m of band.modes) {
+        m.phase += sq * gauss(this.rng);
+        if (a === 0) continue;
+        const fr = a * Math.cos(m.phase), fi = a * Math.sin(m.phase);
+        cr[m.idx] += fr; ci[m.idx] += fi;
+        cr[m.cidx] += fr; ci[m.cidx] -= fi;
+      }
+    }
+
+    // soft caps: extra drag when the flow gets too energetic or mixes too fast
+    let z = 0; for (let i = 0; i < N2; i++) z += wr[i] * wr[i] + wi[i] * wi[i];
+    this.wrms = Math.sqrt(z) / N2;
+    const mu = this.mu * (1 + 6 * Math.max(0, this.urms / this.uCap - 1) + 8 * Math.max(0, this.wrms / this.wCap - 1));
+    const { nr0, ni0 } = this;
+    const c1 = this.hasPrev ? 1.5 : 1, c0 = this.hasPrev ? -0.5 : 0;
+    for (let i = 0; i < N2; i++) {
+      const L = 1 + dt * (this.nu * k2[i] + mu);
+      const rr = cr[i], ri = ci[i];
+      wr[i] = (wr[i] + dt * (c1 * rr + c0 * nr0[i])) / L;
+      wi[i] = (wi[i] + dt * (c1 * ri + c0 * ni0[i])) / L;
+      nr0[i] = rr; ni0[i] = ri;
+    }
+    wr[0] = 0; wi[0] = 0;
+    this.hasPrev = true;
+    if (!(this.urms < 25)) this.reset();
+  }
+
+  // advance by time T, substepping so the spectral CFL number umax*kmax*dt stays below this.cfl.
+  // If that would need more than 16 substeps (very slow frame + very strong flow), the fluid advances
+  // less than T this frame (runs slightly slow) instead of going unstable.
+  advance(T, amps, gain) {
+    const kmax = Math.SQRT2 * Math.floor(this.n / 3);
+    const safe = (u) => this.cfl / (Math.max(u, 1e-3) * kmax);       // largest stable dt for speed u
+    let nsub = Math.ceil(T / safe(1.3 * (this.umax || 0)));          // 1.3: headroom for growth within the frame
+    nsub = Math.max(1, Math.min(16, nsub));
+    let dt = T / nsub;
+    if (nsub === 16) dt = Math.min(dt, safe(1.3 * (this.umax || 0)));
+    if (this.lastDt && Math.abs(dt - this.lastDt) > 1e-3 * dt) this.hasPrev = false; // AB2 restart
+    this.lastDt = dt;
+    for (let i = 0; i < nsub; i++) {
+      this.step(dt, amps, gain);
+      if (this.umax * kmax * dt > 1.5 * this.cfl) break;              // flow outran the step: stop for this frame
+    }
+    if (!(this.urms < 25)) this.reset();                               // catches NaN/inf and runaway growth
+    return nsub;
+  }
+
+  // fill this.u, this.v, this.w (physical space) from current ω̂
+  synthesize() {
+    const n = this.n, N2 = n * n;
+    const { wr, wi, ar, ai, br, bi, kx, ky, k2 } = this;
+    for (let i = 0; i < N2; i++) {
+      const q = k2[i] > 0 ? 1 / k2[i] : 0;
+      const pr = wr[i] * q, pi = wi[i] * q;
+      ar[i] = pr * kx[i] - pi * ky[i];
+      ai[i] = pr * ky[i] + pi * kx[i];
+      br[i] = wr[i]; bi[i] = wi[i];
+    }
+    this.fft.transform(ar, ai, +1);
+    this.fft.transform(br, bi, +1);
+    let e = 0, z = 0;
+    for (let i = 0; i < N2; i++) {
+      this.u[i] = ar[i]; this.v[i] = ai[i]; this.w[i] = br[i];
+      e += ar[i] * ar[i] + ai[i] * ai[i]; z += br[i] * br[i];
+    }
+    this.urms = Math.sqrt(e / N2);
+    this.wrms = Math.sqrt(z / N2);
+  }
+}
+
+function gauss(rng) {
+  let u = 0, v = 0;
+  while (u === 0) u = rng();
+  v = rng();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+}
+
+if (typeof module !== 'undefined') module.exports = { FFT, FFT2D, SpectralFluid };

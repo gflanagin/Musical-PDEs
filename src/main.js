@@ -1,0 +1,797 @@
+{
+// ===========================================================================
+// Music → (Gray–Scott ⊕ forced 2D Navier–Stokes)
+//   chemicals a,b on a 512² periodic grid (GPU), advected by the velocity of a
+//   64² pseudo-spectral vorticity solver (CPU) that is forced by audio bands.
+// ===========================================================================
+
+const $ = (id) => document.getElementById(id);
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+const lerp = (a, b, t) => a + (b - a) * t;
+const ema = (y, x, dt, tau) => y + (x - y) * (1 - Math.exp(-dt / tau));
+
+const NGS = 512;          // Gray–Scott grid
+const NFL = 64;           // fluid grid
+const NW = 256;           // shockwave grid
+const BAND_EDGES = [30, 100, 250, 600, 1500, 4000, 12000];  // Hz → 6 bands
+const SHELLS = [2, 3, 5, 7, 10, 14];                         // band b forces |k| ≈ SHELLS[b]
+const BAND_NAMES = ['sub', 'bass', 'low-mid', 'mid', 'presence', 'air'];
+
+// (F,k) mapping. Pattern regimes hug the saddle-node curve k_sn(F) = √F/2 − F,
+// so we parameterize k = k_sn(F) + δ and keep δ in a thin band around it.
+//   brightness (slow spectral centroid) → F      dark = fat coral/worms, bright = fine waves
+//   loudness  (medium envelope)          → δ      quiet = outside curve (sparse spots, mitosis)
+//                                                 loud  = inside curve (waves, labyrinths)
+const MAP = { Fdark: 0.060, Fbright: 0.010, dQuiet: 0.004, dLoud: -0.004, kMax: 0.0655 };   // brightness 0→1 sweeps coral/holes → maze → chaos → waves
+const ksn = (F) => Math.sqrt(F) / 2 - F;
+
+const REGIMES = [ // approximate Pearson / Munafo regimes for D_a = 2 D_b
+  ['mitosis', 0.0367, 0.0649], ['coral', 0.0545, 0.062], ['maze', 0.029, 0.057],
+  ['holes', 0.039, 0.058], ['chaos', 0.026, 0.051], ['waves', 0.014, 0.045],
+  ['worms', 0.078, 0.061], ['u-skate', 0.062, 0.0609], ['solitons', 0.03, 0.062],
+];
+
+// ---------------------------------------------------------------------------
+// Audio
+// ---------------------------------------------------------------------------
+const audio = {
+  ctx: null, analyser: null, out: null, src: null, buffer: null,
+  playing: false, startedAt: 0, offset: 0, loop: false, name: '',
+  async init() {
+    if (!this.ctx) {
+      this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+      this.analyser = this.ctx.createAnalyser();
+      this.analyser.fftSize = 2048;
+      this.analyser.smoothingTimeConstant = 0;
+      this.out = this.ctx.createGain();
+      this.delay = this.ctx.createDelay(0.5); this.delay.delayTime.value = 0.06;   // analysis + kick detection lag ≈ 50–60 ms
+      this.analyser.connect(this.delay); this.delay.connect(this.out);
+      this.out.connect(this.ctx.destination);
+    }
+    if (this.ctx.state !== 'running') await this.ctx.resume();
+  },
+  get duration() { return this.buffer ? this.buffer.duration : 0; },
+  get time() {
+    if (offline.on) return offline.t;
+    if (!this.buffer) return 0;
+    const t = this.playing ? this.ctx.currentTime - this.startedAt : this.offset;
+    return this.loop ? t % this.duration : Math.min(t, this.duration);
+  },
+  play(at) {
+    if (!this.buffer) return;
+    this.stopSrc();
+    if (at !== undefined) this.offset = at;
+    if (this.offset >= this.duration) this.offset = 0;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.buffer; src.loop = this.loop;
+    src.connect(this.analyser);
+    src.start(0, this.offset);
+    src.onended = () => { if (this.src === src) { this.playing = false; this.offset = 0; this.src = null; ui.sync(); } };
+    this.src = src; this.startedAt = this.ctx.currentTime - this.offset; this.playing = true;
+  },
+  pause() { if (!this.playing) return; this.offset = this.time; this.stopSrc(); this.playing = false; },
+  stopSrc() { if (this.src) { const s = this.src; this.src = null; s.onended = null; try { s.stop(); } catch (e) {} } },
+};
+
+// ---- built-in demo track (synthesized offline, ~48 s at 120 bpm) ----------
+async function makeDemo(sr) {
+  const bpm = 120, beat = 60 / bpm, bars = 24, dur = bars * 4 * beat;
+  const oc = new OfflineAudioContext(2, Math.ceil(sr * dur), sr);
+  const master = oc.createDynamicsCompressor(); master.connect(oc.destination);
+  const noise = oc.createBuffer(1, sr, sr);
+  { const d = noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; }
+  const env = (g, t, a, peak, d) => { g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + a); g.gain.exponentialRampToValueAtTime(0.0001, t + a + d); };
+  const kick = (t) => { const o = oc.createOscillator(), g = oc.createGain(); o.frequency.setValueAtTime(150, t); o.frequency.exponentialRampToValueAtTime(42, t + 0.13); env(g, t, 0.003, 1.0, 0.4); o.connect(g).connect(master); o.start(t); o.stop(t + 0.5); };
+  const noiseHit = (t, type, f, q, peak, d) => { const s = oc.createBufferSource(), fl = oc.createBiquadFilter(), g = oc.createGain(); s.buffer = noise; fl.type = type; fl.frequency.value = f; fl.Q.value = q; env(g, t, 0.002, peak, d); s.connect(fl).connect(g).connect(master); s.start(t, Math.random() * 0.5); s.stop(t + d + 0.05); };
+  const snare = (t) => { noiseHit(t, 'bandpass', 1800, 0.8, 0.6, 0.2); const o = oc.createOscillator(), g = oc.createGain(); o.frequency.value = 190; env(g, t, 0.002, 0.3, 0.1); o.connect(g).connect(master); o.start(t); o.stop(t + 0.2); };
+  const hat = (t, open) => noiseHit(t, 'highpass', 8000, 0.5, open ? 0.18 : 0.12, open ? 0.25 : 0.05);
+  const tone = (t, f, d, type, cutoff, peak, a = 0.01) => { const o = oc.createOscillator(), fl = oc.createBiquadFilter(), g = oc.createGain(); o.type = type; o.frequency.value = f; fl.type = 'lowpass'; fl.frequency.value = cutoff; env(g, t, a, peak, d); o.connect(fl).connect(g).connect(master); o.start(t); o.stop(t + a + d + 0.05); };
+  const chords = [[220, 261.6, 329.6], [174.6, 220, 261.6], [261.6, 329.6, 392], [196, 246.9, 293.7]]; // Am F C G
+  const roots = [55, 43.65, 65.4, 49];
+  for (let bar = 0; bar < bars; bar++) {
+    const t0 = bar * 4 * beat, c = bar % 4;
+    const sec = bar < 4 ? 'intro' : bar < 12 ? 'groove' : bar < 16 ? 'break' : 'drop';
+    const bright = sec === 'intro' ? 500 : sec === 'groove' ? 1200 : sec === 'break' ? 2500 + 400 * (bar - 12) : 4000;
+    for (const f of chords[c]) for (const det of [0.997, 1.003]) tone(t0, f * det, 4 * beat - 0.1, 'sawtooth', bright, sec === 'drop' ? 0.05 : 0.07, 0.6);
+    for (let b = 0; b < 4; b++) {
+      const t = t0 + b * beat;
+      if (sec === 'groove' || sec === 'drop') {
+        kick(t);
+        tone(t + beat / 2, roots[c] * 2, beat * 0.4, 'sawtooth', 380, 0.35);
+        hat(t + beat / 2, sec === 'drop' && b === 3);
+        if (sec === 'drop' && (b === 1 || b === 3)) snare(t);
+        if (sec === 'drop') hat(t, false);
+      }
+      if (sec === 'break' || sec === 'drop') for (let s = 0; s < 4; s++) {
+        const f = chords[c][(b * 4 + s) % 3] * (s % 2 ? 4 : 2);
+        tone(t + s * beat / 4, f, 0.1, 'square', sec === 'drop' ? 5000 : 2200, 0.05);
+      }
+    }
+  }
+  return oc.startRendering();
+}
+
+// ---- offline mode: fixed 60 Hz timestep, spectrum computed from the buffer (mimics AnalyserNode) ----
+const offline = { on: false, t: 0, buf: null, fft: new FFT(2048), re: new Float64Array(2048), im: new Float64Array(2048),
+  win: Float64Array.from({ length: 2048 }, (_, i) => 0.42 - 0.5 * Math.cos(2 * Math.PI * i / 2048) + 0.08 * Math.cos(4 * Math.PI * i / 2048)),
+  spectrum(db) {
+    const ch = this.buf.getChannelData(0), N = 2048, end = Math.floor(this.t * this.buf.sampleRate);
+    for (let i = 0; i < N; i++) { const j = end - N + i; this.re[i] = (j >= 0 && j < ch.length ? ch[j] : 0) * this.win[i]; this.im[i] = 0; }
+    this.fft.transform(this.re, this.im, -1);
+    for (let k = 0; k < db.length; k++) db[k] = 20 * Math.log10(Math.hypot(this.re[k], this.im[k]) / N + 1e-20);
+  },
+};
+
+// ---- feature extraction ----------------------------------------------------
+const feat = {
+  nb: BAND_EDGES.length - 1,
+  env: new Float32Array(6),
+  loud: 0, loudMed: 0, loudSlow: 0, bright: 0, brightSlow: 0, brightMed: 0.3, bMin: 1, bMax: 0,
+  flux: 0, fluxMean: 1e-3, bassFluxMean: 1e-3, lastOnset: -1, lastKick: -1, t: 0,
+  onset: 0, kick: 0, flash: 0,
+  db: null, td: null, prev: null,
+  // ---- kick tracker: how distorted each kick is (D) and how fast it dies (tau10) ----
+  // ---- kick detector (40–130 Hz only). A kick must (1) rise ≥ 7 dB above the minimum of the last
+  // 100 ms, (2) rise no less than 8 dB below how much the rest of the spectrum rose (so broadband
+  // swells, crashes and drops don't count), (3) be within 10 dB of the song's recent (4 s) 80th-percentile
+  // low-end level. On a ground-truth test: 69/71 kicks found, 9 false triggers (old detector: 67).
+  kh: [], kl: [], kickLvl: -100, kickTop: null,
+  detectKick(kickP, restP) {
+    const t = this.t, Lk = 10 * Math.log10(kickP + 1e-12), Lo = 10 * Math.log10(restP + 1e-12);
+    while (this.kh.length && t - this.kh[0][0] > 0.1) this.kh.shift();
+    let mk = Lk, mo = Lo; for (const [, a, b] of this.kh) { if (a < mk) mk = a; if (b < mo) mo = b; }
+    this.kh.push([t, Lk, Lo]);
+    this.kl.push([t, Lk]); while (this.kl.length && t - this.kl[0][0] > 4) this.kl.shift();
+    const lv = this.kl.map((x) => x[1]).sort((a, b) => a - b), ref = lv[Math.floor(0.8 * (lv.length - 1))];
+    const rk = Lk - mk, ro = Lo - mo;
+    if (rk >= 7 && rk >= ro - 8 && Lk >= ref - 10 && Lk > -90 && t - this.lastKick > 0.12) {
+      this.kick = Math.min(3, 1 + (rk - 7) / 6); this.lastKick = t;
+    }
+  },
+  kt: null, kickPitch: 60, kickGain: 1, kickD: 0.5, kickR: NaN, kickTau: 0.18, kickE: 0, prevBass: 0, prevHm: 0,
+  trackKick(bassP, hmP, lowP) {
+    const t = this.t;
+    if (this.kick) {
+      if (this.kt && !this.kt.tauDone) this.kickTau = 0.6 * this.kickTau + 0.4 * clamp(t - this.kt.tPeak, 0.03, 0.8);
+      this.kt = { t0: t, bPre: this.prevBass, hPre: this.prevHm, bMax: 0, hMax: 0, lMax: 0, dDone: false, tauDone: false, peakDb: -300, tPeak: t };
+    }
+    const k = this.kt;
+    if (k) {
+      const age = t - k.t0;
+      k.bMax = Math.max(k.bMax, bassP); k.hMax = Math.max(k.hMax, hmP); k.lMax = Math.max(k.lMax, lowP);
+      if (!k.dDone && age >= 0.08) {
+        // distortion: rise in 160–1600 Hz energy vs rise in bass energy over the first 80 ms (dB)
+        //   clean 808 ≈ −50, Embrionyc ≈ −8, Lil Texas ≈ −5, gabber ≈ 0   →  D = clamp((r + 18) / 16)
+        k.dDone = true;
+        const dB = Math.max(k.bMax - k.bPre, 0.3 * k.bMax), dH = Math.max(k.hMax - k.hPre, 0);
+        const r = 10 * Math.log10((dH + 1e-6 * k.bMax) / (dB + 1e-20));
+        if (r > -40) { this.kickR = r; this.kickD = clamp((r + 18) / 16, 0, 1); }
+      }
+      // decay: time from the bass peak until it has fallen 10 dB
+      const bdb = 10 * Math.log10(bassP + 1e-12);
+      if (bdb > k.peakDb) { k.peakDb = bdb; k.tPeak = t; }
+      else if (!k.tauDone && bdb < k.peakDb - 10) { k.tauDone = true; this.kickTau = 0.6 * this.kickTau + 0.4 * clamp(t - k.tPeak, 0.03, 0.8); }
+      if (!k.tauDone && age > 0.8) { k.tauDone = true; this.kickTau = 0.6 * this.kickTau + 0.4 * 0.8; }
+      // emission envelope for the shockwave source: live bass energy relative to this kick's peak
+      // strength: the live sub + bass (20–160 Hz) amplitude, relative to the loudest kicks of the song so far
+      // (a peak level that forgets 0.3 dB/s). Emission ∝ √(low-end power), so the total wave energy a kick
+      // puts out ∝ the low-end energy it actually has, long sub tails included. Loudest kicks peak at 1.
+      const Lk = 10 * Math.log10(k.lMax + 1e-12);
+      if (this.kickTop === null) this.kickTop = Lk;
+      this.kickTop = Math.max(this.kickTop, Lk);
+      const ref = Math.pow(10, this.kickTop / 10);
+      this.kickGain = clamp(Math.sqrt(k.lMax / ref), 0, 1);
+      this.kickE = age < 0.8 ? clamp(Math.sqrt(lowP / ref), 0, 1) : 0;
+    } else this.kickE = 0;
+    if (this.kickTop !== null) this.kickTop -= 0.3 / 60;
+    this.prevBass = bassP; this.prevHm = hmP;
+  },
+  bs: Array.from({ length: 6 }, () => ({ mu: null, v: 36 })), ls: { mu: null, v: 36 }, brs: { mu: null, v: 36 }, mu: new Array(6).fill(null),
+  // running mean/variance of a dB level (gated below −90 dB), returned as a centered score in [0,1]
+  score(st, L, dt, tau, sMin, center, width) {
+    if (L < -90) return 0;
+    if (st.mu === null) { st.mu = L; st.v = 36; st.age = 0; }
+    else {
+      st.age += dt; const te = Math.min(tau, 1 + st.age);   // growing window while the song warms up
+      st.mu = ema(st.mu, L, dt, te); st.v = ema(st.v, (L - st.mu) ** 2, dt, te);
+    }
+    const sd = Math.max(sMin, Math.sqrt(st.v));
+    return clamp(center + (L - st.mu) / (width * sd), 0, 1);
+  },
+  resetStats() { for (const st of this.bs) { st.mu = null; st.v = 36; } this.ls.mu = null; this.ls.v = 36; this.brs.mu = null; this.brs.v = 36; this.mu.fill(null); },
+  update(dt, live) {
+    this.t += dt; this.onset = 0; this.kick = 0;
+    if (!live) {
+      for (let b = 0; b < this.nb; b++) this.env[b] = ema(this.env[b], 0, dt, 0.3);
+      this.loud = ema(this.loud, 0, dt, 0.3); this.loudMed = ema(this.loudMed, 0, dt, 1);
+      this.loudSlow = ema(this.loudSlow, 0, dt, 3); this.flash = ema(this.flash, 0, dt, 0.15);
+      return;
+    }
+    const an = audio.analyser, n = 1024, sr = offline.on ? offline.buf.sampleRate : audio.ctx.sampleRate;
+    if (!this.db || this.db.length !== n) { this.db = new Float32Array(n); this.prev = new Float32Array(n); }
+    if (offline.on) offline.spectrum(this.db); else an.getFloatFrequencyData(this.db);
+    const hz = sr / 2048;
+    let flux = 0, bflux = 0, num = 0, den = 0, tot = 0;
+    const E = new Float64Array(this.nb), cnt = new Float64Array(this.nb);
+    let bassP = 0, hmP = 0, bassF = 0, kickP = 0, restP = 0, lowP = 0;   // 30–160 Hz (kick body) and 160–1600 Hz (where a distorted kick's harmonics land)
+    for (let i = 1; i < n; i++) {
+      const f = i * hz, m = Number.isFinite(this.db[i]) ? Math.pow(10, this.db[i] / 20) : 0;
+      const p = m * m; tot += p; num += f * m; den += m;
+      for (let b = 0; b < this.nb; b++) if (f >= BAND_EDGES[b] && f < BAND_EDGES[b + 1]) { E[b] += p; cnt[b]++; break; }
+      if (f >= 30 && f < 160) { bassP += p; bassF += f * p; } else if (f >= 160 && f < 1600) hmP += p;
+      if (f >= 40 && f < 130) kickP += p; else if (f >= 130 && f < 10000) restP += p;
+      if (f >= 20 && f < 160) lowP += p;   // sub + bass: sets how strong the kick's shockwave is
+      const lm = Math.log1p(1000 * m), d = lm - this.prev[i]; this.prev[i] = lm;
+      if (d > 0 && f < 10000) { flux += d; if (f < 160) bflux += d; }
+    }
+    // bands → [0,1]. Each band level (dB, pink-tilt compensated) is scored against its own
+    // running mean and spread over the last ~20 s, so heavily compressed masters don't sit
+    // pinned at the top: x = 0.4 + (L − μ)/(3.5σ). A band also only counts as present if it
+    // is within ~18–42 dB of the strongest band.
+    const Ls = new Float64Array(this.nb);
+    let mmax = -200;
+    for (let b = 0; b < this.nb; b++) {
+      const fc = Math.sqrt(BAND_EDGES[b] * BAND_EDGES[b + 1]);
+      Ls[b] = 10 * Math.log10(E[b] / Math.max(1, cnt[b]) + 1e-12) + 10 * Math.log10(fc / 1000);
+      if (this.mu[b] !== null) mmax = Math.max(mmax, this.mu[b]);
+    }
+    for (let b = 0; b < this.nb; b++) {
+      const x = this.score(this.bs[b], Ls[b], dt, 20, 3, 0.4, 3.5);
+      this.mu[b] = this.bs[b].mu;
+      const pres = this.mu[b] === null ? 0 : clamp(1 - (mmax - this.mu[b] - 18) / 24, 0, 1);
+      const y = x * pres;
+      this.env[b] = ema(this.env[b], y, dt, y > this.env[b] ? 0.02 : 0.25);
+    }
+    // overall loudness: same scoring over ~30 s, so verse/chorus contrast survives compression
+    const Lt = 10 * Math.log10(tot / n + 1e-12);
+    const lx = this.score(this.ls, Lt, dt, 30, 2, 0.5, 2.5);
+    this.loud = ema(this.loud, lx, dt, lx > this.loud ? 0.03 : 0.3);
+    this.loudMed = ema(this.loudMed, this.loud, dt, 0.8);
+    this.loudSlow = ema(this.loudSlow, this.loud, dt, 3);
+    const cen = den > 0 ? num / den : 300;
+    // brightness: log spectral centroid, then normalized to the range this song has used so far
+    this.bright = clamp(Math.log2(cen / 200) / Math.log2(40), 0, 1);
+    this.brightMed = ema(this.brightMed, this.bright, dt, 1.0);
+    // scored against this song's last ~20 s (±2σ spans 0…1), so every song sweeps the whole F range
+    this.brightSlow = ema(this.brightSlow, this.score(this.brs, this.brightMed, dt, 20, 0.03, 0.5, 2.0), dt, 2);
+    // onsets: spectral flux against its own running mean
+    this.fluxMean = ema(this.fluxMean, flux, dt, 1.0);
+    this.bassFluxMean = ema(this.bassFluxMean, bflux, dt, 1.0);
+    const r = flux / (this.fluxMean + 1e-6), rb = bflux / (this.bassFluxMean + 1e-6);
+    if (r > 1.6 && this.t - this.lastOnset > 0.12 && this.loud > 0.12) { this.onset = Math.min(3, r - 1); this.lastOnset = this.t; }
+    this.detectKick(kickP, restP);
+    this.trackKick(bassP, hmP, lowP);
+    if (this.kt && bassP > 0) this.kickPitch = ema(this.kickPitch, clamp(bassF / bassP, 35, 160), 1 / 60, 0.05);
+    this.flash = ema(Math.max(this.flash, this.onset ? 0.4 + 0.2 * this.onset : 0), 0, dt, 0.15);
+  },
+};
+
+// ---------------------------------------------------------------------------
+// WebGL
+// ---------------------------------------------------------------------------
+const canvas = $('view');
+const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, preserveDrawingBuffer: true });
+let glOK = !!gl && !!gl.getExtension('EXT_color_buffer_float');
+if (!glOK) $('nogl').hidden = false;
+
+const VS = `#version 300 es
+void main(){ vec2 p = vec2((gl_VertexID<<1)&2, gl_VertexID&2); gl_Position = vec4(p*2.0-1.0,0.0,1.0); }`;
+const HEAD = `#version 300 es
+precision highp float; precision highp sampler2D; precision highp int;
+uniform sampler2D uState; out vec4 o;
+ivec2 NS(){ return textureSize(uState,0); }
+vec4 F(ivec2 q){ ivec2 n=NS(); return texelFetch(uState,(q%n+n)%n,0); }
+`;
+const FS_RD = HEAD + `
+uniform float uF, uK, uDa, uDb, uKap, uWs, uVoff, uSg, uBeta, uE0; uniform sampler2D uVel, uWave;
+void main(){
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  vec2 c = F(p).xy;
+  vec2 lap = F(p+ivec2(1,0)).xy + F(p-ivec2(1,0)).xy + F(p+ivec2(0,1)).xy + F(p-ivec2(0,1)).xy - 4.0*c;
+  // kill rate varies with the local vorticity: eddies of one sign push k up, the other down,
+  // so different regions sit in different regimes and the pattern takes on the flow's structure
+  float w = texture(uVel, gl_FragCoord.xy/vec2(NS()) + uVoff).z;
+  float kl = uK + uKap*tanh(w*uWs);
+  // local reaction clock: global beat-pulse level plus a boost wherever a shockwave carries energy
+  float sl = uSg;
+  if (uBeta > 0.0) {
+    float e = texelFetch(uWave, p*textureSize(uWave,0)/NS(), 0).z;
+    float boost = uBeta*min(1.0, sqrt(max(e, 0.0)/uE0));        // ∝ local wave amplitude, capped
+    if (!isnan(boost) && !isinf(boost)) sl = clamp(uSg + boost, 0.03, 1.0);
+  }
+  float a=c.x, b=c.y, abb=a*b*b;
+  a += sl*(uDa*lap.x - abb + uF*(1.0-a));
+  b += sl*(uDb*lap.y + abb - (uF+kl)*b);
+  if (isnan(a) || isnan(b) || isinf(a) || isinf(b)) { a = 1.0; b = 0.0; }
+  o = vec4(clamp(a,0.0,1.0), clamp(b,0.0,1.0), 0.0, 1.0);
+}`;
+const FS_ADV = HEAD + `
+uniform sampler2D uVel; uniform float uDisp, uVoff;
+vec2 vel(vec2 pc){ return texture(uVel, pc/vec2(NS()) + uVoff).xy; }
+vec4 cr(vec2 pc){  // Catmull–Rom, clamped to the local 2×2 range (no new extrema)
+  vec2 q = pc - 0.5, fl = floor(q), f = q - fl; ivec2 i0 = ivec2(fl);
+  vec4 wx = vec4(f.x*(-0.5+f.x*(1.0-0.5*f.x)), 1.0+f.x*f.x*(-2.5+1.5*f.x), f.x*(0.5+f.x*(2.0-1.5*f.x)), f.x*f.x*(-0.5+0.5*f.x));
+  vec4 wy = vec4(f.y*(-0.5+f.y*(1.0-0.5*f.y)), 1.0+f.y*f.y*(-2.5+1.5*f.y), f.y*(0.5+f.y*(2.0-1.5*f.y)), f.y*f.y*(-0.5+0.5*f.y));
+  vec4 r = vec4(0.0);
+  for(int j=0;j<4;j++){ vec4 row=vec4(0.0); for(int i=0;i<4;i++) row += wx[i]*F(i0+ivec2(i-1,j-1)); r += wy[j]*row; }
+  vec4 s0=F(i0), s1=F(i0+ivec2(1,0)), s2=F(i0+ivec2(0,1)), s3=F(i0+ivec2(1,1));
+  return clamp(r, min(min(s0,s1),min(s2,s3)), max(max(s0,s1),max(s2,s3)));
+}
+void main(){
+  vec2 p = gl_FragCoord.xy;
+  vec2 pm = p - 0.5*uDisp*vel(p);       // midpoint (RK2) backtrace
+  o = cr(p - uDisp*vel(pm));
+}`;
+const FS_SPLAT = HEAD + `
+uniform vec4 uS[8]; uniform int uCount;
+void main(){
+  ivec2 p = ivec2(gl_FragCoord.xy); vec4 s = F(p); vec2 n = vec2(NS());
+  for(int i=0;i<8;i++){ if(i>=uCount) break;
+    vec2 d = (fract(gl_FragCoord.xy/n - uS[i].xy + 0.5) - 0.5)*n;
+    float m = (1.0 - smoothstep(0.55*uS[i].z, uS[i].z, length(d))) * abs(uS[i].w);
+    if (uS[i].w > 0.0) { s.x = mix(s.x, 0.5, m); s.y = max(s.y, 0.25*m); }
+    else { s.x = mix(s.x, 1.0, m); s.y = mix(s.y, 0.0, m); }
+  }
+  o = s;
+}`;
+// shockwave: damped (Klein–Gordon) wave equation with speed set by the chemicals,
+//   φ_tt = ∇·(c²∇φ) − γ φ_t − m² φ + source,   c = c0·clamp(1 − α (b + λ tanh(ω/ω_s)), 0.15, 1.6)
+// the medium is the pattern (b slows the wave) plus the eddies (one sign of vorticity slows it, the
+// other speeds it up), so a ring crumples on blobs and wobbles at the eddy scale; α sets how much
+// state = (φ, φ_t, local energy, ·); symplectic Euler; c in cells/s
+const FS_WAVE = HEAD + `
+uniform sampler2D uChem, uVel; uniform float uDt, uC0, uGam, uM2, uAlpha, uLam, uWs, uVoff; uniform vec4 uSrc;
+float cc(ivec2 q){ ivec2 n=NS(); q=(q%n+n)%n;
+  float b=texelFetch(uChem, q*textureSize(uChem,0)/n, 0).y;
+  float w=texture(uVel, (vec2(q)+0.5)/vec2(n) + uVoff).z;
+  return uC0*clamp(1.0-uAlpha*(b + uLam*tanh(w*uWs)), 0.15, 1.6); }
+void main(){
+  ivec2 p=ivec2(gl_FragCoord.xy); vec4 s=F(p);
+  float fE=F(p+ivec2(1,0)).x, fW=F(p-ivec2(1,0)).x, fN=F(p+ivec2(0,1)).x, fS=F(p-ivec2(0,1)).x;
+  float c=cc(p), c2=c*c;
+  float cE=cc(p+ivec2(1,0)), cW=cc(p-ivec2(1,0)), cN=cc(p+ivec2(0,1)), cS=cc(p-ivec2(0,1));
+  float lap = 0.5*((cE*cE+c2)*(fE-s.x) + (cW*cW+c2)*(fW-s.x) + (cN*cN+c2)*(fN-s.x) + (cS*cS+c2)*(fS-s.x));
+  vec2 n=vec2(NS()); vec2 d=(fract(gl_FragCoord.xy/n - uSrc.xy + 0.5)-0.5)*n;
+  float src = uSrc.z*exp(-dot(d,d)/(uSrc.w*uSrc.w));
+  float psi = s.y + uDt*(lap - uGam*s.y - uM2*s.x + src);
+  float phi = s.x + uDt*psi;
+  float gx=0.5*(fE-fW), gy=0.5*(fN-fS);
+  float en = psi*psi + c2*(gx*gx+gy*gy);
+  if (isnan(en) || isinf(en) || abs(phi) > 1e4 || abs(psi) > 1e7) { phi = 0.0; psi = 0.0; en = 0.0; }   // never let a blow-up spread
+  o = vec4(phi, psi, en, 1.0);
+}`;
+// block max of the shockwave energy (4×4 → 64²), for normalizing the wave → reaction coupling
+const FS_WRED = HEAD + `
+void main(){ ivec2 p = ivec2(gl_FragCoord.xy)*4; float m = 0.0;
+  for(int j=0;j<4;j++) for(int i=0;i<4;i++) m = max(m, texelFetch(uState, p+ivec2(i,j), 0).z);
+  o = vec4(m, 0.0, 0.0, 1.0); }`;
+const FS_RED = HEAD + `
+void main(){ ivec2 p = ivec2(gl_FragCoord.xy)*8; vec4 s = vec4(0.0);
+  for(int j=0;j<8;j++) for(int i=0;i<8;i++){ vec2 c = texelFetch(uState, p+ivec2(i,j), 0).xy; s += vec4(c.y, c.y*c.y, c.x, step(0.1, c.y)); }
+  o = s/64.0; }`;
+const FS_DRAW = HEAD + `
+uniform sampler2D uVel, uWave; uniform vec2 uRes; uniform float uZoom, uHue, uFlash, uVoff, uWaveVis, uE0; uniform int uView;
+vec4 bil(vec2 pc){ vec2 q=pc-0.5, fl=floor(q), f=q-fl; ivec2 i=ivec2(fl);
+  return mix(mix(F(i),F(i+ivec2(1,0)),f.x), mix(F(i+ivec2(0,1)),F(i+ivec2(1,1)),f.x), f.y); }
+vec3 pal(float t){ return 0.5 + 0.5*cos(6.28318*(vec3(1.0,1.0,1.0)*t + vec3(0.0,0.12,0.25) + uHue)); }
+void main(){
+  vec2 n = vec2(NS());
+  vec2 uv = (gl_FragCoord.xy - 0.5*uRes)/min(uRes.x,uRes.y)/uZoom + 0.5;
+  vec2 pc = fract(uv)*n;
+  float b = bil(pc).y;
+  float gx = bil(pc+vec2(1,0)).y - bil(pc-vec2(1,0)).y, gy = bil(pc+vec2(0,1)).y - bil(pc-vec2(0,1)).y;
+  float c = smoothstep(0.02, 0.38, b);
+  vec3 N = normalize(vec3(-gx*9.0, -gy*9.0, 1.0)), L = normalize(vec3(-0.45,0.55,0.75));
+  float dif = max(dot(N,L),0.0), spec = pow(max(dot(reflect(-L,N), vec3(0,0,1)),0.0), 28.0);
+  float w = texture(uVel, fract(uv) + uVoff).z;
+  vec3 flow = mix(vec3(0.10,0.55,0.95), vec3(0.98,0.35,0.30), 0.5+0.5*tanh(0.35*w)) * min(1.0, abs(tanh(0.35*w))*1.4);
+  vec3 bg = vec3(0.025,0.03,0.05);
+  if(uView>=1) bg += 0.22*flow;
+  vec3 chem = pal(0.15 + 0.7*c) * (0.35 + 0.85*dif) + 0.35*spec*c;
+  vec3 col = mix(bg, chem, smoothstep(0.0, 0.35, c));
+  if(uView==2) col = bg*0.4 + 0.9*flow + 0.10*c;
+  if (uWaveVis > 0.0) { float ring = min(1.0, sqrt(max(texelFetch(uWave, ivec2(fract(uv)*vec2(textureSize(uWave,0))), 0).z, 0.0)/uE0));
+    if (!isnan(ring)) col += uWaveVis*0.28*vec3(0.55,0.85,1.0)*ring*ring; }
+  if (any(isnan(col))) col = vec3(0.0);
+  col *= 1.0 + uFlash*0.35;
+  vec2 v = gl_FragCoord.xy/uRes - 0.5; col *= 1.0 - 0.35*dot(v,v);
+  o = vec4(pow(col, vec3(0.9)), 1.0);
+}`;
+
+function prog(fs) {
+  const mk = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
+  const p = gl.createProgram();
+  gl.attachShader(p, mk(gl.VERTEX_SHADER, VS)); gl.attachShader(p, mk(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const u = {}; const cnt = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < cnt; i++) { const info = gl.getActiveUniform(p, i); const name = info.name.replace(/\[0\]$/, ''); u[name] = gl.getUniformLocation(p, info.name); }
+  return { p, u };
+}
+function tex(w, h, ifmt, type, filter, data) {
+  const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texImage2D(gl.TEXTURE_2D, 0, ifmt, w, h, 0, gl.RGBA, type, data || null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+  return t;
+}
+
+let P, state, velTex, vao;
+const chem = { s: null, cur: 0, n: NGS }, wave = { s: null, cur: 0, n: NW };
+const red = { t: null, f: null, buf: new Float32Array((NGS / 8) ** 2 * 4) };
+// GPU resources are (re)built here; also called after the browser restores a lost WebGL context
+function initGL() {
+  if (!gl || !gl.getExtension('EXT_color_buffer_float')) { glOK = false; $('nogl').hidden = false; return; }
+  glOK = true;
+  try {
+    chem.cur = 0; wave.cur = 0;
+    P = { rd: prog(FS_RD), adv: prog(FS_ADV), splat: prog(FS_SPLAT), draw: prog(FS_DRAW), red: prog(FS_RED), wave: prog(FS_WAVE), wred: prog(FS_WRED) };
+    red.t = tex(NGS / 8, NGS / 8, gl.RGBA32F, gl.FLOAT, gl.NEAREST); red.f = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, red.f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, red.t, 0);
+    state = [0, 1].map(() => { const t = tex(NGS, NGS, gl.RGBA32F, gl.FLOAT, gl.NEAREST); const f = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0); return { t, f }; });
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error('float framebuffer incomplete');
+    velTex = tex(NFL, NFL, gl.RGBA16F, gl.FLOAT, gl.LINEAR);
+    chem.s = state;
+    wave.s = [0, 1].map(() => { const t = tex(NW, NW, gl.RGBA32F, gl.FLOAT, gl.NEAREST); const f = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0); return { t, f }; });
+    vao = gl.createVertexArray();
+  } catch (e) { console.error(e); glOK = false; $('nogl').hidden = false; }
+}
+initGL();
+// if the GPU resets (driver timeout, too much load), the canvas goes black: rebuild instead of staying dead
+canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); glOK = false; sim.contextLost = (sim.contextLost || 0) + 1; });
+canvas.addEventListener('webglcontextrestored', () => { initGL(); WAVE.e0 = 40; reseed(); fluid.reset(); });
+function bindTex(unit, t, loc) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform1i(loc, unit); }
+// run a full-screen pass reading `field` (uState) and writing its other buffer (or the screen)
+function pass(pr, setup, field = chem, toScreen = false) {
+  gl.useProgram(pr.p); gl.bindVertexArray(vao);
+  bindTex(0, field.s[field.cur].t, pr.u.uState);
+  if (pr.u.uVel) bindTex(1, velTex, pr.u.uVel);
+  if (pr.u.uWave) bindTex(2, wave.s[wave.cur].t, pr.u.uWave);
+  if (pr.u.uChem) bindTex(3, chem.s[chem.cur].t, pr.u.uChem);
+  if (pr.u.uVoff) gl.uniform1f(pr.u.uVoff, 0.5 / NFL);
+  setup && setup(pr.u);
+  if (toScreen) { gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, canvas.width, canvas.height); }
+  else { gl.bindFramebuffer(gl.FRAMEBUFFER, field.s[1 - field.cur].f); gl.viewport(0, 0, field.n, field.n); }
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  if (!toScreen) field.cur = 1 - field.cur;
+}
+function clearWave() {
+  if (!glOK) return;
+  const z = new Float32Array(NW * NW * 4);
+  for (const w of wave.s) { gl.bindTexture(gl.TEXTURE_2D, w.t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, NW, NW, 0, gl.RGBA, gl.FLOAT, z); }
+}
+
+// pattern health: spatial mean and std of b (patterns ≈ 0.1, uniform field < ~0.015)
+function measure() {
+  gl.useProgram(P.red.p); gl.bindVertexArray(vao);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, chem.s[chem.cur].t); gl.uniform1i(P.red.u.uState, 0);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, red.f); gl.viewport(0, 0, NGS / 8, NGS / 8);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.readPixels(0, 0, NGS / 8, NGS / 8, gl.RGBA, gl.FLOAT, red.buf);
+  let m = 0, m2 = 0, cv = 0; const n = (NGS / 8) ** 2;
+  for (let i = 0; i < n; i++) { m += red.buf[4 * i]; m2 += red.buf[4 * i + 1]; cv += red.buf[4 * i + 3]; }
+  m /= n; m2 /= n;
+  sim.bMean = m; sim.bStd = Math.sqrt(Math.max(0, m2 - m * m)); sim.cover = cv / n;   // cover = area fraction with b > 0.1
+  if (!Number.isFinite(m)) { sim.recoveries = (sim.recoveries || 0) + 1; reseed(); fluid.reset(); WAVE.e0 = 40; }
+}
+
+// adaptive energy scale: e0 tracks the 97th percentile of block-max wave energy, so crests map to ~1
+const wtmp = new Float32Array(64 * 64);
+function measureWave(dt) {
+  gl.useProgram(P.wred.p); gl.bindVertexArray(vao);
+  bindTex(0, wave.s[wave.cur].t, P.wred.u.uState);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, red.f); gl.viewport(0, 0, 64, 64);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.readPixels(0, 0, 64, 64, gl.RGBA, gl.FLOAT, red.buf);
+  for (let i = 0; i < 4096; i++) wtmp[i] = red.buf[4 * i];
+  wtmp.sort();
+  const p97 = wtmp[Math.floor(0.97 * 4095)];
+  if (Number.isFinite(p97) && p97 > 1e-6) WAVE.e0 = Math.exp(ema(Math.log(WAVE.e0), Math.log(0.25 * p97), dt, 1.5));
+  if (!Number.isFinite(WAVE.e0) || WAVE.e0 <= 0) WAVE.e0 = 40;
+}
+
+function reseed() {
+  if (!glOK) return;
+  const d = new Float32Array(NGS * NGS * 4);
+  for (let i = 0; i < NGS * NGS; i++) { d[4 * i] = 1; d[4 * i + 3] = 1; }
+  for (let s = 0; s < 40; s++) {
+    const cx = Math.random() * NGS | 0, cy = Math.random() * NGS | 0, r = 3 + Math.random() * 8 | 0;
+    for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) {
+      const i = (((cy + y) % NGS + NGS) % NGS) * NGS + (((cx + x) % NGS + NGS) % NGS);
+      d[4 * i] = 0.5 + 0.02 * Math.random(); d[4 * i + 1] = 0.25 + 0.02 * Math.random();
+    }
+  }
+  for (const s of state) { gl.bindTexture(gl.TEXTURE_2D, s.t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, NGS, NGS, 0, gl.RGBA, gl.FLOAT, d); }
+  clearWave();
+}
+
+// ---------------------------------------------------------------------------
+// Simulation state + controls
+// ---------------------------------------------------------------------------
+const fluid = new SpectralFluid({ n: NFL, shells: SHELLS });
+const velData = new Float32Array(NFL * NFL * 4);
+const P0 = { stir: 3.0, flow: 2.0, rLo: 60, rHi: 600, pulse: true, flowPulse: true, stirHi: 3.0, flowHi: 3.0, waves: false, showWaves: true, beta: 1.0, alphaMax: 2.5, wspeed: 0.8, kap: 0.0025, zoom: 0.5, view: 0, audioFK: true, splats: true, guard: false, F: 0.0367, k: 0.0649 };
+const SHELL_W = SHELLS.map(() => 1);   // per-shell forcing weight (all equal)
+const WAVE = { amp: 12000, radius: 3, m2: 16, e0: 40, lam: 0.15 };   // source amplitude, radius (cells), mass², fixed energy scale (a full-strength crest ≈ e0)
+// pattern guard: watches the spatial contrast of b and steps in when the field goes uniform
+const guard = { stir: 1, dI: 0, target: 0.2, state: 'ok', acc: 0 };
+const prm = { ...P0 };
+const sim = { F: prm.F, k: prm.k, trail: [], kickEnv: 0, quiet: 0, splats: [], bMean: 0, bStd: 0.1, cover: 0.2, frame: 0, lastScramble: -1, tokens: 4, rdAcc: 0, t: 0, pulse: 0, srcPhase: 0, src: [0.5, 0.5], alpha: 0, gam: 3, sg: 0.2 };
+
+function addSplats(count, rmin, rmax, sign = 1) {
+  for (let i = 0; i < count && sim.splats.length < 8; i++)
+    sim.splats.push([Math.random(), Math.random(), rmin + Math.random() * (rmax - rmin), sign]);
+}
+
+// Fill limiter (mild). Only acts when b covers more than COVER.ceil of the canvas: then k is
+// nudged up slowly (at most +COVER.hi). Otherwise the nudge relaxes back to zero, so normally
+// (F, k) is exactly what the music mapping says. Also reseeds a canvas that has died out.
+const COVER = { ceil: 0.55, gain: 0.004, hi: 0.003 };
+function guardStep(dt) {
+  const audioDriven = prm.audioFK && (audio.playing || offline.on);
+  guard.target = COVER.ceil;
+  const over = sim.cover - COVER.ceil;
+  if (audioDriven && over > 0) guard.dI = Math.min(COVER.hi, guard.dI + dt * COVER.gain * over);
+  else guard.dI = ema(guard.dI, 0, dt, 3);
+  const empty = sim.cover < 0.02;
+  guard.state = empty ? 'reseeding' : guard.dI > 0.0002 ? 'limiting' : 'idle';
+  guard.stir = 1;
+  guard.acc += dt;
+  if (empty && guard.acc > 0.25) { guard.acc = 0; addSplats(2, 5, 9, 1); }
+}
+
+function step(dt) {
+  const live = audio.playing || offline.on;
+  feat.update(dt, live);
+
+  // ---- choose F, k ----
+  let F, k;
+  if (live && prm.audioFK) {
+    F = lerp(MAP.Fdark, MAP.Fbright, feat.brightSlow);
+    k = Math.min(MAP.kMax, ksn(F) + lerp(MAP.dQuiet, MAP.dLoud, feat.loudMed)) + guard.dI;
+  } else { F = prm.F; k = prm.k; }
+  sim.F = F; sim.k = k;
+
+  // ---- events ----
+  sim.t += dt;
+  sim.tokens = Math.min(4, sim.tokens + 4 * dt);           // at most ~4 onset seeds per second
+  if (live && prm.splats && feat.onset && sim.tokens >= 1) { const c = Math.min(Math.floor(sim.tokens), 1 + Math.round(feat.onset)); addSplats(c, 4, 9); sim.tokens -= c; }
+  if (live && feat.kick) {
+    if (sim.t - sim.lastScramble > 0.35) { fluid.kickBand(0); fluid.kickBand(1); sim.lastScramble = sim.t; }
+    sim.kickEnv = Math.max(sim.kickEnv, 0.5 * Math.min(1.5, feat.kick));   // max, not sum: fast kicks don't pile up
+  }
+  sim.kickEnv = ema(sim.kickEnv, 0, dt, 0.18);
+  sim.quiet = feat.onset ? 0 : sim.quiet + dt;
+  if (sim.quiet > 2.0) { addSplats(1, 5, 9); sim.quiet = 0; }
+
+  // ---- fluid ----
+  const amps = new Array(6);
+  for (let b = 0; b < 6; b++) amps[b] = SHELL_W[b] * (live ? Math.pow(feat.env[b], 1.5) : [0.3, 0.25, 0.15, 0.08, 0.05, 0.05][b]);
+  amps[0] += sim.kickEnv; amps[1] += 0.6 * sim.kickEnv;
+  // kick pulse envelope: jumps to 1 on a kick, decays at a rate set by how fast the kick dies
+  if (live && feat.kick) sim.pulse = 1;
+  sim.pulse = ema(sim.pulse, 0, dt, clamp(1.5 * feat.kickTau, 0.08, 0.6));
+  // flow pulse: stir gain and flow speed go from their idle values toward their kick values on each kick
+  const stirNow = prm.flowPulse ? lerp(prm.stir, prm.stirHi, sim.pulse) : prm.stir;
+  const flowNow = prm.flowPulse ? lerp(prm.flow, prm.flowHi, sim.pulse) : prm.flow;
+  sim.stirNow = stirNow; sim.flowNow = flowNow;
+  const T = dt * flowNow;
+  if (T > 0) fluid.advance(T, amps, stirNow * guard.stir);
+  if (prm.guard) guardStep(dt); else { guard.stir = 1; guard.dI = 0; guard.state = 'off'; }
+  fluid.synthesize();
+  for (let i = 0; i < NFL * NFL; i++) { velData[4 * i] = fluid.u[i]; velData[4 * i + 1] = fluid.v[i]; velData[4 * i + 2] = fluid.w[i]; }
+
+  if (!glOK) return;
+  gl.bindTexture(gl.TEXTURE_2D, velTex);
+  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, NFL, NFL, gl.RGBA, gl.FLOAT, velData);
+
+  // ---- chemistry: advect once per frame, then react–diffuse ----
+  const disp = T * NGS / (2 * Math.PI);    // grid cells per unit fluid velocity this frame
+  if (disp > 0) pass(P.adv, (u) => gl.uniform1f(u.uDisp, disp));
+  if (sim.splats.length) {
+    const flat = new Float32Array(32); sim.splats.forEach((s, i) => flat.set(s, 4 * i));
+    pass(P.splat, (u) => { gl.uniform4fv(u.uS, flat); gl.uniform1i(u.uCount, sim.splats.length); });
+    sim.splats = [];
+  }
+  // ---- shockwave: new random source on each kick, emitting while the kick's bass rings ----
+  if (live && feat.kick && prm.waves) { sim.src = [Math.random(), Math.random()]; sim.srcPhase = 0; }
+  sim.alpha = ema(sim.alpha, prm.alphaMax * feat.kickD, dt, 0.3);
+  sim.gam = clamp(0.25 / feat.kickTau, 0.5, 4);           // short clicks fade fast, long boomy kicks travel far
+  if (prm.waves || sim.waveOn) {
+    sim.waveOn = prm.waves;
+    const amp = prm.waves && live ? WAVE.amp * feat.kickE : 0;
+    const c0 = prm.wspeed * NW;                        // cells/s (wspeed = screens per second)
+    const cmax = c0 * Math.min(1.6, 1 + sim.alpha * WAVE.lam);           // eddies can speed waves up by this much
+    const nw = Math.min(64, Math.max(1, Math.ceil(dt * cmax / 0.5)));
+    const dtw = Math.min(dt / nw, 0.5 / cmax);                            // never exceed c·dt = 0.5 cells (limit ≈ 0.707)
+    const fs = feat.kickPitch / 8;                     // ripple frequency: the kick's pitch scaled down 8×
+    for (let i = 0; i < nw; i++) { sim.srcPhase = (sim.srcPhase + 2 * Math.PI * fs * dtw) % (2 * Math.PI); pass(P.wave, (u) => {
+      gl.uniform1f(u.uDt, dtw); gl.uniform1f(u.uC0, c0); gl.uniform1f(u.uGam, sim.gam); gl.uniform1f(u.uM2, WAVE.m2);
+      gl.uniform1f(u.uAlpha, sim.alpha); gl.uniform4f(u.uSrc, sim.src[0], sim.src[1], amp * Math.sin(sim.srcPhase), WAVE.radius);
+      gl.uniform1f(u.uLam, WAVE.lam); gl.uniform1f(u.uWs, 1 / (1.5 * (fluid.wrms || 1) + 1e-3));
+    }, wave); }
+    if (!prm.waves) clearWave();
+  }
+  if (disp > 0 && prm.waves) pass(P.adv, (u) => gl.uniform1f(u.uDisp, T * NW / (2 * Math.PI)), wave);   // carried by the flow
+
+  // ---- reaction clock: idle rate, pulsed toward the kick rate on each kick (decay follows the kick) ----
+  // full-size steps unless shockwaves need per-pixel speed-ups (then run at the kick rate and scale steps down)
+  const rNow = prm.pulse ? lerp(prm.rLo, prm.rHi, sim.pulse) : prm.rLo;
+  const rRun = prm.waves ? Math.max(prm.rHi, rNow) : rNow;
+  sim.sg = rNow / rRun;
+  sim.rdAcc += rRun * dt;
+  const nrd = Math.min(64, Math.floor(sim.rdAcc)); sim.rdAcc -= nrd; if (sim.rdAcc > 4) sim.rdAcc = 0;
+  const ws = 1 / (1.5 * (fluid.wrms || 1) + 1e-3);
+  for (let i = 0; i < nrd; i++) pass(P.rd, (u) => { gl.uniform1f(u.uF, F); gl.uniform1f(u.uK, k); gl.uniform1f(u.uDa, 0.2097); gl.uniform1f(u.uDb, 0.105); gl.uniform1f(u.uKap, prm.kap); gl.uniform1f(u.uWs, ws); gl.uniform1f(u.uSg, sim.sg); gl.uniform1f(u.uBeta, prm.waves ? prm.beta : 0); gl.uniform1f(u.uE0, WAVE.e0); });
+
+  if (++sim.frame % 8 === 0) measure();
+
+  const hue = 0.52 + 0.35 * feat.brightSlow + 0.08 * feat.loudSlow;
+  pass(P.draw, (u) => {
+    gl.uniform2f(u.uRes, canvas.width, canvas.height); gl.uniform1f(u.uZoom, prm.zoom);
+    gl.uniform1f(u.uHue, hue); gl.uniform1f(u.uFlash, feat.flash); gl.uniform1i(u.uView, prm.view);
+    gl.uniform1f(u.uWaveVis, prm.waves && prm.showWaves ? 1 : 0); gl.uniform1f(u.uE0, WAVE.e0);
+  }, chem, true);
+}
+
+// ---------------------------------------------------------------------------
+// UI
+// ---------------------------------------------------------------------------
+const ui = {
+  meters: [],
+  init() {
+    const m = $('meters');
+    m.innerHTML = BAND_NAMES.map((n, i) => `<div class="m"><i id="mb${i}"></i><span>${n}<br><small>k=${SHELLS[i]}</small></span></div>`).join('');
+    this.meters = BAND_NAMES.map((_, i) => $('mb' + i));
+    const bind = (id, key, fmt, parse = parseFloat) => {
+      const el = $(id), out = $(id + 'v');
+      const set = () => { prm[key] = parse(el.value); if (out) out.textContent = fmt(prm[key]); };
+      el.addEventListener('input', set); set();
+    };
+    bind('stir', 'stir', (v) => v.toFixed(2)); bind('flow', 'flow', (v) => v.toFixed(2));
+    bind('stirHi', 'stirHi', (v) => v.toFixed(2)); bind('flowHi', 'flowHi', (v) => v.toFixed(2));
+    $('flowPulse').addEventListener('change', (e) => (prm.flowPulse = e.target.checked));
+    bind('rLo', 'rLo', (v) => v + '/s', (s) => parseInt(s, 10)); bind('rHi', 'rHi', (v) => v + '/s', (s) => parseInt(s, 10));
+    bind('beta', 'beta', (v) => v.toFixed(2)); bind('alphaMax', 'alphaMax', (v) => v.toFixed(2)); bind('wspeed', 'wspeed', (v) => v.toFixed(2));
+    for (const id of ['pulse', 'waves', 'showWaves']) $(id).addEventListener('change', (e) => (prm[id] = e.target.checked)); bind('kap', 'kap', (v) => v.toFixed(4)); bind('zoom', 'zoom', (v) => v.toFixed(2) + '×');
+    bind('fF', 'F', (v) => v.toFixed(4)); bind('fk', 'k', (v) => v.toFixed(4));
+    $('view-sel').addEventListener('change', (e) => (prm.view = +e.target.value));
+    $('audiofk').addEventListener('change', (e) => { prm.audioFK = e.target.checked; this.sync(); });
+    $('splats').addEventListener('change', (e) => (prm.splats = e.target.checked));
+    $('guard').addEventListener('change', (e) => (prm.guard = e.target.checked));
+    // read toggles back from the DOM (browsers may restore form state on reload)
+    for (const [id, key] of [['pulse', 'pulse'], ['flowPulse', 'flowPulse'], ['waves', 'waves'], ['showWaves', 'showWaves'], ['splats', 'splats'], ['guard', 'guard']]) prm[key] = $(id).checked;
+    prm.view = +$('view-sel').value;
+    $('file').addEventListener('change', (e) => e.target.files[0] && loadFile(e.target.files[0]));
+    $('demo').addEventListener('click', loadDemo);
+    $('pick2').addEventListener('click', () => $('file').click());
+    $('pick').addEventListener('click', () => $('file').click());
+    $('play').addEventListener('click', togglePlay);
+    $('reseed').addEventListener('click', () => { reseed(); fluid.reset(); });
+    $('hide').addEventListener('click', () => toggleUI());
+    $('seek').addEventListener('input', (e) => { if (!audio.buffer) return; const t = +e.target.value * audio.duration; audio.playing ? audio.play(t) : (audio.offset = t); });
+    document.querySelectorAll('.preset').forEach((b) => b.addEventListener('click', () => {
+      const r = REGIMES.find((x) => x[0] === b.dataset.r); $('fF').value = r[1]; $('fk').value = r[2];
+      $('fF').dispatchEvent(new Event('input')); $('fk').dispatchEvent(new Event('input'));
+      $('audiofk').checked = false; prm.audioFK = false; this.sync();
+    }));
+    addEventListener('keydown', (e) => {
+      if (e.target.tagName === 'INPUT' && e.target.type !== 'range' && e.target.type !== 'checkbox') return;
+      if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
+      else if (e.key === 'h' || e.key === 'H') toggleUI();
+      else if (e.key === 'r' || e.key === 'R') { reseed(); fluid.reset(); }
+    });
+    addEventListener('dragover', (e) => { e.preventDefault(); document.body.classList.add('drag'); });
+    addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('drag'); });
+    addEventListener('drop', (e) => { e.preventDefault(); document.body.classList.remove('drag'); const f = e.dataTransfer.files[0]; if (f) loadFile(f); });
+    this.sync();
+  },
+  sync() {
+    $('play').textContent = audio.playing ? 'Pause' : 'Play';
+    $('play').disabled = !audio.buffer;
+    $('track').textContent = audio.buffer ? audio.name : 'No track loaded · manual F, k';
+    const auto = prm.audioFK && audio.playing;
+    $('fF').disabled = auto; $('fk').disabled = auto;
+    $('fkmode').textContent = auto ? 'driven by the music' : 'manual';
+  },
+  frame: 0,
+  update(fps) {
+    if (++this.frame % 3) return;
+    for (let b = 0; b < 6; b++) this.meters[b].style.height = (100 * feat.env[b]).toFixed(0) + '%';
+    $('rF').textContent = sim.F.toFixed(4); $('rk').textContent = sim.k.toFixed(4);
+    $('rd').textContent = (sim.k - ksn(sim.F) >= 0 ? '+' : '−') + Math.abs(sim.k - ksn(sim.F)).toFixed(4);
+    $('ru').textContent = fluid.urms.toFixed(2); $('rw').textContent = (fluid.wrms || 0).toFixed(2);
+    $('rs').textContent = (100 * sim.cover).toFixed(0) + '%';
+    $('kD').textContent = feat.kickD.toFixed(2); $('kT').textContent = (1000 * feat.kickTau).toFixed(0) + ' ms'; $('kA').textContent = sim.alpha.toFixed(2); $('kS').textContent = feat.kickGain.toFixed(2); $('rg').textContent = guard.state;
+    $('rl').textContent = feat.loudMed.toFixed(2); $('rb').textContent = feat.brightSlow.toFixed(2);
+    $('fps').textContent = fps.toFixed(0) + ' fps';
+    $('dot').style.opacity = feat.flash > 0.05 ? 1 : 0.25;
+    if (audio.buffer) { $('seek').value = audio.time / audio.duration; $('time').textContent = fmtT(audio.time) + ' / ' + fmtT(audio.duration); }
+    if (prm.audioFK && audio.playing) { $('fF').value = sim.F; $('fk').value = sim.k; $('fFv').textContent = sim.F.toFixed(4); $('fkv').textContent = sim.k.toFixed(4); }
+    drawMap();
+  },
+};
+const fmtT = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+function toggleUI(force) { document.body.classList.toggle('bare', force); }
+
+// (F,k) map with the saddle-node curve and the current point
+const mapC = $('map'), mctx = mapC.getContext('2d');
+const KX = [0.035, 0.07], FY = [0, 0.09];
+function drawMap() {
+  const dpr = Math.min(2, devicePixelRatio || 1), W = mapC.clientWidth, H = mapC.clientHeight;
+  if (mapC.width !== W * dpr) { mapC.width = W * dpr; mapC.height = H * dpr; }
+  const c = mctx; c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H);
+  const X = (k) => 28 + (W - 36) * (k - KX[0]) / (KX[1] - KX[0]), Y = (F) => H - 18 - (H - 26) * (F - FY[0]) / (FY[1] - FY[0]);
+  c.strokeStyle = 'rgba(255,255,255,.14)'; c.lineWidth = 1; c.strokeRect(X(KX[0]), Y(FY[1]), X(KX[1]) - X(KX[0]), Y(FY[0]) - Y(FY[1]));
+  c.fillStyle = 'rgba(255,255,255,.45)'; c.font = '10px system-ui, sans-serif';
+  c.fillText('k →', W - 26, H - 4); c.fillText('F ↑', 2, Y(0.045) + 3);
+  c.fillText(KX[0].toFixed(3), X(KX[0]), H - 4); c.fillText(FY[1].toFixed(2), 2, Y(FY[1]) + 9); c.fillText(KX[1].toFixed(2), X(KX[1]) - 58, H - 4);
+  // saddle-node curve k = √F/2 − F
+  c.beginPath();
+  for (let i = 0; i <= 120; i++) { const F = 0.0625 * i / 120, k = ksn(F); const x = X(k), y = Y(F); i ? c.lineTo(x, y) : c.moveTo(x, y); }
+  c.strokeStyle = 'rgba(255,214,120,.65)'; c.lineWidth = 1.5; c.stroke();
+  for (const [n, F, k] of REGIMES) { c.fillStyle = 'rgba(255,255,255,.35)'; c.beginPath(); c.arc(X(k), Y(F), 2, 0, 7); c.fill(); c.fillStyle = 'rgba(255,255,255,.5)'; c.fillText(n, X(k) + 4, Y(F) + 3); }
+  sim.trail.push([sim.k, sim.F]); if (sim.trail.length > 120) sim.trail.shift();
+  c.beginPath(); sim.trail.forEach(([k, F], i) => (i ? c.lineTo(X(k), Y(F)) : c.moveTo(X(k), Y(F))));
+  c.strokeStyle = 'rgba(120,220,255,.55)'; c.lineWidth = 2; c.stroke();
+  c.fillStyle = '#7fe0ff'; c.beginPath(); c.arc(X(sim.k), Y(sim.F), 4.5, 0, 7); c.fill();
+}
+
+async function loadFile(file) {
+  try {
+    await audio.init(); $('status').textContent = 'Decoding…';
+    const buf = await audio.ctx.decodeAudioData(await file.arrayBuffer());
+    audio.pause(); audio.buffer = buf; audio.loop = false; audio.name = file.name; audio.offset = 0;
+    start();
+  } catch (e) { console.error(e); $('status').textContent = 'Could not decode that file. Try an mp3, wav, ogg or m4a.'; }
+}
+let demoBuf = null;
+async function loadDemo() {
+  try {
+    await audio.init(); $('status').textContent = 'Synthesizing demo track…';
+    demoBuf = demoBuf || await makeDemo(audio.ctx.sampleRate);
+    audio.pause(); audio.buffer = demoBuf; audio.loop = true; audio.name = 'Demo track (intro · groove · breakdown · drop, loops)'; audio.offset = 0;
+    start();
+  } catch (e) { console.error(e); $('status').textContent = 'Audio is not available in this browser.'; }
+}
+function start() {
+  $('status').textContent = ''; $('intro').hidden = true;
+  reseed(); fluid.reset(); feat.resetStats(); feat.bMin = 1; feat.bMax = 0; feat.brightMed = 0.3;
+  audio.play(0); ui.sync();
+}
+async function togglePlay() {
+  if (!audio.buffer) return; await audio.init();
+  audio.playing ? audio.pause() : audio.play(); ui.sync();
+}
+
+function resize() {
+  const dpr = Math.min(1.5, devicePixelRatio || 1);
+  canvas.width = Math.round(canvas.clientWidth * dpr); canvas.height = Math.round(canvas.clientHeight * dpr);
+}
+addEventListener('resize', resize); resize();
+
+ui.init(); reseed();
+let last = performance.now(), fpsS = 60, cpuMs = 0;
+function loop(now) {
+  let dt = Math.min(0.05, Math.max(0, (now - last) / 1000)); last = now;
+  if (offline.on) { dt = 1 / 60; offline.t += dt; if (offline.t > offline.buf.duration) offline.on = false; }
+  if (dt > 0) fpsS = ema(fpsS, 1 / dt, dt, 0.5);
+  const t0 = performance.now();
+  try { if (!gl.isContextLost()) step(dt); } catch (e) { console.error(e); }
+  cpuMs = ema(cpuMs, performance.now() - t0, 0.1, 1);
+  ui.update(fpsS);
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+window.__viz = { feat, sim, fluid, audio, prm, loadDemo, MAP, offline, guard, COVER, WAVE,
+  waveStats() { gl.bindFramebuffer(gl.FRAMEBUFFER, wave.s[wave.cur].f); const b = new Float32Array(NW * NW * 4); gl.readPixels(0, 0, NW, NW, gl.RGBA, gl.FLOAT, b);
+    let mx = 0, mp = 0; for (let i = 0; i < NW * NW; i++) { mx = Math.max(mx, b[4 * i + 2]); mp = Math.max(mp, Math.abs(b[4 * i])); } return { emax: mx, phimax: mp }; },
+  async runOffline(b64) {
+    await audio.init(); const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    const buf = await audio.ctx.decodeAudioData(bin.buffer);
+    $('intro').hidden = true; reseed(); fluid.reset(); feat.resetStats();
+    offline.buf = buf; offline.t = 0; offline.on = true; return buf.duration;
+  }, get cpu() { return cpuMs; } };
+}

@@ -1,0 +1,5 @@
+testaudio/*.wav
+testaudio/songs/
+shots/
+__pycache__/
+*.raw

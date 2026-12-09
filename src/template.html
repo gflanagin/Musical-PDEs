@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stirred Turing Patterns</title>
+<meta name="description" content="A music visualizer where a song drives a Gray–Scott reaction–diffusion system advected by a forced 2D Navier–Stokes flow. Load an audio file or play the built-in demo track and watch spots, stripes and waves get stirred by the music in real time. Shows the band energies, the live (F, k) parameter point on the Gray–Scott regime map, and lets you tune stirring, reaction speed and view. Similar to cymatics or Milkdrop-style visualizers, built on PDEs.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600&family=Inter:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* VOICE  quiet instrument panel around a loud picture; the picture does the talking
+   IDEA   a lab readout clipped to the side of a petri dish being stirred by sound
+   PICTURE the full-bleed simulation itself, edge to edge, always running
+   COLOUR night only: ink-black ground, glass panels, one cyan accent for the live point, amber for the curve
+   TYPE   Inter Tight 600 for titles and numbers, Inter for labels
+   LAYOUT canvas fills the screen; panel left, transport bottom; stacks under 600px */
+:root{color-scheme:dark;--bg:#05070b;--ink:#e9eef5;--dim:#9aa6b6;--glass:rgba(12,16,24,.72);--line:rgba(255,255,255,.10);--acc:#7fe0ff;--amb:#ffd678}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 Inter,system-ui,sans-serif;overflow:hidden}
+#view{position:fixed;inset:0;width:100%;height:100%;display:block}
+button,select,input{font:inherit;color:inherit}
+button{background:rgba(255,255,255,.08);border:1px solid var(--line);border-radius:10px;padding:9px 14px;min-height:40px;cursor:pointer}
+button:hover{background:rgba(255,255,255,.14)}button:disabled{opacity:.4;cursor:default}
+button.pri{background:var(--acc);color:#04121a;border-color:transparent;font-weight:600}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.num{font-family:"Inter Tight",Inter,sans-serif;font-variant-numeric:tabular-nums;font-weight:600}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<canvas id="view" aria-label="Simulation view"></canvas>
+
+<style>
+#panel{position:fixed;top:14px;left:14px;width:300px;max-height:calc(100% - 110px);overflow:auto;background:var(--glass);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:16px;padding:16px;transition:opacity .25s}
+#panel h1{font:600 19px/1.15 "Inter Tight",sans-serif;margin:0 0 2px}
+#panel .sub{color:var(--dim);font-size:12.5px;margin:0 0 12px}
+#panel h2{font:600 13px/1.2 "Inter Tight",sans-serif;color:var(--dim);margin:16px 0 8px}
+#meters{display:grid;grid-template-columns:repeat(6,1fr);gap:6px;height:86px}
+.m{display:flex;flex-direction:column;justify-content:flex-end;gap:4px}
+.m i{display:block;background:linear-gradient(var(--acc),#3a7bd5);border-radius:3px;height:0;min-height:2px;flex:none;max-height:52px;transition:height .05s}
+.m span{font-size:10.5px;color:var(--dim);line-height:1.15;text-align:center}.m small{opacity:.7}
+.ro{display:grid;grid-template-columns:repeat(3,1fr);gap:6px 10px;margin-top:8px}
+.ro div{font-size:11px;color:var(--dim)}.ro b{display:block;color:var(--ink);font:600 15px "Inter Tight",sans-serif;font-variant-numeric:tabular-nums}
+#map{width:100%;height:170px;display:block;margin-top:6px}
+.row{display:grid;grid-template-columns:86px 1fr 52px;align-items:center;gap:8px;margin:6px 0}
+.row label{font-size:12.5px;color:var(--dim)}.row output{font:600 12.5px "Inter Tight",sans-serif;text-align:right;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--acc);height:28px}
+.chk{display:flex;align-items:center;gap:8px;margin:6px 0;font-size:13px}.chk input{width:18px;height:18px;accent-color:var(--acc)}
+.chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}.chips button{min-height:30px;padding:4px 9px;font-size:12px;border-radius:999px}
+select{background:rgba(255,255,255,.08);border:1px solid var(--line);border-radius:8px;padding:6px 8px;min-height:34px;width:100%}
+select option{background:#111}
+.keys{color:var(--dim);font-size:11.5px;margin-top:14px}
+#fkmode{color:var(--acc);font-weight:500}
+</style>
+<aside id="panel">
+  <h1>Stirred Turing patterns</h1>
+  <p class="sub">Gray–Scott chemicals carried by a 2D Navier–Stokes flow. Audio bands force the flow; loudness and brightness set F and k.</p>
+
+  <h2>Audio bands → forced wavenumber shells</h2>
+  <div id="meters"></div>
+  <div class="ro">
+    <div>F<b id="rF">–</b></div><div>k<b id="rk">–</b></div><div>k − k<sub>sn</sub>(F)<b id="rd">–</b></div>
+    <div>loudness<b id="rl">–</b></div><div>brightness<b id="rb">–</b></div><div>|u| rms<b id="ru">–</b></div>
+    <div>|ω| rms<b id="rw">–</b></div><div>coverage<b id="rs">–</b></div><div>fill limiter<b id="rg">–</b></div>
+  </div>
+
+  <h2>(F, k) — <span id="fkmode">manual</span></h2>
+  <canvas id="map" aria-label="Gray–Scott parameter map with the saddle-node curve and the current point"></canvas>
+  <label class="chk"><input type="checkbox" id="audiofk" checked> Let the music drive F and k</label>
+  <div class="row"><label for="fF">F (feed)</label><input type="range" id="fF" min="0.005" max="0.09" step="0.0005" value="0.0367"><output id="fFv"></output></div>
+  <div class="row"><label for="fk">k (kill)</label><input type="range" id="fk" min="0.035" max="0.07" step="0.0001" value="0.0649"><output id="fkv"></output></div>
+  <div class="chips">
+    <button class="preset" data-r="mitosis">mitosis</button><button class="preset" data-r="coral">coral</button>
+    <button class="preset" data-r="maze">maze</button><button class="preset" data-r="chaos">chaos</button>
+    <button class="preset" data-r="waves">waves</button><button class="preset" data-r="worms">worms</button>
+    <button class="preset" data-r="u-skate">u-skate</button><button class="preset" data-r="solitons">solitons</button>
+  </div>
+
+  <h2>Flow and chemistry</h2>
+  <div class="row"><label for="stir">Stir gain</label><input type="range" id="stir" min="0" max="3" step="0.05" value="3"><output id="stirv"></output></div>
+  <div class="row"><label for="flow">Flow speed</label><input type="range" id="flow" min="0" max="3" step="0.05" value="2"><output id="flowv"></output></div>
+  <label class="chk"><input type="checkbox" id="flowPulse" checked> Flow pulse (kicks push gain and speed toward the values below)</label>
+  <label class="chk"><input type="checkbox" id="pulse" checked> Reaction pulse (kicks push the reaction toward the kick rate below)</label>
+  <div class="row"><label for="stirHi">Kick stir gain</label><input type="range" id="stirHi" min="0" max="3" step="0.05" value="3"><output id="stirHiv"></output></div>
+  <div class="row"><label for="flowHi">Kick flow speed</label><input type="range" id="flowHi" min="0" max="3" step="0.05" value="3"><output id="flowHiv"></output></div>
+  <div class="row"><label for="rLo">Idle reaction</label><input type="range" id="rLo" min="60" max="1800" step="30" value="60"><output id="rLov"></output></div>
+  <div class="row"><label for="rHi">Kick reaction</label><input type="range" id="rHi" min="300" max="2400" step="30" value="600"><output id="rHiv"></output></div>
+
+  <h2>Kick shockwaves</h2>
+  <label class="chk"><input type="checkbox" id="waves"> Shockwave on each kick</label>
+  <label class="chk"><input type="checkbox" id="showWaves" checked> Show wavefronts</label>
+  <div class="row"><label for="beta">Wave → reaction</label><input type="range" id="beta" min="0" max="3" step="0.05" value="1"><output id="betav"></output></div>
+  <div class="row"><label for="alphaMax">Refraction α max</label><input type="range" id="alphaMax" min="0" max="4" step="0.05" value="2.5"><output id="alphaMaxv"></output></div>
+  <div class="row"><label for="wspeed">Wave speed</label><input type="range" id="wspeed" min="0.3" max="3" step="0.05" value="0.8"><output id="wspeedv"></output></div>
+  <div class="ro"><div>kick sub+bass<b id="kS">–</b></div><div>kick distortion D<b id="kD">–</b></div><div>kick decay<b id="kT">–</b></div><div>α now<b id="kA">–</b></div></div>
+  <div class="row"><label for="kap">k swing by ω</label><input type="range" id="kap" min="0" max="0.006" step="0.0001" value="0.0025"><output id="kapv"></output></div>
+  <div class="row"><label for="zoom">Zoom (tiles)</label><input type="range" id="zoom" min="0.5" max="3" step="0.05" value="0.5"><output id="zoomv"></output></div>
+  <div class="row"><label for="view-sel">View</label><select id="view-sel" style="grid-column:span 2"><option value="0" selected>Chemicals</option><option value="1">Chemicals + vorticity</option><option value="2">Vorticity</option></select></div>
+  <label class="chk"><input type="checkbox" id="splats" checked> Onsets drop new seeds</label>
+  <label class="chk"><input type="checkbox" id="guard"> Fill limiter (only above 55% coverage)</label>
+  <div style="display:flex;gap:8px;margin-top:8px"><button id="reseed">Reseed</button><button id="hide">Hide panels</button></div>
+  <p class="keys">Space play/pause · H hide panels · R reseed · drop an audio file anywhere</p>
+</aside>
+
+<style>
+#bar{position:fixed;left:14px;right:14px;bottom:14px;display:flex;align-items:center;gap:12px;background:var(--glass);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:14px;padding:10px 14px;transition:opacity .25s}
+#bar .meta{flex:0 1 260px;overflow:hidden}
+#track{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:500}
+#time{color:var(--dim);font-size:12px;white-space:nowrap}
+#seek{flex:1}
+#dot{width:10px;height:10px;border-radius:50%;background:var(--amb);flex:none;transition:opacity .08s}
+#fps{color:var(--dim);font-size:11.5px;white-space:nowrap}
+body.bare #panel,body.bare #bar{opacity:0;pointer-events:none}
+body.bare::after{content:"H to show panels";position:fixed;right:16px;top:12px;color:rgba(255,255,255,.35);font-size:12px}
+body.drag::before{content:"Drop to play";position:fixed;inset:12px;border:2px dashed var(--acc);border-radius:20px;display:grid;place-items:center;font:600 28px "Inter Tight",sans-serif;z-index:20;background:rgba(5,7,11,.6)}
+@media(max-width:600px){#panel{top:auto;bottom:76px;left:8px;right:8px;width:auto;max-height:42%}#bar{left:8px;right:8px;bottom:8px;flex-wrap:wrap;gap:8px}#bar .meta{flex-basis:100%}#fps{display:none}}
+</style>
+<div id="bar">
+  <button id="play" class="pri" disabled>Play</button>
+  <button id="pick">Song…</button>
+  <div class="meta"><div id="track">No track loaded</div><div id="time"></div></div>
+  <input type="range" id="seek" min="0" max="1" step="0.0005" value="0" aria-label="Seek">
+  <span id="dot" title="Onset"></span><span id="fps"></span>
+  <input type="file" id="file" accept="audio/*" hidden>
+</div>
+
+<style>
+#intro{position:fixed;inset:0;display:grid;place-items:center;padding:20px;background:radial-gradient(ellipse at center,rgba(5,7,11,.35),rgba(5,7,11,.75));z-index:10}
+#intro .card{max-width:520px;background:var(--glass);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border:1px solid var(--line);border-radius:20px;padding:28px}
+#intro h2{font:600 clamp(26px,5vw,40px)/1.05 "Inter Tight",sans-serif;margin:0 0 10px;text-wrap:balance}
+#intro p{color:var(--dim);margin:0 0 12px;font-size:15.5px}
+#intro .eq{font:500 13px/1.6 "Inter Tight",sans-serif;color:var(--ink);background:rgba(255,255,255,.05);border-radius:10px;padding:10px 12px;margin:0 0 16px;overflow-x:auto;white-space:nowrap}
+#intro .acts{display:flex;gap:10px;flex-wrap:wrap}
+#status{color:var(--amb);margin-top:10px;min-height:1.2em;font-size:13px}
+#nogl{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);z-index:30;background:#2a0f12;border:1px solid #803;padding:16px;border-radius:12px;max-width:420px}
+</style>
+<div id="intro">
+  <div class="card">
+    <h2>Let a song stir a reaction</h2>
+    <p>The music forces a 2D fluid, band by band: bass drives large eddies and treble drives small ones. The fluid carries two Gray–Scott chemicals that keep forming spots, stripes and waves as they are stretched.</p>
+    <div class="eq">a<sub>t</sub> + u·∇a = D<sub>a</sub>Δa − ab² + F(1−a) &nbsp;·&nbsp; b<sub>t</sub> + u·∇b = D<sub>b</sub>Δb + ab² − (F+k)b<br>ω<sub>t</sub> + u·∇ω = νΔω − μω + Σ<sub>bands</sub> a<sub>b</sub>(t)·(shell |k|≈k<sub>b</sub>)</div>
+    <div class="acts"><button class="pri" id="demo">Play the demo track</button><button id="pick2">Choose a song…</button></div>
+    <div id="status">Or drop an audio file anywhere.</div>
+  </div>
+</div>
+<div id="nogl" hidden>This visualizer needs WebGL 2 with floating-point render targets, which this browser does not provide. Try a recent desktop Chrome, Firefox or Safari.</div>
+
+<script>
+/*FLUID*/
+</script>
+<script>
+/*MAIN*/
+</script>
+</body>
+</html>
