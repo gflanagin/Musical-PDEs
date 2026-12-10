@@ -19,6 +19,8 @@
 \newcommand{\bX}{\mathbf{X}}
 \newcommand{\bk}{\mathbf{k}}
 \newcommand{\bq}{\mathbf{q}}
+\newcommand{\bc}{\mathbf{c}}
+\newcommand{\bR}{\mathbf{R}}
 \newcommand{\clamp}{\operatorname{clamp}}
 \newcommand{\sstep}{\operatorname{smoothstep}}
 \newcommand{\pos}[1]{\left(#1\right)_{+}}
@@ -390,6 +392,88 @@ are applied per frame. Seeds come from audio onsets (\S\ref{sec:onset}), from 2\
 seed, $r\sim\mathcal U[5,9]$), and from the fill limiter when the canvas has died out (\S\ref{sec:fill}).
 
 %===============================================================================================
+\section{Other kinetics}\label{sec:kin}
+%===============================================================================================
+
+The stirred mode can carry three other two-component kinetics instead of Gray--Scott (UI
+``Kinetics''; code \texttt{src/rd.js}). Flow, transport (\S\ref{sec:sl}), reaction clock
+(\S\ref{sec:clock}), pulses and shockwaves are shared. Each model is written in grid units (cells,
+steps) as
+\[
+  \bc \leftarrow \clamp_{[\bc_{\mathrm{lo}},\bc_{\mathrm{hi}}]}\Bigl(\bc + s\bigl[\mathcal D(\Delta_h\bc;p,q') + \bR(\bc;p,q')\bigr]\Bigr),
+  \qquad q' = q + \kappa\tanh(\omega/\omega_s),
+\]
+with $\mathcal D$ linear in $\Delta_h\bc$, two music-driven parameters $(p,q)$ (Gray--Scott: $(F,k)$)
+and the vorticity swing acting on $q$. Non-finite values are reset to the homogeneous state. A model
+also fixes $M$, the number of steps per reaction step of the rate sliders ($R\cdot M$ steps/s), a
+display height $H(\bc)$ with $c = \operatorname{smoothstep}(H_{\mathrm{lo}},H_{\mathrm{hi}},H)$, and the
+wave medium $W(\bc)$ that replaces $b$ in \S\ref{sec:wave} ($W = 0.35\,c$ for the new models). The
+fill limiter (\S\ref{sec:fill}) is Gray--Scott only.
+
+\subsection{Brusselator}
+\begin{align*}
+  u_t + \bu\cdot\nabla u &= sD_u\Delta u + \gamma\bigl(A-(B+1)u+u^2w\bigr),\\
+  w_t + \bu\cdot\nabla w &= sD_w\Delta w + \gamma\bigl(Bu-u^2w\bigr),
+\end{align*}
+$A = 2$, $D_u = 0.025$, $D_w = 0.2$ (cells$^2$/step), $\gamma = 0.008$/step, $(p,q) = (s,B)$. About
+$(A,B/A)$ the Turing threshold and critical wavenumber are
+\[
+  B_c = \bigl(1 + A\sqrt{D_u/D_w}\bigr)^2 \approx 2.914,\qquad
+  k_c^2 = \frac{\gamma A}{s\sqrt{D_uD_w}},\qquad \lambda_c = 2\pi/k_c \approx 13.2\sqrt{s}\ \text{cells},
+\]
+and the uniform state is Hopf-unstable for $B > B_H = 1 + A^2 = 5$. Scaling both diffusivities by
+$s$ moves the wavelength without changing the growth rate. Stability: $sD_w\le0.2<1/4$.
+Audio: $s = \operatorname{lerp}(1, 0.35, \mathcal B)$, $B = B_c\operatorname{lerp}(0.95, 1.8, \mathcal L)$,
+$\kappa = 0.7$, $M = 4$.
+Notes from tuning: with $M = 1$ the stirring wins and $u$ behaves like a passive scalar (no Turing
+pattern within a minute). With $\kappa = 0.3$ and $B/B_c\in[1.1,1.95]$ the drop was one uniform fine
+texture; with the quiet end below $B_c$ and $\kappa = 0.7$ only eddies of one sign pattern near
+threshold. Past $B_H$ a settled Turing pattern did not oscillate in the CPU reference (from Turing
+initial data, $A\in\{1.2,1.5,2\}$), so the map only labels that region ``Hopf-unstable''.
+The saturated pattern settles about $12\%$ finer than $\lambda_c$ ($n = 128$, $s=0.7$, $B=3.6$).
+
+\subsection{Barkley (excitable)}
+\[
+  u_t + \bu\cdot\nabla u = \Delta u + \varepsilon^{-1}u(1-u)\Bigl(u - \frac{w+b}{a}\Bigr),\qquad
+  w_t + \bu\cdot\nabla w = u - w,
+\]
+$\varepsilon = 0.02$, time step $\tau = 0.016$, $D_u = \tau/h^2 = 0.2$ cells$^2$/step ($h\approx0.28$),
+$w$ does not diffuse, $(p,q) = (a,b)$. Explicit Euler is stable since $\tau/\varepsilon = 0.8 < 2$.
+A planar pulse travels at $\approx0.23$ cells/step at $b = 0.02$. The propagation-failure curve
+$b_{\mathrm{fail}}(a)$ (map curve, table \texttt{BAR\_FAIL}) is computed for this discretization by
+bisection on a 1D pulse (\texttt{node tests/rd\_test.js --barkley-fail}); it is close to linear,
+$b_{\mathrm{fail}}\approx0.074$ at $a = 0.5$ to $0.248$ at $a = 1$.
+Audio: $a = \operatorname{lerp}(0.9, 0.6, \mathcal B)$,
+$b = b_{\mathrm{fail}}(a)\operatorname{lerp}(0.7, 0.1, \mathcal L)$, $\kappa = 0.01$, $M = 3$.
+Onset splats set $u\leftarrow\max(u,m)$ (a stimulus); the stirring breaks rings into spirals.
+$H = 0.7u + 0.3w$.
+
+\subsection{Complex Ginzburg--Landau}
+\[
+  A_t + \bu\cdot\nabla A = A + (1+i\alpha)\Delta A - (1+i\beta)|A|^2A,\qquad A = u + iv,
+\]
+time step $\tau = 0.02$, $D = \tau/h^2 = 0.06$ ($h\approx0.58$), $(p,q) = (\alpha,\beta)$, so
+$\mathcal D = D(\Delta_hu - \alpha\Delta_hv,\ \Delta_hv + \alpha\Delta_hu)$. Forward Euler on
+$(1+i\alpha)\Delta_h$ is stable iff $8D\le2/(1+\alpha^2)$, i.e.\ $\alpha\le1.78$; the slider stops at
+$1.6$. The uniform oscillation $A = e^{-i\beta t}$ is Benjamin--Feir unstable iff $1+\alpha\beta<0$;
+to leading order a long-wave phase perturbation diffuses with $D_\varphi = D(1+\alpha\beta)$
+(checked in \texttt{rd\_test.js}).
+Audio: $\alpha = \operatorname{lerp}(0.6, 1.5, \mathcal B)$,
+$\beta = -(1 + \operatorname{lerp}(-0.5, 0.45, \mathcal L))/\alpha$, so $1 + \alpha\beta$ runs from
+$0.5$ (quiet) to $-0.45$ (loud). $\kappa = 0.12$, $M = 3$. Display $H = (1 + u)/2$ (spiral arms are
+phase fronts). An onset splat multiplies $A$ by $\operatorname{lerp}(1, e^{i\theta}, m)$, which
+vanishes at its center and at one rim point: a defect pair. Initial data: a smooth random field on a
+$24^2$ lattice, i.e.\ many defects that coarsen.
+
+\subsection{Checks}
+\texttt{node tests/rd\_test.js}: Brusselator single-mode growth equals the $2\times2$ linearization
+of one step to $\sim10^{-8}$; $B_c$, $k_c$ and $B_H$ from the linearization match the formulas; CGLE
+phase diffusion has the sign and (within $25\%$) the size of $D(1+\alpha\beta)k^2$; the stored Barkley
+failure curve matches a fresh bisection; stability limits over every slider range; NaN-free runs at
+all presets and audio-map corners. In the browser, \texttt{\_\_viz.rdCompare(id)} runs 20 GPU steps
+against the float64 reference \texttt{RDRef}: relative error $\le5\times10^{-7}$ for all four models.
+
+%===============================================================================================
 \section{Kick shockwaves}\label{sec:wave}
 %===============================================================================================
 
@@ -402,7 +486,7 @@ $v_w = 0.8$ screens per second by default. The medium is
 \[
   c(\bX_w) = c_0\,\clamp\Bigl(1-\alpha\bigl[b + \lambda\tanh(\omega/\omega_s)\bigr],\ 0.15,\ 1.6\Bigr),\qquad \lambda = 0.15 .
 \]
-Here $b$ is read from the chemistry at the corresponding cell (nearest sample, every second cell
+Here $b$ (for the other kinetics $W(\bc)$, \S\ref{sec:kin}) is read from the chemistry at the corresponding cell (nearest sample, every second cell
 of the $512^2$ grid) and $\omega$ is read bilinearly from the fluid. The pattern slows the wave, so
 rays bend toward high-$b$ blobs and fronts crumple on them. The eddy term speeds the wave up in
 eddies of one sign and slows it in the other, so fronts also wobble at the eddy scale. The
@@ -928,6 +1012,11 @@ $G_{\mathrm{lo}},\ G_{\mathrm{hi}}$; $\Phi_{\mathrm{lo}},\ \Phi_{\mathrm{hi}}$ &
 $F_{\mathrm d},\ F_{\mathrm b}$ & $0.060,\ 0.010$ & feed at dark / bright \\
 $\delta_q,\ \delta_l,\ k_{\mathrm{cap}}$ & $+0.004,\ -0.004,\ 0.0655$ & offset from $k_{\mathrm{sn}}$ at quiet / loud; cap \\
 fill limiter & $0.55,\ 0.004,\ 0.003,\ 3\s$ & coverage ceiling, gain, max $\delta_I$, relax time \\
+\midrule
+\multicolumn{3}{@{}l}{\emph{Other kinetics} (\S\ref{sec:kin})}\\
+Brusselator & $A=2$, $D_u,D_w = 0.025, 0.2$, $\gamma=0.008$ & $s\in[0.35,1]$, $B/B_c\in[0.95,1.8]$, $\kappa=0.7$, $M=4$ \\
+Barkley & $\varepsilon=0.02$, $\tau=0.016$, $D_u=0.2$ & $a\in[0.6,0.9]$, $b/b_{\mathrm{fail}}\in[0.1,0.7]$, $\kappa=0.01$, $M=3$ \\
+CGLE & $\tau=0.02$, $D=0.06$ & $\alpha\in[0.6,1.5]$, $1+\alpha\beta\in[-0.45,0.5]$, $\kappa=0.12$, $M=3$ \\
 \midrule
 \multicolumn{3}{@{}l}{\emph{Waves}}\\
 $N_w$ & 256 & lattice \\

@@ -74,6 +74,7 @@ input[type=range]{width:100%;accent-color:var(--acc);height:28px}
 select{background:rgba(255,255,255,.08);border:1px solid var(--line);border-radius:8px;padding:6px 8px;min-height:34px;width:100%}
 select option{background:#111}
 body.mfg .gsonly,body:not(.mfg) .mfgonly{display:none}
+body:not([data-kin=gs]) .kgs{display:none}
 .m.act span{color:var(--acc)}.m.act i{box-shadow:0 0 8px var(--acc)}
 .m.off i{opacity:.35}
 .acts2{display:flex;gap:8px;margin-top:12px}.acts2 button{flex:1 1 auto;white-space:nowrap;padding:9px 10px}
@@ -81,13 +82,14 @@ body.mfg .gsonly,body:not(.mfg) .mfgonly{display:none}
 <aside id="panel">
   <h1>Musical PDEs</h1>
   <p class="sub" id="sub">Gray–Scott chemicals carried by a 2D Navier–Stokes flow. Audio bands force the flow; loudness and brightness set F and k.</p>
-  <div class="eq gsonly" aria-label="Model equations">a<sub>t</sub> + u·∇a = D<sub>a</sub>Δa − ab² + F(1−a)<br>b<sub>t</sub> + u·∇b = D<sub>b</sub>Δb + ab² − (F+k)b<br>ω<sub>t</sub> + u·∇ω = νΔω − μω + Σ<sub>b</sub> A<sub>b</sub>(t) f<sub>b</sub></div>
+  <div class="eq gsonly" id="eqRD" aria-label="Model equations">a<sub>t</sub> + u·∇a = D<sub>a</sub>Δa − ab² + F(1−a)<br>b<sub>t</sub> + u·∇b = D<sub>b</sub>Δb + ab² − (F+k)b<br>ω<sub>t</sub> + u·∇ω = νΔω − μω + Σ<sub>b</sub> A<sub>b</sub>(t) f<sub>b</sub></div>
   <div class="eq mfgonly" aria-label="Model equations">m<sub>t</sub> = ∇·( m ∇ 𝓜∗(ν log m + λm + K∗m) )<br>K̂(k,t) = −max<sub>b</sub> D<sub>b</sub>(t) e<sup>−(|k|−k<sub>b</sub>)²/2s<sub>b</sub>²</sup></div>
   <div class="row" style="grid-template-columns:1fr"><select id="mode-sel" aria-label="Mode"><option value="gs" selected>Stirred reaction–diffusion</option><option value="mfg">Aggregation–diffusion</option></select></div>
 
   <div class="gsonly">
+  <div class="row"><label for="kin-sel">Kinetics</label><select id="kin-sel" style="grid-column:span 2"><option value="gs" selected>Gray–Scott</option></select></div>
   <div class="blk" id="fkb">
-    <h2 class="plain">(F, k)</h2>
+    <h2 class="plain" id="fkh">(F, k)</h2>
     <div class="seg" role="radiogroup" aria-label="How F and k are set">
       <button role="radio" id="fkMusic" aria-checked="true">Set by music</button><button role="radio" id="fkManual" aria-checked="false">Set manually</button>
     </div>
@@ -95,20 +97,15 @@ body.mfg .gsonly,body:not(.mfg) .mfgonly{display:none}
       <canvas id="map" aria-label="Gray–Scott parameter map with the saddle-node curve and the current point"></canvas>
     </div>
     <div class="fk-manual">
-      <div class="row"><label for="fF">F (feed)</label><input type="range" id="fF" min="0.005" max="0.09" step="0.0005" value="0.0367"><output id="fFv"></output></div>
-      <div class="row"><label for="fk">k (kill)</label><input type="range" id="fk" min="0.035" max="0.07" step="0.0001" value="0.0649"><output id="fkv"></output></div>
-      <div class="chips">
-        <button class="preset" data-r="mitosis">mitosis</button><button class="preset" data-r="coral">coral</button>
-        <button class="preset" data-r="maze">maze</button><button class="preset" data-r="chaos">chaos</button>
-        <button class="preset" data-r="waves">waves</button><button class="preset" data-r="worms">worms</button>
-        <button class="preset" data-r="u-skate">u-skate</button><button class="preset" data-r="solitons">solitons</button>
-      </div>
+      <div class="row"><label for="fF" id="fFl">F (feed)</label><input type="range" id="fF" min="0.005" max="0.09" step="0.0005" value="0.0367"><output id="fFv"></output></div>
+      <div class="row"><label for="fk" id="fkl">k (kill)</label><input type="range" id="fk" min="0.035" max="0.07" step="0.0001" value="0.0649"><output id="fkv"></output></div>
+      <div class="chips" id="presets"></div>
     </div>
-    <div class="row"><label for="kap">k swing by ω</label><input type="range" id="kap" min="0" max="0.006" step="0.0001" value="0.0025"><output id="kapv"></output></div>
+    <div class="row"><label for="kap" id="kapl">k swing by ω</label><input type="range" id="kap" min="0" max="0.006" step="0.0001" value="0.0025"><output id="kapv"></output></div>
   </div>
 
   <div class="blk">
-    <label class="chk"><input type="checkbox" id="guard"> Fill limiter</label>
+    <label class="chk kgs"><input type="checkbox" id="guard"> Fill limiter</label>
     <label class="chk"><input type="checkbox" id="splats" checked> Onsets drop new seeds</label>
   </div>
 
@@ -216,7 +213,7 @@ body.mfg .gsonly,body:not(.mfg) .mfgonly{display:none}
     <h2 class="sec-h"><button class="sec-t" aria-expanded="false"><span>Readout</span><span class="car" aria-hidden="true">▾</span></button></h2>
     <div class="sec-body">
       <div class="ro gsonly">
-        <div>F<b id="rF">–</b></div><div>k<b id="rk">–</b></div><div>k − k<sub>sn</sub>(F)<b id="rd">–</b></div>
+        <div><span id="rFl">F</span><b id="rF">–</b></div><div><span id="rkl">k</span><b id="rk">–</b></div><div><span id="rdl">k − k<sub>sn</sub>(F)</span><b id="rd">–</b></div>
         <div>loudness<b id="rl">–</b></div><div>brightness<b id="rb">–</b></div><div>|u| rms<b id="ru">–</b></div>
         <div>|ω| rms<b id="rw">–</b></div><div>coverage<b id="rs">–</b></div><div>fill limiter<b id="rg">–</b></div>
       </div>
@@ -248,13 +245,14 @@ body.mfg .gsonly,body:not(.mfg) .mfgonly{display:none}
     <p>Space play/pause · H hide panels · R reseed · Esc closes this · drop an audio file anywhere.</p>
     <div class="gsonly">
     <h3>Stirred reaction–diffusion</h3>
-    <p>The music forces a 2D fluid band by band: bass drives large eddies, treble small ones. The fluid carries two Gray–Scott chemicals that keep forming spots, stripes and waves as they are stretched.</p>
-    <div class="eq">a<sub>t</sub> + u·∇a = D<sub>a</sub>Δa − ab² + F(1−a)<br>b<sub>t</sub> + u·∇b = D<sub>b</sub>Δb + ab² − (F+k)b<br>ω<sub>t</sub> + u·∇ω = νΔω − μω + Σ<sub>bands</sub> A<sub>b</sub>(t)·(shell |k| ≈ k<sub>b</sub>)</div>
-    <h3>(F, k)</h3>
+    <p>The music forces a 2D fluid band by band: bass drives large eddies, treble small ones. The fluid carries two reacting chemicals that keep forming spots, stripes, waves or spirals as they are stretched.</p>
+    <div class="eq" id="infoEqRD">a<sub>t</sub> + u·∇a = D<sub>a</sub>Δa − ab² + F(1−a)<br>b<sub>t</sub> + u·∇b = D<sub>b</sub>Δb + ab² − (F+k)b<br>ω<sub>t</sub> + u·∇ω = νΔω − μω + Σ<sub>bands</sub> A<sub>b</sub>(t)·(shell |k| ≈ k<sub>b</sub>)</div>
+    <h3>Kinetics and parameters</h3>
     <dl>
-      <dt>Set by music</dt><dd>Brightness (spectral centroid) sets the feed rate F; loudness sets how far k sits from the saddle-node curve k = √F/2 − F. The map shows the curve, named regimes and the live point. With no song playing, the manual values are used.</dd>
-      <dt>Set manually</dt><dd>F and k come from the sliders; the presets jump to known regimes.</dd>
-      <dt>k swing by ω</dt><dd>The kill rate varies with the local vorticity, k + κ·tanh(ω / 1.5 ω<sub>rms</sub>), so eddies of opposite spin sit in different regimes.</dd>
+      <dt>Kinetics</dt><dd>Which reaction the fluid carries. Gray–Scott: spots, labyrinths and waves near its saddle-node curve. Brusselator: Turing spots and stripes whose wavelength follows the brightness. Barkley: an excitable medium, so onsets launch waves that the flow tears into spirals. Complex Ginzburg–Landau: rotating spirals that turn into defect turbulence past the Benjamin–Feir line. Each one keeps its own manual values.</dd>
+      <dt>Set by music</dt><dd><span id="infoMusic">Brightness (spectral centroid) sets the feed rate F; loudness sets how far k sits from the saddle-node curve k = √F/2 − F. The map shows the curve, named regimes and the live point.</span> With no song playing, the manual values are used.</dd>
+      <dt>Set manually</dt><dd>The two parameters come from the sliders; the presets jump to known regimes.</dd>
+      <dt id="infoSwingT">k swing by ω</dt><dd id="infoSwing">The kill rate varies with the local vorticity, k + κ·tanh(ω / 1.5 ω<sub>rms</sub>), so eddies of opposite spin sit in different regimes.</dd>
     </dl>
     <h3>Flow and reaction</h3>
     <dl>
@@ -275,8 +273,8 @@ body.mfg .gsonly,body:not(.mfg) .mfgonly{display:none}
     <dl>
       <dt>Only the strongest bands</dt><dd>Only the N loudest bands (after their gains) stir the flow; the rest fade out over 0.1 s. Lit meters are the bands in use.</dd>
       <dt>Forcing gain per band</dt><dd>Scales how hard each band stirs its eddy size (sub = biggest eddies, air = smallest). Kicks' extra push on sub and bass is scaled by those two gains.</dd>
-      <dt>Fill limiter</dt><dd>Only acts when the pattern covers more than 55% of the canvas: it nudges k up slightly until coverage drops. It also reseeds a canvas that has died out.</dd>
-      <dt>Onsets drop new seeds</dt><dd>Note onsets drop small new spots of chemical.</dd>
+      <dt>Fill limiter</dt><dd>Gray–Scott only. Only acts when the pattern covers more than 55% of the canvas: it nudges k up slightly until coverage drops. It also reseeds a canvas that has died out.</dd>
+      <dt>Onsets drop new seeds</dt><dd>Note onsets drop small new spots of chemical (Barkley: excite a spot, which launches a ring; Ginzburg–Landau: a pair of phase defects).</dd>
     </dl>
     <h3>View</h3>
     <dl>
@@ -285,7 +283,7 @@ body.mfg .gsonly,body:not(.mfg) .mfgonly{display:none}
       <dt>Zoom</dt><dd>How many tiles of the periodic domain fit on screen.</dd>
     </dl>
     <h3>Readout</h3>
-    <p>Live F, k and distance from the curve, the loudness and brightness that drive them, flow speed and vorticity r.m.s., pattern coverage and the fill limiter state.</p>
+    <p>The live parameters and how far they sit from the model's threshold, the loudness and brightness that drive them, flow speed and vorticity r.m.s., pattern coverage and the fill limiter state.</p>
     </div>
     <div class="mfgonly">
     <h3>Aggregation–diffusion</h3>
