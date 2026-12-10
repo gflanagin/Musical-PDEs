@@ -382,6 +382,32 @@ body[data-theme=studio] .chips button{border-radius:3px}
 <div id="nogl" hidden>This visualizer needs WebGL 2 with floating-point render targets, which this browser does not provide. Try a recent desktop Chrome, Firefox or Safari.</div>
 
 <script>
+// Visit counter: GoatCounter, cookieless, no IPs stored (docs/DESIGN.md §8). GC_CODE is the site code
+// (<code>.goatcounter.com); '' switches it off. Runs only on http(s) pages with a public hostname: never
+// from file:// or data: (previews), localhost / LAN addresses or automated browsers, so local use and the
+// tests are not counted. window.track(path, title, once = true) sends a named event,
+// by default at most once per page load; once = false counts every call.
+(() => {
+  const GC_CODE = 'gflanagin';
+  const sent = new Set(), queue = [];
+  const local = !/^https?:$/.test(location.protocol) || !location.hostname ||
+    /^(localhost|127\.|0\.0\.0\.0|\[::1\]|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)|\.(local|localhost|test)$/.test(location.hostname);
+  const on = !!GC_CODE && !local && !navigator.webdriver;
+  window.track = (path, title, once = true) => {
+    if (!on || (once && sent.has(path))) return;
+    sent.add(path);
+    const v = { path, title, event: true };
+    if (window.goatcounter && window.goatcounter.count) window.goatcounter.count(v); else queue.push(v);
+  };
+  if (!on) return;
+  const s = document.createElement('script');
+  s.async = true; s.src = 'https://gc.zgo.at/count.js';
+  s.dataset.goatcounter = `https://${GC_CODE}.goatcounter.com/count`;
+  s.onload = () => { while (queue.length) window.goatcounter.count(queue.shift()); };
+  document.head.appendChild(s);
+})();
+</script>
+<script>
 // ---------------------------------------------------------------------------
 // 2D incompressible Navier–Stokes, vorticity form, periodic box [0, 2π)^2
 //   ω_t + u·∇ω = ν Δω − μ ω + f(x,t),   Δψ = −ω,   u = (ψ_y, −ψ_x)
@@ -2135,7 +2161,7 @@ async function loadFile(file) {
     await audio.init(); $('status').textContent = 'Decoding…';
     const buf = await audio.ctx.decodeAudioData(await file.arrayBuffer());
     audio.pause(); audio.buffer = buf; audio.loop = false; audio.name = file.name; audio.offset = 0;
-    start();
+    start(); window.track?.('play-own-file', 'Played own audio file', false);   // every song loaded
   } catch (e) { console.error(e); $('status').textContent = 'Could not decode that file. Try an mp3, wav, ogg or m4a.'; }
 }
 // Optional local demo song: a demo.mp3 next to index.html (git-ignored, never committed) replaces the
@@ -2164,7 +2190,7 @@ async function loadDemo() {
       }
     }
     audio.pause(); audio.buffer = demoBuf; audio.loop = true; audio.name = demoName; audio.offset = 0;
-    start();
+    start(); window.track?.('play-demo', 'Played demo track');
   } catch (e) { console.error(e); $('status').textContent = 'Audio is not available in this browser.'; }
 }
 function start() {

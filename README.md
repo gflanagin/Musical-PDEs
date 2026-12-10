@@ -47,6 +47,13 @@ Browser tests use Playwright (`pip install playwright && playwright install chro
 clips short (5–10 s). The page exposes `window.__viz` (state, params, `runOffline(base64wav)` for a
 deterministic fixed-60 Hz run that analyses the buffer directly instead of the AnalyserNode).
 
+## Privacy
+
+The hosted page counts visits with [GoatCounter](https://www.goatcounter.com): no cookies, no
+stored IP addresses, and only two events ("played the demo", "played your own file"). Your audio
+never leaves the browser. Opening `index.html` locally counts nothing. To turn counting off in a fork,
+set `GC_CODE = ''` in `src/template.html` and rebuild.
+
 ## License
 
 MIT, see [LICENSE](LICENSE).

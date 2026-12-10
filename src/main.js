@@ -912,7 +912,7 @@ async function loadFile(file) {
     await audio.init(); $('status').textContent = 'Decoding…';
     const buf = await audio.ctx.decodeAudioData(await file.arrayBuffer());
     audio.pause(); audio.buffer = buf; audio.loop = false; audio.name = file.name; audio.offset = 0;
-    start();
+    start(); window.track?.('play-own-file', 'Played own audio file', false);   // every song loaded
   } catch (e) { console.error(e); $('status').textContent = 'Could not decode that file. Try an mp3, wav, ogg or m4a.'; }
 }
 // Optional local demo song: a demo.mp3 next to index.html (git-ignored, never committed) replaces the
@@ -941,7 +941,7 @@ async function loadDemo() {
       }
     }
     audio.pause(); audio.buffer = demoBuf; audio.loop = true; audio.name = demoName; audio.offset = 0;
-    start();
+    start(); window.track?.('play-demo', 'Played demo track');
   } catch (e) { console.error(e); $('status').textContent = 'Audio is not available in this browser.'; }
 }
 function start() {
