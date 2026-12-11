@@ -243,6 +243,45 @@ The factor $1.3$ leaves headroom for growth of $u_{\max}$ within the frame. If t
 exhausted, the fluid advances less than $T_n$ in that frame (``time dilation'') rather than going
 unstable. The loop also stops early if $u_{\max}k_{\max}\Delta\tau$ exceeds $1.5C$ after any substep.
 
+\subsection{Hand forcing: MIDI jog wheels}\label{sec:jog}
+
+A DJ controller's jog wheels (optional; Section~9 of \texttt{docs/DESIGN.md}) drag the fluid under two
+fixed screen points, $1/3$ and $2/3$ of the way across at mid-height, mapped to $\bx_j\in[0,2\pi)^2$ by the draw
+transform (so they track the zoom). Jog ticks $\Delta n_j$ received during a frame give a platter speed
+$r_j \ema{0.08\s} \Delta n_j/\Delta t_n$ (ticks/s; clockwise $>0$; a 14-bit platter position counts 64 units
+as one tick). Jogs differ by an order of magnitude in ticks per turn, so the speed is normalized by the
+fastest recent spin of that jog, $r^{\mathrm{pk}}_j \leftarrow \max\bigl(|r_j|,\,150,\,r^{\mathrm{pk}}_je^{-\Delta t_n/30\s}\bigr)$.
+While $|r_j|\ge0.02\,r^{\mathrm{pk}}_j$, the vorticity at $\bx_j$ relaxes toward
+$\omega^\star_j = -\omega_J\,g_J\,\clamp(r_j/r^{\mathrm{pk}}_j,-1,1)$, $\omega_J = 12$, $g_J$ = jog-swirl
+slider ($0$--$3$, default $1$), by adding once per frame, before the substeps,
+\[
+  \delta\omega(\bx) = w_j\Bigl(e^{-|\bx-\bx_j|^2/2\sigma^2} - \tfrac{2\pi\sigma^2}{4\pi^2}\Bigr),\qquad
+  w_j = \bigl(\omega^\star_j - \omega(\bx_j)\bigr)\bigl(1-e^{-\Delta t_n/0.15\s}\bigr),\quad \sigma = 0.6,
+\]
+i.e.\ $\hat\omega_{\bk} \mathrel{+}= w_j\sigma^2N_f^2(2\pi)^{-1}e^{-\sigma^2|\bk|^2/2 - i\bk\cdot\bx_j}$ on the
+dealiased modes $\bk\ne0$ (the mean is removed, as $\hat\omega_{\mathbf 0}=0$ on the torus). This is a
+relaxation (a rotating disk coupled to the fluid by friction), not an impulse per tick, so a long spin
+cannot pile up vorticity: it saturates near $\omega^\star_j$ while spinning (about $0.65\,\omega^\star_j$ in
+practice, as the background flow shears the eddy), then coasts and is sheared apart once the platter stops.
+The CFL estimate is bumped explicitly, $u_{\max}\mathrel{+}=0.64|w_j|\sigma$ (the peak speed of a Gaussian
+vortex of peak $w_j$), so the next substep count already sees it. If the jog's touch sensor is mapped, ticks
+count only while it is touched (motorized platters report their motion continuously). Checked at the stress
+corner (stir, flow, gains 3, $g_J=3$, both jogs at full speed with pad kicks every $1/6\s$, 10\,s of
+\texttt{hardcore.wav}): $u_\rms\le3.8$, no NaN or resets.
+
+A pad can also trigger a kick by hand: it takes the place of a detected kick of strength 1 in the frame's
+event step (phase scramble of shells 0--1, kick envelope $K$, pulse $\Pi$; crowd mode: its pulse), but does not
+launch a shockwave.
+
+\paragraph{Drive and presets.} The controller's pitch fader sets a drive $\delta\in[0,1]$ ($0$ at the centre
+detent; also a slider, default $0$). Every rate in the frame uses $x_\delta = x + \delta\,(x_{\max}-x)$ in place of
+its slider value $x$, for $x\in\{g_s, g_s^{\mathrm{hi}}, g_f, g_f^{\mathrm{hi}}, R_{\mathrm{lo}}, R_{\mathrm{hi}}\}$ (aggregation: its speed $\tau$), with $x_{\max}$ the
+slider maxima $(3,3,3,3,1800,2400)$ (aggregation $12$). A preset is a vector $\mathbf p$ of slider values and
+switches; recall glides along $\mathbf p(s) = \mathbf p_0 + (3s^2-2s^3)(\mathbf p_1-\mathbf p_0)$, $s=t/0.5\s$. In the two-deck
+layout the crossfader $x\in[0,1]$ sets $\mathbf p = (1-x)\,\mathbf p_A + x\,\mathbf p_B$ for numbers, with switches taken
+from $\mathbf p_A$ for $x<\tfrac12$ and from $\mathbf p_B$ otherwise. All of these act only through the slider values, so
+they stay inside the ranges the stability checks cover.
+
 \subsection{Hand-off to the GPU}
 
 After the substeps, $(u,v,\omega)$ are synthesized on the $64^2$ grid and uploaded as a
@@ -568,11 +607,16 @@ clamped semi-Lagrangian scheme with displacement $d_n^{w} = T_n N_w/(2\pi)$.
 
 \subsection{Wave-to-reaction coupling}
 
-With $e_0 = 40$ fixed (a full-strength crest is $\approx e_0$) and $\beta = 1$ by default,
+With $e_0 = 40$ fixed (a full-strength crest is $\approx e_0$) and $\beta = R_w/R_{\mathrm{run}}$, where
+$R_w$ (the ``Wave $\to$ reaction'' slider, $0$--$3600$ steps/s, default $600$) is the reaction rate a
+full-strength crest adds,
 \[
   s(\bX) = \clamp\Bigl(s_g + \beta\min\bigl(1,\sqrt{e(\bX_w)/e_0}\bigr),\ 0.03,\ 1\Bigr),
 \]
-where $e$ is read at the corresponding wave cell (nearest sample). The square root makes the boost
+where $e$ is read at the corresponding wave cell (nearest sample). The effective local rate is
+$R_{\mathrm{run}}\,s = \min\bigl(R(t) + R_w\min(1,\sqrt{e/e_0}),\ R_{\mathrm{run}}\bigr)$ (above the $0.03$ floor), in the same
+steps/s as $R_{\mathrm{lo}}$ and $R_{\mathrm{hi}}$; a wavefront lifts the reaction at most to the kick rate. The default
+$R_w = 600$ equals the earlier unitless $\beta = 1$ at the default $R_{\mathrm{hi}}$. The square root makes the boost
 proportional to the local wave amplitude. An earlier adaptive $e_0$ normalized away the loudness
 differences between kicks and was replaced by this constant.
 
@@ -660,18 +704,32 @@ Its strength is $o = \min(3,\,r-1)$.
 
 \subsection{Kick detector}\label{sec:kickdet}
 
-Let $L_K = 10\log_{10}P_{[40,130)}$ and $L_O = 10\log_{10}P_{[130,10^4)}$, and define the rises over
-the last 100\,ms
+The detector works on the samples themselves, not on the frame spectrum, so it is not tied to the
+$43\,$ms FFT window. Let $x_n$ be the mono mix and $H^{\mathrm{lo}}_{f}$, $H^{\mathrm{hi}}_{f}$ the second-order
+Butterworth low- and high-pass biquads (bilinear transform, prewarped at $f$). Put
 \[
-  \rho_K(t) = L_K(t) - \min_{t'\in[t-0.1,\,t]}L_K(t'),\qquad \rho_O(t) = L_O(t) - \min_{t'\in[t-0.1,\,t]}L_O(t').
+  y = H^{\mathrm{lo}}_{300}H^{\mathrm{hi}}_{40}\,x,\qquad z = H^{\mathrm{lo}}_{10^4}H^{\mathrm{hi}}_{130}\,x,\qquad
+  e^y_n = e^y_{n-1} + a\,(y_n^2-e^y_{n-1}),\quad e^z_n = e^z_{n-1} + a\,(z_n^2-e^z_{n-1}),
 \]
-Let $Q_{0.8}(t)$ be the 80th percentile of $L_K$ over $(t-4,t]$. A kick fires at $t$ if and only if
+with $a = 1-e^{-1/(\tau f_s)}$, $\tau = 8\,$ms. The band reaches $300\,$Hz because a distorted kick starts
+its pitch sweep near there and only falls below $130\,$Hz about $23\,$ms later. At the end of every block of
+128 samples (one audio render quantum, $2.9\,$ms at $44.1\kHz$) read $L_K = 10\log_{10}e^y$, $L_O = 10\log_{10}e^z$,
+and define the rises over the previous 100\,ms
 \[
-  \rho_K\ge7\dB,\qquad \rho_K\ge\rho_O-8\dB,\qquad L_K\ge Q_{0.8}-10\dB,\qquad L_K>-90\dB,\qquad t-t_K^{\mathrm{last}}>0.12\s .
+  \rho_K(t) = L_K(t) - \min_{t'\in[t-0.1,\,t)}L_K(t'),\qquad \rho_O(t) = L_O(t) - \min_{t'\in[t-0.1,\,t)}L_O(t').
 \]
+Let $Q_{0.8}(t)$ be the 80th percentile of $L_K$ over $(t-4,t]$, sampled about 60 times a second. A kick fires at $t$ if and only if
+\[
+  \rho_K\ge8\dB,\qquad \rho_K\ge\rho_O-8\dB,\qquad L_K\ge Q_{0.8}-10\dB,\qquad L_K>-90\dB,\qquad t-t_K^{\mathrm{last}}>0.12\s,
+\]
+and at least $0.2\s$ have passed since the detector started (filter warm-up).
 The second condition rejects broadband swells, crashes and drops, where everything rises together.
-The third rejects quiet low-end blips. The kick strength is $\kappa_K = \min\bigl(3,\ 1+(\rho_K-7)/6\bigr)$.
-On a hand-labelled test, the detector found 69 of 71 kicks with 9 false triggers (8 of them low toms).
+The third rejects quiet low-end blips. The kick strength is $\kappa_K = \min\bigl(3,\ 1+(\rho_K-8)/6\bigr)$.
+During playback the detector runs on the audio thread (an AudioWorklet) and the frame loop takes the
+kicks found since the previous frame; offline it runs on the decoded buffer up to the current time.
+On 15 real songs its median latency after the kick onset is $28\,$ms, against $56\,$ms for the earlier
+detector that applied the same tests to $P_{[40,130)}$ and $P_{[130,10^4)}$ from the frame spectrum
+(with a $7\dB$ rise). That earlier detector remains as a fallback where AudioWorklet is unavailable.
 
 \subsection{Kick descriptors}\label{sec:kickdesc}
 
@@ -809,7 +867,7 @@ the transport scheme (\S\ref{sec:sl}) mattered.
   \item \textbf{Analyse audio.} Spectrum, band envelopes $\varepsilon_b$, loudness $\mathcal L$, brightness $\mathcal B$, onset detection, kick detection, kick descriptors $(\mathcal D,\tau_{10},f_K,E_K)$.
   \item \textbf{Set parameters.} $F$ and $\bar k$ from \eqref{eq:fk}, using the $\delta_I$ from the previous frame.
   \item \textbf{Handle events.} Queue onset seeds (token bucket: capacity 4, refill 4/s, $\min(\lfloor\text{tokens}\rfloor,1+\mathrm{round}(o))$ seeds of radius $\mathcal U[4,9]$). On a kick, scramble shells 0--1 (at most every $0.35\s$) and raise $K$. Decay $K$. Add a quiet-time seed after $2\s$ without onsets.
-  \item \textbf{Advance the flow.} Compute $A_b$, update $\Pi$ (and $G$, $\Phi$ if the flow pulse is on), then advance by $T_n = \Phi\Delta t_n$ with adaptive AB2/BE substeps.
+  \item \textbf{Advance the flow.} Compute $A_b$, update $\Pi$ (and $G$, $\Phi$ if the flow pulse is on), add the jog vortices (\S\ref{sec:jog}), then advance by $T_n = \Phi\Delta t_n$ with adaptive AB2/BE substeps.
   \item \textbf{Fill limiter.} Update $\delta_I$ from the last measured $C$.
   \item \textbf{Upload.} Synthesize $(u,v,\omega)$ on $64^2$ and upload; compute $\omega_s$.
   \item \textbf{Transport chemistry.} Advect $(a,b)$ with displacement $d_n = T_nN_c/2\pi$ (clamped Catmull--Rom, RK2 backtrace).
@@ -980,7 +1038,7 @@ Lambert lighting plus a Phong lobe with exponent 28, and a cosine palette
 \]
 evaluated at $x = 0.15+0.7\chi$ (the default colormap, ``Shifting hues''). The other colormaps (Viridis, Magma,
 Inferno, Plasma, Turbo from 10 evenly spaced matplotlib samples; Ice; Grayscale) replace $\mathrm{pal}$ by the
-piecewise-linear interpolant through their sRGB stops, evaluated at $0.1+0.9\chi$, and ignore $h$. The vorticity tints the background red or blue through $\tanh(0.35\,\omega)$. Wavefronts
+piecewise-linear interpolant through their sRGB stops, evaluated at $0.1+0.9\chi$, and ignore $h$. The vorticity tints the background red or blue through $\tanh(0.35\,\omega)$. When ``Show wavefronts'' is on (off by default), wavefronts
 add $0.28\,(0.55,0.85,1)\,\min(1,\sqrt{e/e_0})^2$. Onsets flash the frame by up to $35\%$. The
 final steps are a vignette and an output gamma of $0.9$.
 
@@ -1025,7 +1083,7 @@ $\alpha_{\max},\ \lambda$ & $2.5,\ 0.15$ & refraction by distortion; eddy weight
 $\gamma$ & $\clamp(0.25/\tau_{10},0.5,4)$ & damping \\
 $m^2$ & 16 & Klein--Gordon mass \\
 $A_S,\ r_S$ & $12000,\ 3$ cells & source amplitude, radius \\
-$\beta,\ e_0$ & $1,\ 40$ & wave$\to$reaction gain, energy scale \\
+$R_w,\ e_0$ & $600$/s$,\ 40$ & wave$\to$reaction rate ($\beta = R_w/R_{\mathrm{run}}$), energy scale \\
 wave CFL & $c_{\max}\Delta t_w\le0.5$ & (stability limit $\approx0.707$) \\
 \midrule
 \multicolumn{3}{@{}l}{\emph{Crowd (MFG) mode}}\\
@@ -1047,7 +1105,7 @@ band score & $(20\s,3\dB,0.4,3.5)$, env.\ $0.02/0.25\s$ & presence gate $18$--$4
 loudness & $(30\s,2\dB,0.5,2.5)$, $0.03/0.3\s$, then $0.8\s$ & $\mathcal L$ \\
 brightness & $1\s$, $(20\s,0.03,0.5,2)$, $2\s$ & $\mathcal B$ \\
 onset & ratio $1.6$, refractory $0.12\s$ & strength $\min(3,r-1)$ \\
-kick & $7\dB$ rise / $100\,$ms, $-8\dB$ vs rest, $-10\dB$ vs $Q_{0.8}$(4\,s), $0.12\s$ & 40--130\,Hz \\
+kick & $8\dB$ rise / $100\,$ms, $-8\dB$ vs rest, $-10\dB$ vs $Q_{0.8}$(4\,s), $0.12\s$ & 40--300\,Hz, $\tau=8\,$ms, 128-sample blocks \\
 $\mathcal D$ & $(r_{\mathcal D}+18)/16$ over first $80\,$ms & 30--160 vs 160--1600\,Hz \\
 $\tau_{10}$, $\tau_\Pi$ & $-10\dB$ decay; $\clamp(1.5\tau_{10},0.08,0.6)$ & pulse decay \\
 $K$ & $0.5\min(1.5,\kappa_K)$, decay $0.18\s$ & kick boost to shells 0, 1 ($\times1$, $\times0.6$) \

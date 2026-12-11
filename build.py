@@ -1,4 +1,4 @@
-"""Inline src/fluid.js, src/mfg.js, src/rd.js and src/main.js into src/template.html -> index.html (one self-contained page)."""
+"""Inline src/fluid.js, src/mfg.js, src/rd.js, src/midi.js, src/kick.js, src/main.js, src/midiui.js and src/vj.js into src/template.html -> index.html (one self-contained page)."""
 from pathlib import Path
 root = Path(__file__).resolve().parent
 U = 'utf-8'
@@ -9,6 +9,14 @@ mf = (root / 'src/mfg.js').read_text(encoding=U).replace(
     "if (typeof module !== 'undefined') module.exports = { MFG, MFGRef, mfgDepths, mfgMob, mfgKhat, mfgLap, mfgSigK, mfgKeff, mfgPress, mfgStab };", "")
 rd = (root / 'src/rd.js').read_text(encoding=U).replace(
     "if (typeof module !== 'undefined') module.exports = { RD, RD_IDS, RDRef, rdLinear, BRU, BAR, CGL, BAR_FAIL, barFail, ksn };", "")
-t = t.replace('/*FLUID*/', fl + '\n' + mf + '\n' + rd).replace('/*MAIN*/', (root / 'src/main.js').read_text(encoding=U))
+mi = (root / 'src/midi.js').read_text(encoding=U).replace(
+    "if (typeof module !== 'undefined') module.exports = { midiParse, midiKey, midiZone, midiDev, midiKeyLabel, midiRel, midiWrap, midiClassify, midiDecode, midiPickup, MidiMap, MidiPerform, PERF, midiMirror };", "")
+# main.js is one block (its names stay off window); midiui.js and vj.js go inside it, before the closing brace
+main = (root / 'src/main.js').read_text(encoding=U).rstrip()
+assert main.endswith('}'), 'src/main.js should end with the closing brace of its block'
+main = main[:-1] + '\n' + (root / 'src/midiui.js').read_text(encoding=U) + '\n' + (root / 'src/vj.js').read_text(encoding=U) + '}\n'
+kk = (root / 'src/kick.js').read_text(encoding=U).replace(
+    "if (typeof module !== 'undefined') module.exports = { KICK, kickBiquad, KickDetector, KICK_WORKLET };", "")
+t = t.replace('/*FLUID*/', fl + '\n' + mf + '\n' + rd + '\n' + mi + '\n' + kk).replace('/*MAIN*/', main)
 (root / 'index.html').write_text(t, encoding=U, newline='\n')
 print(len(t), 'bytes -> index.html')

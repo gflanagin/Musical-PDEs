@@ -131,8 +131,8 @@ body:not([data-kin=gs]) .kgs{display:none}
     <div class="sec opt closed" data-sec="waves">
       <div class="sec-h"><input type="checkbox" id="waves" aria-label="Kick shockwaves"><button class="sec-t" aria-expanded="false"><span>Kick shockwaves</span><span class="car" aria-hidden="true">▾</span></button></div>
       <div class="sec-body">
-        <label class="chk"><input type="checkbox" id="showWaves" checked> Show wavefronts</label>
-        <div class="row"><label for="beta">Wave → reaction</label><input type="range" id="beta" min="0" max="3" step="0.05" value="1"><output id="betav"></output></div>
+        <label class="chk"><input type="checkbox" id="showWaves"> Show wavefronts</label>
+        <div class="row"><label for="beta">Wave → reaction</label><input type="range" id="beta" min="0" max="3600" step="30" value="600"><output id="betav"></output></div>
         <div class="row"><label for="alphaMax">Refraction α max</label><input type="range" id="alphaMax" min="0" max="4" step="0.05" value="2.5"><output id="alphaMaxv"></output></div>
         <div class="row"><label for="wspeed">Wave speed</label><input type="range" id="wspeed" min="0.3" max="3" step="0.05" value="0.8"><output id="wspeedv"></output></div>
         <div class="ro"><div>kick sub+bass<b id="kS">–</b></div><div>kick distortion D<b id="kD">–</b></div><div>kick decay<b id="kT">–</b></div><div>α now<b id="kA">–</b></div></div>
@@ -223,7 +223,38 @@ body:not([data-kin=gs]) .kgs{display:none}
       </div>
     </div>
   </section>
-  <div class="acts2"><button id="reseed">Reseed</button><button id="hide">Hide panels</button><button id="infoBtn" aria-haspopup="dialog">Info</button></div>
+  <section class="blk sec closed" data-sec="presets">
+    <h2 class="sec-h"><button class="sec-t" aria-expanded="false"><span>Presets</span><span class="car" aria-hidden="true">▾</span></button></h2>
+    <div class="sec-body">
+      <div class="chips" id="midiPresets"></div>
+      <div class="chips"><button id="presetSave">Save current settings…</button></div>
+      <p class="sub2" id="presetHint">Click a slot to recall it. Green = saved.</p>
+    </div>
+  </section>
+  <section class="blk sec closed" data-sec="midi">
+    <h2 class="sec-h"><button class="sec-t" aria-expanded="false"><span>MIDI controller</span><span class="car" aria-hidden="true">▾</span></button></h2>
+    <div class="sec-body">
+      <div class="chips"><button id="midiConnect">Connect</button><button id="midiSetup">Guided setup</button><button id="midiLearn">Learn</button></div>
+      <p class="sub2" id="midiStatus">Not connected.</p>
+      <div id="midiWiz" hidden><p id="midiWizStep"></p><p class="sub2" id="midiWizHint"></p>
+        <div class="chips"><button id="midiWizBack">Back</button><button id="midiWizSkip">Skip</button><button id="midiWizPads" hidden>No more pads</button><button id="midiWizCancel">Cancel</button></div></div>
+      <pre id="midiLog" aria-label="Last MIDI messages"></pre>
+      <div id="midiDecks"></div>
+      <div class="row"><label for="drive">Drive</label><input type="range" id="drive" min="0" max="1" step="0.01" value="0"><output id="drivev"></output></div>
+      <div class="row"><label for="swirl">Jog swirl</label><input type="range" id="swirl" min="0" max="3" step="0.05" value="1"><output id="swirlv"></output></div>
+      <label class="chk"><input type="checkbox" id="midiPickup" checked> Knob pickup (soft takeover)</label>
+      <p class="sub2" style="margin-top:8px">Extra bindings (Learn)</p>
+      <div class="row"><label for="midiZoneSel">Learn into</label><select id="midiZoneSel" style="grid-column:span 2"><option value="auto">Deck by MIDI channel</option><option>Deck A</option><option>Deck B</option><option>Mixer</option></select></div>
+      <div class="row"><label for="midiPages">Pages</label><input type="text" id="midiPages" spellcheck="false" style="grid-column:span 2"></div>
+      <div id="midiZones"></div>
+      <p class="sub2">Jog, pad and page targets</p>
+      <div class="chips" id="midiTargets"></div>
+      <div id="midiList"></div>
+      <div class="chips"><button id="midiExport">Export</button><button id="midiImport">Import</button><button id="midiClear">Clear all</button></div>
+      <input type="file" id="midiFile" accept=".json,application/json" hidden>
+    </div>
+  </section>
+  <div class="acts2"><button id="reseed">Reseed</button><button id="hide">Hide panels</button><button id="vjBtn" title="V">VJ mode</button><button id="infoBtn" aria-haspopup="dialog">Info</button></div>
 </aside>
 
 <style>
@@ -242,7 +273,7 @@ body:not([data-kin=gs]) .kgs{display:none}
   <div class="card">
     <button id="infoClose" aria-label="Close">Close</button>
     <h2 id="infoTitle">What the controls do</h2>
-    <p>Space play/pause · H hide panels · R reseed · Esc closes this · drop an audio file anywhere.</p>
+    <p>Space play/pause · H hide panels · V VJ mode · R reseed · Esc closes this · drop an audio file anywhere.</p>
     <div class="gsonly">
     <h3>Stirred reaction–diffusion</h3>
     <p>The music forces a 2D fluid band by band: bass drives large eddies, treble small ones. The fluid carries two reacting chemicals that keep forming spots, stripes, waves or spirals as they are stretched.</p>
@@ -301,6 +332,8 @@ body:not([data-kin=gs]) .kgs{display:none}
       <dt>Show, Colors, Zoom</dt><dd>Density alone or with the potential; the colormap (Shifting hues follows the music, the rest are fixed); tiles on screen.</dd>
     </dl>
     </div>
+    <h3>Presets</h3>
+    <p>16 slots that keep the current settings: flow, reaction, pulses, shockwaves, band gains and gates, fill limiter, onset seeds, jog swirl and the aggregation parameters; (F, k), the ω swing and music/manual only under the same kinetics. Mode, kinetics and the view (show, colors, zoom) are left alone. “Save current settings…”, then click a slot (Esc cancels); Shift+click a slot saves directly. Clicking a saved slot glides to it in 0.5 s. A MIDI controller's pads are the same slots (tap recalls, hold 1 s saves). They are kept in this browser and go with the MIDI Export / Import.</p>
   </div>
 </div>
 
@@ -379,6 +412,65 @@ body[data-theme=studio] .seg button[aria-checked=true]{background:#ff8f3f;color:
 body[data-theme=studio] .chips button{border-radius:3px}
 
 </style>
+<style>
+/* MIDI controller section and learn mode (src/midiui.js) */
+#midiPages{background:#151618;border:1px solid #393b40;border-radius:2px;color:inherit;font:inherit;padding:3px 5px;min-width:0}
+#midiLog{font:11px/1.35 ui-monospace,Consolas,monospace;color:var(--dim);margin:4px 0;white-space:pre;overflow:hidden;min-height:1.35em}#midiLog:empty::before{content:"MIDI monitor: messages show here"}
+#midiWiz{background:#151618;border:1px solid #ff8f3f;border-radius:3px;padding:6px 8px;margin:6px 0}#midiWizStep{margin:0 0 4px;font-weight:600;color:#ffd2b0}#midiWizHint{margin:0 0 6px}
+.mz{margin:4px 0}.mz>span{font-size:11.5px;color:var(--dim)}.mz .chips{margin-top:2px}
+#midiTargets button,.mz button{font-size:11.5px;padding:3px 7px}
+.mb{display:grid;grid-template-columns:1fr auto auto;gap:4px;align-items:center;font-size:11.5px;padding:3px 0;border-bottom:1px solid var(--line)}
+.mb .mbw{color:var(--dim)}.mb b{color:var(--ink);font-weight:600}
+.mb button{font-size:11px;padding:2px 6px}
+body.midilearn #panel :is(input,select,button)[id]:not([id^=midi]):not([type=file]),body.midilearn #bar :is(input,button)[id]:not([type=file]),body.midilearn [data-mt]{outline:1px dashed rgba(255,143,63,.55);outline-offset:1px;cursor:crosshair}
+body.midilearn .mbound{outline:1px solid #5bd16d!important}
+body.midilearn .mlsel{outline:2px solid #ff8f3f!important;outline-offset:2px}
+#midiDecks .md{display:grid;grid-template-columns:52px 150px 1fr;gap:6px;align-items:center;font-size:11.5px;margin:2px 0}#midiDecks .seg{margin:0}#midiDecks .seg button{min-height:24px;padding:2px 6px;font-size:11.5px}#midiDecks b{color:#ffd2b0;font-weight:600}
+#midiPresets{display:grid;grid-template-columns:repeat(8,1fr);gap:3px}#midiPresets button{font-size:11px;padding:3px 0;min-width:0}#midiPresets .full{border-color:#5bd16d;color:var(--ink)}#midiPresets .xf{background:#3a2a1c;border-color:#ff8f3f}#midiPresets.arm button{border-style:dashed;border-color:#ff8f3f}#presetSave[aria-pressed=true]{background:#3a2a1c;border-color:#ff8f3f;color:#ffd2b0}
+#midiHud{position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:12;background:rgba(20,21,23,.92);border:1px solid #ff8f3f;color:#ffd2b0;padding:6px 14px;border-radius:3px;font:600 13px Inter,sans-serif;pointer-events:none}
+</style>
+<style id="vjcss">
+#vj{position:fixed;left:12px;top:12px;z-index:11;width:310px;box-sizing:border-box;background:rgba(24,25,28,.9);border:1px solid #33353a;border-radius:3px;color:#e7e8ea;font:12px/1.4 Inter,system-ui,sans-serif;padding:8px 10px;user-select:none;font-variant-numeric:tabular-nums}
+#vj[hidden]{display:none}
+#vj .vj-h{display:flex;gap:5px;align-items:center;margin-bottom:6px}
+#vj .vj-h b{color:#ff8f3f;letter-spacing:.08em;font-size:11px}
+#vj .vj-h span{flex:1;min-width:0;color:#9a9ea5;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:11px}
+#vj button{font:inherit;font-size:11px;line-height:16px;height:20px;min-height:0;min-width:0;white-space:nowrap;background:#2a2c30;color:#e7e8ea;border:1px solid #44474d;border-radius:2px;padding:1px 6px;cursor:pointer}
+#vj button:hover{border-color:#ff8f3f}#vj button[aria-pressed=true]{color:#ffb27a;border-color:#7a5233}
+#vj .ln{display:flex;gap:6px;align-items:center;white-space:nowrap;overflow:hidden;min-height:18px}
+#vj .ln .tr{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+#vj .dim{color:#9a9ea5}
+#vj .dot{width:8px;height:8px;border-radius:50%;background:#ff8f3f;flex:none}
+#vj .dk{border-top:1px solid #33353a;margin-top:6px;padding-top:6px}
+#vj .dh{display:flex;justify-content:space-between;align-items:center;font-weight:600;margin-bottom:3px}
+#vj .dh em{font-style:normal;color:#ff8f3f;margin-left:4px}
+#vj .pg i{display:inline-block;width:6px;height:6px;border-radius:50%;background:#44474d;margin-left:3px}#vj .pg i.on{background:#ff8f3f}
+#vj .hold{background:#3a2a1c;color:#ffd2b0;padding:1px 5px;margin-bottom:3px;border-radius:2px}
+#vj .k{display:grid;grid-template-columns:34px 96px 64px 1fr;gap:6px;align-items:center;min-height:18px}
+#vj .k .s{color:#9a9ea5;font-size:10px;letter-spacing:.04em}
+#vj .k .n,#vj .k .v{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}#vj .k .v{text-align:right;color:#cfd2d6}
+#vj .k.off .n{color:#6d7077}
+#vj .bar{position:relative;height:6px;background:#131416;border-radius:1px;box-shadow:inset 0 0 0 1px #0b0b0c}
+#vj .bar i{position:absolute;left:0;top:0;bottom:0;background:#ff8f3f}
+#vj .bar u{position:absolute;top:-3px;bottom:-3px;width:2px;margin-left:-1px;background:#fff}
+#vj .k.wait .n,#vj .k.wait .s{color:#ffb27a}#vj .k.wait .bar i{background:#7a5233}
+#vj .tg{display:flex;gap:3px;flex-wrap:wrap;margin-top:4px}
+#vj .tg span{padding:0 5px;border:1px solid #44474d;border-radius:2px;color:#9a9ea5;font-size:11px;line-height:17px}
+#vj .tg span.on{background:#ff8f3f;color:#1a0f06;border-color:#ff8f3f}#vj .tg span.held{box-shadow:0 0 0 2px #fff}#vj .tg span.off{opacity:.45}
+#vj .pads{display:grid;grid-template-columns:repeat(8,1fr);gap:3px;margin-top:4px}
+#vj .pads span{text-align:center;border:1px solid #3a3c41;border-radius:2px;font-size:11px;color:#6d7077;line-height:17px}
+#vj .pads span.full{background:#2f4a33;color:#cfe8d2;border-color:#3f6b45}#vj .pads span.cur{box-shadow:inset 0 0 0 2px #ff8f3f;color:#fff}
+#vj .xf{display:grid;grid-template-columns:22px 1fr 22px;gap:6px;align-items:center;border-top:1px solid #33353a;margin-top:6px;padding-top:6px;text-align:center}
+#vj .xf u{background:#ff8f3f;width:4px;margin-left:-2px}
+#vjToast{min-height:0;max-height:0;overflow:hidden;color:#ffd2b0;transition:max-height .2s}#vjToast.on{max-height:40px;margin-top:6px}
+#vj .b{cursor:pointer}#vj .bar[data-a]{cursor:ew-resize;touch-action:none}#vj .bar[data-a]::before{content:"";position:absolute;left:0;right:0;top:-6px;bottom:-6px}
+#vj .tg span.b:hover,#vj .pads span.b:hover{border-color:#ff8f3f}#vj .dh .b:hover,#vj .pl:hover{color:#ffb27a}#vj .pg i.b:hover{background:#ffb27a}
+#vj .pg i{width:8px;height:8px}#vj .pads.arm span{border-style:dashed;border-color:#ff8f3f}#vj .tg .hint{border:0;color:#ffb27a;padding:0}
+body.vj #panel,body.vj #bar,body.vj #midiHud{display:none}
+body.vj.bare #vj{display:none}body.vj.bare::after{content:none}
+</style>
+<div id="vj" hidden><div class="vj-h"><b>VJ</b><span id="vjTop"></span><button id="vjPop" title="Move this panel into its own window">Pop out</button><button id="vjPads" title="Show or hide the preset pads">Pads</button><button id="vjExit" title="Leave VJ mode (V)">Exit</button></div><div id="vjBody"></div><div id="vjToast" role="status"></div></div>
+<div id="midiHud" hidden></div>
 <div id="nogl" hidden>This visualizer needs WebGL 2 with floating-point render targets, which this browser does not provide. Try a recent desktop Chrome, Firefox or Safari.</div>
 
 <script>
@@ -546,6 +638,20 @@ class SpectralFluid {
   // scramble the phases of one band (used on a bass hit: new eddy configuration)
   kickBand(b) {
     for (const m of this.bands[b].modes) m.phase = this.rng() * 2 * Math.PI;
+  }
+
+  // add a Gaussian vortex (minus its mean, since ω̂(0) = 0 on the torus) centred at (x0, y0) ∈ [0, 2π)²:
+  // Δω = wpk · exp(−|x − x0|² / 2σ²) − mean, peak wpk (> 0 = counter-clockwise). Used by the MIDI jog wheels.
+  // Forward FFT is unnormalised: ω̂(k) += wpk·2πσ²·n²/(4π²) · exp(−σ²|k|²/2 − i k·x0), dealiased modes only.
+  addVortex(x0, y0, wpk, sigma) {
+    const n = this.n, N2 = n * n, { kx, ky, k2, mask, wr, wi } = this;
+    const amp = wpk * sigma * sigma * N2 / (2 * Math.PI), s2 = 0.5 * sigma * sigma;
+    for (let i = 1; i < N2; i++) {
+      if (!mask[i]) continue;
+      const a = amp * Math.exp(-s2 * k2[i]), ph = -(kx[i] * x0 + ky[i] * y0);
+      wr[i] += a * Math.cos(ph); wi[i] += a * Math.sin(ph);
+    }
+    this.umax = (this.umax || 0) + 0.64 * Math.abs(wpk) * sigma;   // peak swirl speed ≈ 0.64 wpk σ: keeps the next CFL estimate honest
   }
 
   // amps[b] in [0, ~1]; gain scales overall forcing
@@ -1245,6 +1351,483 @@ function rdLinear(id, p, q, kx, ky) {
 
 
 
+// MIDI controller mapping: pure logic, no DOM (Web MIDI glue, guided setup and the panel live in
+// src/midiui.js). docs/DESIGN.md §9.
+//
+// A *binding* ties one physical control (device + channel + CC / note number) to a *target* (a panel
+// control id such as "stir" or "g0", or a special action such as "swirlA", "kick", "page:next").
+// Bindings live on *pages* of a *zone*. A zone is a name ("Deck A", or "device|channel" for plain learn);
+// each zone has its own current page, and a page button switches only its own zone. Zones are not tied
+// to MIDI channels: on many controllers a deck's jog is on one channel and its EQ knobs on the mixer's,
+// and the guided setup still puts both in "Deck A". A binding with page −1 is active on every page.
+//
+// Control kinds: 'abs' (knob / fader / pitch bend, 0..1), 'rel' (endless encoder or jog), 'btn' (note
+// on/off, or a CC that goes ≥ 64 then 0). Relative encodings: 'twos' (1..63 forward, 127..65 back),
+// 'offset' (64 = still), 'sign' (bit 6 = sign), and two absolute-but-endless ones that are differenced
+// with wrap-around: 'wrap' (7-bit position, e.g. a platter position that wraps 127 → 0) and 'wrap14'
+// (14-bit position from an MSB/LSB pair or pitch bend, as on motorized platters; 64 units = 1 tick).
+// Soft takeover ("pickup"): after a page switch, or after the target was changed by something else,
+// an absolute knob does nothing until it reaches (or crosses) the target's current value.
+
+function midiParse(d) {
+  const st = d[0] & 0xf0, ch = (d[0] & 0x0f) + 1;
+  if (st === 0xb0) return { type: 'cc', ch, num: d[1], raw: d[2], v: d[2] / 127 };
+  if (st === 0x90 || st === 0x80) { const raw = st === 0x90 ? d[2] : 0; return { type: 'note', ch, num: d[1], raw, v: raw / 127, on: raw > 0 }; }
+  if (st === 0xe0) { const raw = d[1] | (d[2] << 7); return { type: 'pb', ch, num: 0, raw, v: raw / 16383 }; }
+  return null;   // clock, sysex, aftertouch, program change: ignored
+}
+const midiKey = (dev, m) => `${dev}|${m.type}${m.ch}:${m.num}`;
+const midiZone = (dev, ch) => `${dev}|${ch}`;
+const midiDev = (key) => key.slice(0, key.lastIndexOf('|'));
+const midiPartner = (key, num) => key.replace(/:\d+$/, ':' + num);
+const midiKeyLabel = (key) => { const [, t, ch, n] = key.match(/\|(cc|note|pb)(\d+):(\d+)$/) || []; return t ? `ch${ch} ${t === 'cc' ? 'CC' : t === 'note' ? 'note' : 'bend'}${t === 'pb' ? '' : ' ' + n}` : key; };
+
+// relative encoders: ticks from one CC value
+function midiRel(raw, enc) {
+  if (enc === 'offset') return raw - 64;
+  if (enc === 'sign') return raw & 64 ? -(raw & 63) : raw;
+  return raw < 64 ? raw : raw - 128;                         // 'twos'
+}
+const midiWrap = (d, n) => ((d % n) + n + n / 2) % n - n / 2;   // shortest signed difference mod n
+
+// Learn: given the messages received since a target was picked, decide which control the user moved
+// and what kind it is, or return null to keep listening. want: 'btn' | 'cont' | 'jog' | 'any'.
+// Absolute knobs send each value once, so repeated values in a narrow window mean a relative encoder.
+// A 14-bit knob sends its MSB on CC n (repeating while the LSB moves) and the LSB on CC n+32: that pair
+// is bound on the MSB with hires = true. For 'jog', anything absolute-looking is an endless position
+// ('wrap' / 'wrap14'): a jog has no ends.
+function midiClassify(S, want) {
+  const by = new Map();
+  for (const s of S) { if (!by.has(s.key)) by.set(s.key, []); by.get(s.key).push(s.m); }
+  if (want === 'btn' || want === 'any') for (const [key, ms] of by) {
+    if (ms[0].type === 'note' && ms.some((x) => x.on)) return { key, kind: 'btn' };
+    if (ms[0].type === 'cc' && ms.length === 2 && ms[0].raw >= (want === 'btn' ? 64 : 127) && ms[1].raw === 0) return { key, kind: 'btn' };   // press + release
+  }
+  if (want === 'btn') return null;
+  const jog = want === 'jog';
+  for (const [key, ms] of by) {
+    const m0 = ms[0];
+    if (m0.type === 'note') continue;
+    if (m0.type === 'pb') { if (ms.length >= 3) return jog ? { key, kind: 'rel', enc: 'wrap14' } : { key, kind: 'abs' }; continue; }
+    if (m0.num >= 32 && m0.num < 64 && by.has(midiPartner(key, m0.num - 32))) continue;   // LSB half of a 14-bit pair
+    if (ms.length < 4) continue;
+    if (m0.num < 32 && by.has(midiPartner(key, m0.num + 32))) return jog ? { key, kind: 'rel', enc: 'wrap14', hires: true } : { key, kind: 'abs', hires: true };
+    const r = ms.slice(-8).map((x) => x.raw), rep = new Set(r).size < r.length;
+    const all = (f) => r.every(f);
+    if (rep && all((v) => v >= 49 && v <= 79 && v !== 64)) return { key, kind: 'rel', enc: 'offset' };
+    if (rep && all((v) => (v >= 1 && v <= 15) || v >= 113)) return { key, kind: 'rel', enc: 'twos' };
+    if (rep && all((v) => (v >= 1 && v <= 15) || (v >= 65 && v <= 79))) return { key, kind: 'rel', enc: 'sign' };
+    return jog ? { key, kind: 'rel', enc: 'wrap' } : { key, kind: 'abs' };
+  }
+  return null;
+}
+
+class MidiMap {
+  constructor(o = {}) {
+    this.pages = (o.pages && o.pages.length ? o.pages : ['Bands', 'Flow', 'Reaction', 'View']).slice(0, 8);
+    this.binds = (o.binds || []).map((b) => ({ ...b }));
+    this.pickup = o.pickup ?? true;
+    this.roles = o.roles || null;   // guided setup: role → control, kept so the layout can be rebuilt
+    this.zonePage = {};             // zone → current page index (not saved: every zone starts on page 1)
+    this.rt = new Map();            // binding → runtime state (pickup, button edge, 14-bit halves, last position)
+    this.present = new Set();       // connected device names (set by the glue)
+  }
+  static fromJSON(j) { return j && j.v === 1 ? new MidiMap(j) : null; }
+  toJSON() { return { v: 1, pages: this.pages, pickup: this.pickup, roles: this.roles, binds: this.binds.map(({ key, zone, page, target, kind, enc, hires }) => ({ key, zone, page, target, kind, enc, hires })) }; }
+
+  page(zone) { return Math.min(this.zonePage[zone] || 0, this.pages.length - 1); }
+  setPage(zone, p) {
+    const n = this.pages.length; p = ((p % n) + n) % n;
+    this.zonePage[zone] = p;
+    for (const b of this.binds) if (b.zone === zone && b.kind === 'abs') this.rt.delete(b);   // knobs must be picked up again
+    return p;
+  }
+  // one binding per control per page; a binding on every page (page −1) owns its control
+  bind(b) {
+    const all = b.page === -1;
+    this.binds = this.binds.filter((x) => !(x.key === b.key && (all || x.page === -1 || x.page === b.page)));
+    this.binds.push(b); return b;
+  }
+  unbind(b) { this.binds = this.binds.filter((x) => x !== b); this.rt.delete(b); }
+  zones() { return [...new Set(this.binds.map((b) => b.zone))]; }
+  matches(b, key) { return midiMatch(b.key, key, this.present); }
+
+  // Route one parsed message. io: get(target) → 0..1 | null, set(target, v) → value actually set (0..1),
+  // nudge(target, ticks), press(target), release(target), page(zone, index). Returns the bindings hit.
+  handle(dev, m, io) {
+    const on = (b) => b.page === -1 || b.page === this.page(b.zone);
+    const { hits, lsb } = midiHits(this.binds, (b) => b, dev, m, this.present, on);
+    for (const b of hits) {
+      const rt = this.rt.get(b) || midiState(); this.rt.set(b, rt);
+      const dec = midiDecode(b, m, lsb, rt); if (!dec) continue;
+      if (b.kind === 'btn') {
+        if (dec.press) {
+          if (b.target.startsWith('page:')) {
+            const a = b.target.slice(5), cur = this.page(b.zone);
+            io.page(b.zone, this.setPage(b.zone, a === 'next' ? cur + 1 : a === 'prev' ? cur - 1 : +a));
+          } else io.press(b.target);
+        } else if (dec.release && !b.target.startsWith('page:')) io.release(b.target);
+      } else if (dec.d !== undefined) { if (dec.d) io.nudge(b.target, dec.d); }
+      else if (midiPickup(rt, dec.v, this.pickup ? io.get(b.target) : null)) rt.sent = io.set(b.target, dec.v);
+    }
+    return hits;
+  }
+}
+
+// ---- shared decoding ----
+// a control matches its own key, or the same channel/number on another port when its own device isn't
+// connected (Windows renames ports: "DDJ-400" → "2- DDJ-400"; a map made on one unit works on another)
+function midiMatch(ckey, key, present) {
+  if (ckey === key) return true;
+  return ckey.endsWith(key.slice(key.lastIndexOf('|'))) && !present.has(midiDev(ckey));
+}
+// the items of list (ctl(item) = its control {key, hires}) a message is for; a CC 32–63 that matches
+// nothing may be the LSB of a 14-bit control on CC n−32 (then lsb = its value)
+function midiHits(list, ctl, dev, m, present, filter = () => true) {
+  const key = midiKey(dev, m);
+  let hits = list.filter((x) => midiMatch(ctl(x).key, key, present) && filter(x)), lsb = null;
+  if (!hits.length && m.type === 'cc' && m.num >= 32 && m.num < 64) {
+    const mk = midiPartner(key, m.num - 32);
+    hits = list.filter((x) => ctl(x).hires && midiMatch(ctl(x).key, mk, present) && filter(x));
+    lsb = m.raw;
+  }
+  return { hits, lsb };
+}
+const midiState = () => ({ caught: false, last: null, sent: null, down: false, msb: 0, lsb: 0, prev: null });
+// one message → { press, release, down } (button) | { d } (ticks) | { v } (0..1) | null (nothing to do)
+function midiDecode(c, m, lsb, rt) {
+  if (c.kind === 'btn') {
+    if (lsb !== null) return null;
+    const down = m.type === 'note' ? m.on : m.raw >= 64, r = { down, press: down && !rt.down, release: !down && rt.down };
+    rt.down = down; return r;
+  }
+  if (c.kind === 'rel') {
+    let d;
+    if (c.enc === 'wrap14') {
+      let p;
+      if (m.type === 'pb') p = m.raw; else { if (lsb === null) rt.msb = m.raw; else rt.lsb = lsb; p = rt.msb * 128 + rt.lsb; }
+      d = rt.prev === null ? 0 : midiWrap(p - rt.prev, 16384) / 64; rt.prev = p;   // MSB-then-LSB transients cancel in the sum
+    } else if (lsb !== null) return null;                                           // LSB only matters to wrap14
+    else if (c.enc === 'wrap') { d = rt.prev === null ? 0 : midiWrap(m.raw - rt.prev, 128); rt.prev = m.raw; }
+    else d = midiRel(m.raw, c.enc);
+    return { d };
+  }
+  let v = m.v;
+  if (c.hires) { if (lsb === null) rt.msb = m.raw; else rt.lsb = lsb; v = (rt.msb * 128 + rt.lsb) / 16383; }
+  else if (lsb !== null) return null;
+  return { v };
+}
+// soft takeover: should knob value v be applied to a target now at cur (null = no pickup)? Caller sets
+// st.sent to the value actually set. Released when the target moved by other means since.
+function midiPickup(st, v, cur) {
+  if (cur === null || cur === undefined) { st.caught = true; return true; }
+  if (st.caught && st.sent !== null && Math.abs(cur - st.sent) > 0.02) st.caught = false;
+  if (!st.caught && (Math.abs(v - cur) <= 0.03 || (st.last !== null && (st.last - cur) * (v - cur) <= 0))) st.caught = true;
+  st.last = v; return st.caught;
+}
+
+// ---------------------------------------------------------------------------
+// Performance engine: what each physical role does (roles come from the guided setup: 'A.eqHi' → control).
+// Each deck is in Music mode (the visualizer ignores it, except its jog still swirls) or Visualizer mode,
+// toggled by its mode button. One deck on Visualizer → the one-deck layout on that deck; both → the
+// two-deck layout (deck A: flow and view, deck B: bands; crossfader morphs between the two decks' last
+// presets). Targets are panel control ids; 'pair:i' = bands 2i, 2i+1 scaled together; 'swirlA/B',
+// 'touchA/B' = jogs; 'drive' = the drive slider; 'fkToggle' = (F, k) set by music ⇄ manually.
+// Each entry: [stirred-mode targets, aggregation-mode targets] for the EQ hi / mid / lo knobs.
+const PERF_MAIN = { name: 'Main', gs: { hi: 'stir', mid: 'flow', lo: 'rLo' }, mfg: { hi: 'mtau', mid: 'mon', lo: 'meps' } };
+const PERF_VIEW = { name: 'View', gs: { hi: 'zoom', mid: 'cmap-sel', lo: 'view-sel' }, mfg: { hi: 'mzoom', mid: 'mcmap-sel', lo: 'mview' } };
+const PERF_BANDS = [
+  { name: 'Bands: pairs', gs: { hi: 'pair:2', mid: 'pair:1', lo: 'pair:0' } },
+  { name: 'Bands: low 3', gs: { hi: 'g2', mid: 'g1', lo: 'g0' } },
+  { name: 'Bands: high 3', gs: { hi: 'g5', mid: 'g4', lo: 'g3' } },
+];
+const PERF = {
+  ONE: [PERF_MAIN, ...PERF_BANDS, PERF_VIEW],
+  A2: [PERF_MAIN, PERF_VIEW],
+  B2: PERF_BANDS,
+  // toggle buttons 1–5: tap = on/off; hold + turn the EQ knobs = tune that option
+  TOG: [
+    { gs: 'flowPulse', tune: { hi: 'stirHi', mid: 'flowHi' }, mfg: 'mpulse' },
+    { gs: 'pulse', tune: { hi: 'rHi' } },
+    { gs: 'waves', tune: { hi: 'beta', mid: 'alphaMax', lo: 'wspeed' }, mfg: 'mcap', mtune: { hi: 'mlam2' } },
+    { gs: 'guard' },
+    { gs: 'btop', tune: { hi: 'btopk' }, mfg: 'mcomp', mtune: { hi: 'mtopk' } },
+  ],
+  TOG_B2: ['showWaves', 'splats', 'fkToggle', 'reseed', 'cmap-sel'],   // deck B in the two-deck layout: tap only
+  HOLD_SAVE: 1.0,   // s: holding a pad this long saves a preset instead of recalling it
+};
+
+class MidiPerform {
+  // io: get, set, nudge, press, release (as for MidiMap) + mode() → 'gs' | 'mfg', now() → s, hud(text),
+  // save(slot), recall(slot, glide), morph(slotA, slotB, x, glide), has(slot), changed()
+  constructor(roles, io, present = new Set()) {
+    this.roles = roles || {}; this.io = io; this.present = present; this.pickup = true;
+    this.mode = { A: 'music', B: 'music' }; this.pg = { A: 0, B: 0 }; this.hold = { A: null, B: null };
+    this.dec = new Map(); this.pk = new Map(); this.padT = {}; this.end = { A: null, B: null }; this.xf = 0.5;
+    this.list = Object.entries(this.roles).map(([role, c]) => ({ role, c }));
+  }
+  vis(d) { return this.mode[d] === 'vis'; }
+  two() { return this.vis('A') && this.vis('B'); }
+  layout(d) { return this.two() ? (d === 'A' ? 'A2' : 'B2') : 'ONE'; }
+  pages(d) { return PERF[this.layout(d)]; }
+  pageName(d) { return this.vis(d) ? this.pages(d)[this.pg[d]].name : 'Music'; }
+  clearPk(d) { for (const k of [...this.pk.keys()]) if (!d || k.startsWith(d + '.')) this.pk.delete(k); }
+  setMode(d, vis) {
+    this.mode[d] = vis ? 'vis' : 'music';
+    this.pg = { A: 0, B: 0 }; this.hold = { A: null, B: null }; this.clearPk();   // the layout may have changed for both decks
+    if (!this.two()) this.end = { A: null, B: null };
+    this.io.hud(`Deck ${d}: ${vis ? 'visualizer' : 'music'}` + (this.two() ? ' (two-deck layout)' : ''));
+    this.io.changed();
+  }
+  // What deck d's mapped controls do right now, for the VJ panel (src/vj.js). Knobs carry their pickup
+  // state: caught true (moves the target), false (waiting: knob = where the knob is, 0..1), null (not
+  // touched since the last page switch / hold, so where it sits is unknown). Relative encoders and the
+  // drive fader have no pickup. Unmapped roles are left out.
+  view(d) {
+    const gs = this.io.mode() !== 'mfg', R = (r) => this.roles[d + '.' + r];
+    const v = { deck: d, vis: this.vis(d), mapped: Object.keys(this.roles).some((k) => k[0] === d) };
+    if (!v.vis) return v;
+    const L = this.layout(d), P = this.pages(d), h = this.hold[d];
+    const knob = (r, t, tag = '') => {
+      const c = R(r); if (!c) return null;
+      const o = { role: r, target: t || null, caught: true, knob: null };
+      if (!t || c.kind !== 'abs' || !this.pickup || t === 'drive') return o;
+      const st = this.pk.get(d + '.' + r + tag + '|' + t);
+      if (!st) { o.caught = null; return o; }
+      o.caught = st.caught; o.knob = st.last;
+      const cur = this.io.get(t);   // moved by the mouse / a preset since: the next turn needs pickup again
+      if (o.caught && st.sent !== null && cur !== null && Math.abs(cur - st.sent) > 0.02) o.caught = false;
+      return o;
+    };
+    const T = h ? PERF.TOG[h.i] : null, tune = T ? (gs ? T.tune : T.mtune) || {} : null, pg = (gs ? P[this.pg[d]].gs : P[this.pg[d]].mfg) || {};
+    v.layout = L; v.pages = P.map((p) => p.name); v.page = this.pg[d]; v.hold = h ? h.i : null;
+    v.knobs = [['eqHi', 'hi'], ['eqMid', 'mid'], ['eqLo', 'lo']].map(([r, s]) => knob(r, (tune || pg)[s], h ? '#' + h.i : '')).filter(Boolean);
+    v.extra = [knob('trim', L !== 'B2' && gs ? 'kap' : null), knob('filter', L !== 'B2' ? 'swirl' : null),
+      knob('pitch', L === 'B2' ? (gs ? 'zoom' : 'mzoom') : 'drive')].filter((k) => k && k.target);
+    v.toggles = [1, 2, 3, 4, 5].filter((i) => R('t' + i)).map((i) => {
+      if (L === 'B2') return { i: i - 1, target: PERF.TOG_B2[i - 1], tune: false };
+      const X = PERF.TOG[i - 1], t = gs ? X.gs : X.mfg;
+      return { i: i - 1, target: t || null, tune: !!(gs ? X.tune : X.mtune) };
+    });
+    v.pads = [1, 2, 3, 4, 5, 6, 7, 8].filter((i) => R('p' + i)).map((i) => (L === 'B2' ? 8 : 0) + i - 1);
+    return v;
+  }
+  // the crossfader in the two-deck layout: its position and the preset at each end (null if not picked)
+  xfView() { return this.two() && this.roles['M.xfade'] ? { x: this.xf, a: this.end.A, b: this.end.B } : null; }
+  handle(dev, m) {
+    const { hits, lsb } = midiHits(this.list, (x) => x.c, dev, m, this.present);
+    for (const { role, c } of hits) {
+      const st = this.dec.get(role) || midiState(); this.dec.set(role, st);
+      const dec = midiDecode(c, m, lsb, st);
+      if (dec) this.act(role, dec);
+    }
+    return hits.length > 0;
+  }
+  // a knob or encoder on a target, with pickup per (role, target)
+  cont(role, t, dec) {
+    if (!t) return;
+    if (dec.d !== undefined) { if (dec.d) this.io.nudge(t, dec.d); return; }
+    const k = role + '|' + t, st = this.pk.get(k) || midiState(); this.pk.set(k, st);
+    if (midiPickup(st, dec.v, this.pickup ? this.io.get(t) : null)) st.sent = this.io.set(t, dec.v);
+  }
+  act(role, dec) {
+    const io = this.io, d = role[0], r = role.slice(2), gs = io.mode() !== 'mfg';
+    if (r === 'jog') { if (dec.d !== undefined) { if (dec.d) io.nudge('swirl' + d, dec.d); } else io.set('swirl' + d, dec.v); return; }   // swirls on Music decks too
+    if (r === 'touch') { if (dec.press) io.press('touch' + d); if (dec.release) io.release('touch' + d); return; }
+    if (r === 'mode') { if (dec.press) this.setMode(d, !this.vis(d)); return; }
+    if (r === 'xfade') { if (dec.v !== undefined) this.xfade(dec.v); return; }
+    if (!this.vis(d)) return;                                   // Music deck: the DJ software's
+    const L = this.layout(d);
+    if (r === 'page') {
+      if (dec.press) this.setPage(d, this.pg[d] + 1);
+      return;
+    }
+    if (r === 'eqHi' || r === 'eqMid' || r === 'eqLo') {
+      const slot = r.slice(2).toLowerCase(), h = this.hold[d];
+      let t;
+      if (h) { const T = PERF.TOG[h.i], tune = gs ? T.tune : T.mtune; t = tune && tune[slot]; if (t) h.moved = true; }
+      else { const P = this.pages(d)[this.pg[d]]; t = (gs ? P.gs : P.mfg || {})[slot]; }
+      this.cont(role + (h ? '#' + h.i : ''), t, dec); return;
+    }
+    if (r === 'trim') { if (L !== 'B2' && gs) this.cont(role, 'kap', dec); return; }
+    if (r === 'filter') { if (L !== 'B2') this.cont(role, 'swirl', dec); return; }
+    if (r === 'pitch') {
+      if (L === 'B2') { this.cont(role, gs ? 'zoom' : 'mzoom', dec); return; }
+      // drive: 0 at the pitch fader's centre detent, 1 at either end (2% dead zone)
+      if (dec.v !== undefined) io.set('drive', Math.max(0, Math.abs(dec.v - 0.5) * 2 - 0.02) / 0.98);
+      return;
+    }
+    if (/^t[1-5]$/.test(r)) {
+      const i = +r[1] - 1;
+      if (L === 'B2') { if (dec.press) this.tap(d, i); return; }
+      if (dec.press) { this.hold[d] = { i, moved: false }; this.clearPk(d); }
+      else if (dec.release) {
+        const h = this.hold[d]; this.hold[d] = null; this.clearPk(d);
+        if (h && h.i === i && !h.moved) this.tap(d, i);   // tap toggles; hold-and-turn only tunes
+      }
+      return;
+    }
+    if (/^p[1-8]$/.test(r)) {
+      if (dec.press) { this.padT[role] = io.now(); return; }
+      if (!dec.release || this.padT[role] == null) return;
+      const held = io.now() - this.padT[role]; this.padT[role] = null;
+      this.pad(d, +r[1] - 1, held >= PERF.HOLD_SAVE);
+    }
+  }
+  // Deck actions, shared by the controller and the mouse (VJ panel). They act on Visualizer decks only.
+  setPage(d, i) {
+    if (!this.vis(d)) return;
+    const n = this.pages(d).length; this.pg[d] = ((i % n) + n) % n; this.hold[d] = null; this.clearPk(d);
+    this.io.hud(`Deck ${d}: ${this.pageName(d)}`); this.io.changed();
+  }
+  tap(d, i) {                                                   // toggle button i (0..4) tapped
+    if (!this.vis(d)) return;
+    const gs = this.io.mode() !== 'mfg', T = PERF.TOG[i], t = this.layout(d) === 'B2' ? PERF.TOG_B2[i] : gs ? T.gs : T.mfg;
+    if (t) { this.io.press(t); this.io.changed(); }
+  }
+  pad(d, n, save) {                                             // pad n (0..7): recall, or save its preset
+    if (!this.vis(d)) return;
+    const io = this.io, slot = (this.layout(d) === 'B2' ? 8 : 0) + n;
+    if (save) { io.save(slot); io.hud(`Saved preset ${slot + 1}`); }
+    else if (!io.has(slot)) io.hud(`Preset ${slot + 1} is empty: hold the pad ${PERF.HOLD_SAVE} s to save`);
+    else if (this.two()) {
+      this.end[d] = slot;
+      if (this.end.A !== null && this.end.B !== null) { io.morph(this.end.A, this.end.B, this.xf, true); io.hud(`Crossfader: preset ${this.end.A + 1} ⇄ ${this.end.B + 1}`); }
+      else { io.recall(slot, true); io.hud(`Preset ${slot + 1} (crossfader side ${d})`); }
+    } else { io.recall(slot, true); io.hud(`Preset ${slot + 1}`); }
+    io.changed();
+  }
+  xfade(x) {
+    this.xf = x;
+    if (this.two() && this.end.A !== null && this.end.B !== null) this.io.morph(this.end.A, this.end.B, x, false);
+  }
+}
+
+// guided setup shortcut: if deck B's jog is deck A's jog on another channel, deck B is probably a mirror
+// of deck A: copy every deck-A role on A's jog channel to deck B's channel (roles already set are kept).
+// Returns the roles added.
+function midiMirror(roles) {
+  const a = roles['A.jog'], b = roles['B.jog'];
+  const parse = (key) => key.match(/^(.*)\|(cc|note|pb)(\d+):(\d+)$/);
+  if (!a || !b) return [];
+  const pa = parse(a.key), pb = parse(b.key);
+  if (!pa || !pb || pa[1] !== pb[1] || pa[2] !== pb[2] || pa[4] !== pb[4] || pa[3] === pb[3]) return [];
+  const added = [];
+  for (const [role, c] of Object.entries(roles)) {
+    if (role[0] !== 'A' || role === 'A.jog') continue;
+    const pc = parse(c.key), rb = 'B' + role.slice(1);
+    if (!pc || pc[3] !== pa[3] || roles[rb]) continue;
+    roles[rb] = { ...c, key: `${pc[1]}|${pc[2]}${pb[3]}:${pc[4]}` }; added.push(rb);
+  }
+  return added;
+}
+
+
+
+// ===========================================================================
+// Kick detector, time domain (replaces the 2048-point FFT detector; tests/fastkick*.py)
+//   y = HP2(40 Hz)·LP2(300 Hz) of the input (kick body; distorted kicks start their pitch sweep near
+//       300 Hz and only fall below 130 Hz ~23 ms later), z = HP2(130 Hz)·LP2(10 kHz) ("the rest").
+//   e_y, e_z = one-pole lowpass (τ = 8 ms) of y², z²;  Lk, Lo = their levels in dB at the end of each
+//   128-sample block (one AudioWorklet render quantum, 2.9 ms at 44.1 kHz).
+//   A kick when, at a block end,
+//     (1) Lk rose ≥ 8 dB above its minimum over the previous 100 ms,
+//     (2) that rise ≥ the rise of Lo over the same window − 8 dB   (broadband swells, crashes, drops: no),
+//     (3) Lk ≥ (80th percentile of Lk over the last 4 s, sampled at ~60 Hz) − 10 dB, and Lk > −90 dB,
+//     (4) ≥ 0.12 s since the last kick, and ≥ 200 ms since the start (or a reset).
+//   Latency on 15 songs: median 28 ms after the onset (old FFT detector: 56 ms), half the false triggers.
+//   Strength of a detection: rk = the rise in dB (the page maps it to 1 + (rk − 8)/6, capped at 3).
+// Runs in an AudioWorklet during playback (KICK_WORKLET, built from this file's own source) and directly
+// on the decoded buffer in offline mode.
+// ===========================================================================
+const KICK = { lo: 40, hi: 300, rlo: 130, rhi: 10000, tau: 0.008, rise: 8, conc: -8, lvl: 10, refr: 0.12, minwin: 0.1, hist: 4, block: 128 };
+
+// 2nd-order Butterworth biquad (bilinear, prewarped: the same as scipy butter(2, f, type)) → [b0, b1, b2, a1, a2]
+function kickBiquad(type, f, sr) {
+  const w = 2 * Math.PI * f / sr, c = Math.cos(w), al = Math.sin(w) / Math.SQRT2, a0 = 1 + al;
+  const b = type === 'low' ? [(1 - c) / 2, 1 - c, (1 - c) / 2] : [(1 + c) / 2, -(1 + c), (1 + c) / 2];
+  return [b[0] / a0, b[1] / a0, b[2] / a0, -2 * c / a0, (1 - al) / a0];
+}
+
+class KickDetector {
+  constructor(sr, opt) {
+    const o = this.o = Object.assign({}, KICK, opt); this.sr = sr;
+    this.fy = [kickBiquad('high', o.lo, sr), kickBiquad('low', o.hi, sr)];
+    this.fz = [kickBiquad('high', o.rlo, sr), kickBiquad('low', Math.min(o.rhi, 0.45 * sr), sr)];
+    this.a = 1 - Math.exp(-1 / (o.tau * sr));
+    const bdt = o.block / sr;
+    this.W = Math.max(1, Math.round(o.minwin / bdt));          // blocks in the 100 ms minimum window
+    this.hstep = Math.max(1, Math.round(1 / 60 / bdt));        // percentile history: one sample per ~1/60 s
+    this.hlen = Math.round(o.hist * 60);
+    this.reset();
+  }
+  reset() {
+    this.sy = new Float64Array(4); this.sz = new Float64Array(4);   // DF2T state, two sections each
+    this.ey = 0; this.ez = 0; this.n = 0; this.i = 0;
+    this.rk = new Float64Array(this.W); this.ro = new Float64Array(this.W); this.rc = 0;
+    this.hist = []; this.ref = -1e9; this.last = -1e9;
+    this.out = [];   // detections {t, rk}; t = seconds since the first sample pushed (end of its block)
+  }
+  push(x) {
+    const [y0, y1] = this.fy, [z0, z1] = this.fz, sy = this.sy, sz = this.sz, a = this.a, B = this.o.block;
+    for (let j = 0; j < x.length; j++) {
+      const v = x[j];
+      let u = y0[0] * v + sy[0]; sy[0] = y0[1] * v - y0[3] * u + sy[1]; sy[1] = y0[2] * v - y0[4] * u;
+      const y = y1[0] * u + sy[2]; sy[2] = y1[1] * u - y1[3] * y + sy[3]; sy[3] = y1[2] * u - y1[4] * y;
+      u = z0[0] * v + sz[0]; sz[0] = z0[1] * v - z0[3] * u + sz[1]; sz[1] = z0[2] * v - z0[4] * u;
+      const z = z1[0] * u + sz[2]; sz[2] = z1[1] * u - z1[3] * z + sz[3]; sz[3] = z1[2] * u - z1[4] * z;
+      this.ey += a * (y * y - this.ey); this.ez += a * (z * z - this.ez);
+      if (++this.n === B) { this.n = 0; this.endBlock(); }
+    }
+  }
+  endBlock() {
+    const o = this.o, i = this.i++, W = this.W, t = (i + 1) * o.block / this.sr;
+    const Lk = 10 * Math.log10(this.ey + 1e-12), Lo = 10 * Math.log10(this.ez + 1e-12);
+    if (i >= 2 * W) {   // 200 ms of history first: no kick from the filters warming up after a reset
+      let mk = Infinity, mo = Infinity;
+      for (let j = 0, m = Math.min(this.rc, W); j < m; j++) { if (this.rk[j] < mk) mk = this.rk[j]; if (this.ro[j] < mo) mo = this.ro[j]; }
+      if (i % this.hstep === 0) {
+        this.hist.push(Lk); if (this.hist.length > this.hlen) this.hist.shift();
+        const s = Float64Array.from(this.hist).sort(); this.ref = s[Math.floor(0.8 * (s.length - 1))];
+      }
+      const rk = Lk - mk, ro = Lo - mo;
+      if (rk >= o.rise && rk >= ro + o.conc && Lk >= this.ref - o.lvl && Lk > -90 && t - this.last > o.refr) {
+        this.out.push({ t, rk }); this.last = t;
+      }
+    }
+    this.rk[this.rc % W] = Lk; this.ro[this.rc % W] = Lo; this.rc++;
+  }
+}
+
+// AudioWorklet processor: the detector on the mono mix of whatever is connected to it; posts {t, rk}
+// with t in AudioContext time (end of the render quantum). Message 'reset' clears its history.
+const KICK_WORKLET = `const KICK = ${JSON.stringify(KICK)};
+${kickBiquad.toString()}
+${KickDetector.toString()}
+class KickProc extends AudioWorkletProcessor {
+  constructor() { super(); this.d = new KickDetector(sampleRate); this.m = new Float32Array(128);
+    this.port.onmessage = (e) => { if (e.data === 'reset') this.d.reset(); }; }
+  process(inputs) {
+    const ch = inputs[0];
+    if (ch && ch.length) {
+      let x = ch[0];
+      if (ch.length > 1) {
+        const n = x.length; if (this.m.length !== n) this.m = new Float32Array(n);
+        for (let i = 0; i < n; i++) { let s = 0; for (let c = 0; c < ch.length; c++) s += ch[c][i]; this.m[i] = s / ch.length; }
+        x = this.m;
+      }
+      this.d.push(x);
+      for (const k of this.d.out) this.port.postMessage({ t: currentTime + x.length / sampleRate, rk: k.rk });
+      this.d.out.length = 0;
+    }
+    return true;
+  }
+}
+registerProcessor('kick-detector', KickProc);
+`;
+
+
+
 </script>
 <script>
 {
@@ -1284,9 +1867,22 @@ const audio = {
       this.analyser.fftSize = 2048;
       this.analyser.smoothingTimeConstant = 0;
       this.out = this.ctx.createGain();
-      this.delay = this.ctx.createDelay(0.5); this.delay.delayTime.value = 0.06;   // analysis + kick detection lag ≈ 50–60 ms
+      // audio output delay: kick detection (median ~28 ms, src/kick.js) + FFT band analysis + one frame and the
+      // display pipeline (~20–30 ms) ≈ 60 ms
+      this.delay = this.ctx.createDelay(0.5); this.delay.delayTime.value = 0.06;
       this.analyser.connect(this.delay); this.delay.connect(this.out);
       this.out.connect(this.ctx.destination);
+      // kick detector on the audio thread; its detections queue up in feat.kickQ until the next frame.
+      // Without AudioWorklet the old FFT detector (feat.detectKick) runs instead.
+      try {
+        const url = URL.createObjectURL(new Blob([KICK_WORKLET], { type: 'application/javascript' }));
+        await this.ctx.audioWorklet.addModule(url); URL.revokeObjectURL(url);
+        const k = new AudioWorkletNode(this.ctx, 'kick-detector', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] });
+        k.port.onmessage = (e) => feat.kickQ.push(e.data);
+        const mute = this.ctx.createGain(); mute.gain.value = 0;   // keeps the node pulled by the graph
+        this.analyser.connect(k); k.connect(mute); mute.connect(this.ctx.destination);
+        this.kickNode = k;
+      } catch (e) { console.warn('AudioWorklet kick detector unavailable; using the FFT detector', e); this.kickNode = null; }
     }
     if (this.ctx.state !== 'running') await this.ctx.resume();
   },
@@ -1360,6 +1956,18 @@ const offline = { on: false, t: 0, buf: null, fft: new FFT(2048), re: new Float6
     this.fft.transform(this.re, this.im, -1);
     for (let k = 0; k < db.length; k++) db[k] = 20 * Math.log10(Math.hypot(this.re[k], this.im[k]) / N + 1e-20);
   },
+  // kick detections in the samples since the last call (mono mix, as the worklet hears it)
+  det: null, pos: 0, mono: null,
+  kicks() {
+    const b = this.buf, sr = b.sampleRate, end = Math.min(Math.floor(this.t * sr), b.length);
+    if (!this.det || this.det.sr !== sr || end < this.pos) { this.det = new KickDetector(sr); this.pos = 0; }
+    const n = end - this.pos; if (n <= 0) return [];
+    if (!this.mono || this.mono.length < n) this.mono = new Float32Array(n);
+    const m = this.mono.subarray(0, n); m.fill(0);
+    for (let c = 0; c < b.numberOfChannels; c++) { const ch = b.getChannelData(c); for (let i = 0; i < n; i++) m[i] += ch[this.pos + i] / b.numberOfChannels; }
+    this.det.push(m); this.pos = end;
+    return this.det.out.splice(0);
+  },
 };
 
 // ---- feature extraction ----------------------------------------------------
@@ -1371,7 +1979,10 @@ const feat = {
   onset: 0, kick: 0, flash: 0,
   db: null, td: null, prev: null,
   // ---- kick tracker: how distorted each kick is (D) and how fast it dies (tau10) ----
-  // ---- kick detector (40–130 Hz only). A kick must (1) rise ≥ 7 dB above the minimum of the last
+  // ---- kick detector: src/kick.js (AudioWorklet live, KickDetector on the buffer offline) fills kickQ.
+  // Fallback when AudioWorklet is missing, the old FFT detector below (median latency ~56 ms vs ~28 ms).
+  kickQ: [],
+  // ---- FFT kick detector (40–130 Hz only). A kick must (1) rise ≥ 7 dB above the minimum of the last
   // 100 ms, (2) rise no less than 8 dB below how much the rest of the spectrum rose (so broadband
   // swells, crashes and drops don't count), (3) be within 10 dB of the song's recent (4 s) 80th-percentile
   // low-end level. On a ground-truth test: 69/71 kicks found, 9 false triggers (old detector: 67).
@@ -1442,6 +2053,7 @@ const feat = {
   update(dt, live) {
     this.t += dt; this.onset = 0; this.kick = 0;
     if (!live) {
+      this.kickQ.length = 0;
       for (let b = 0; b < this.nb; b++) this.env[b] = ema(this.env[b], 0, dt, 0.3);
       this.loud = ema(this.loud, 0, dt, 0.3); this.loudMed = ema(this.loudMed, 0, dt, 1);
       this.loudSlow = ema(this.loudSlow, 0, dt, 3); this.flash = ema(this.flash, 0, dt, 0.15);
@@ -1499,7 +2111,11 @@ const feat = {
     this.bassFluxMean = ema(this.bassFluxMean, bflux, dt, 1.0);
     const r = flux / (this.fluxMean + 1e-6), rb = bflux / (this.bassFluxMean + 1e-6);
     if (r > 1.6 && this.t - this.lastOnset > 0.12 && this.loud > 0.12) { this.onset = Math.min(3, r - 1); this.lastOnset = this.t; }
-    this.detectKick(kickP, restP);
+    const ks = offline.on ? offline.kicks() : audio.kickNode ? this.kickQ.splice(0) : null;
+    if (ks) {
+      for (const k of ks) this.kick = Math.max(this.kick, Math.min(3, 1 + (k.rk - KICK.rise) / 6));
+      if (this.kick) this.lastKick = this.t;
+    } else this.detectKick(kickP, restP);
     this.trackKick(bassP, hmP, lowP);
     if (this.kt && bassP > 0) this.kickPitch = ema(this.kickPitch, clamp(bassF / bassP, 35, 160), 1 / 60, 0.05);
     this.flash = ema(Math.max(this.flash, this.onset ? 0.4 + 0.2 * this.onset : 0), 0, dt, 0.15);
@@ -1781,7 +2397,7 @@ function reseed() {
 // ---------------------------------------------------------------------------
 const fluid = new SpectralFluid({ n: NFL, shells: SHELLS });
 const velData = new Float32Array(NFL * NFL * 4);
-const P0 = { stir: 3.0, flow: 2.0, rLo: 60, rHi: 600, pulse: true, flowPulse: true, stirHi: 3.0, flowHi: 3.0, waves: false, showWaves: true, beta: 1.0, mode: 'gs', mtau: 7, meps: 0.5, mon: 0.5, mcomp: true, mtopk: 2, mcap: false, mlam2: 0.005, mstretch: 1, mangle: 0, mpulse: true, mzoom: 0.5, mview: 0, cmap: 0, btop: false, btopk: 2, gain: [1, 1, 1, 1, 1, 1], alphaMax: 2.5, wspeed: 0.8, kap: 0.0025, zoom: 0.5, view: 0, audioFK: true, splats: true, guard: false, kin: 'gs' };
+const P0 = { stir: 3.0, flow: 2.0, rLo: 60, rHi: 600, pulse: true, flowPulse: true, stirHi: 3.0, flowHi: 3.0, waves: false, showWaves: false, beta: 600, mode: 'gs', mtau: 7, meps: 0.5, mon: 0.5, mcomp: true, mtopk: 2, mcap: false, mlam2: 0.005, mstretch: 1, mangle: 0, mpulse: true, mzoom: 0.5, mview: 0, cmap: 0, btop: false, btopk: 2, gain: [1, 1, 1, 1, 1, 1], alphaMax: 2.5, wspeed: 0.8, kap: 0.0025, zoom: 0.5, view: 0, audioFK: true, splats: true, guard: false, kin: 'gs', swirl: 1, drive: 0 };
 // per-kinetics manual (p, q) and ω swing; Gray–Scott: (F, k) = (0.0367, 0.0649), κ = 0.0025
 const freshMan = () => Object.fromEntries(RD_IDS.map((id) => [id, RD[id].man.slice()]));
 const freshKap = () => Object.fromEntries(RD_IDS.map((id) => [id, RD[id].swing[3]]));
@@ -1791,7 +2407,7 @@ const WAVE = { amp: 12000, radius: 3, m2: 16, e0: 40, lam: 0.15 };   // source a
 const guard = { stir: 1, dI: 0, target: 0.2, state: 'ok', acc: 0 };
 const prm = { ...P0, gain: P0.gain.slice(), man: freshMan(), kapM: freshKap() };
 // sim.F, sim.k: the live (p, q) of the current kinetics (Gray–Scott: F, k)
-const sim = { cm: cmapData(0), bGate: [1, 1, 1, 1, 1, 1], F: prm.man.gs[0], k: prm.man.gs[1], trail: [], kickEnv: 0, quiet: 0, splats: [], bMean: 0, bStd: 0.1, cover: 0.2, frame: 0, lastScramble: -1, tokens: 4, rdAcc: 0, t: 0, pulse: 0, srcPhase: 0, src: [0.5, 0.5], alpha: 0, gam: 3, sg: 0.2, mD: [0, 0, 0, 0, 0, 0] };
+const sim = { cm: cmapData(0), bGate: [1, 1, 1, 1, 1, 1], F: prm.man.gs[0], k: prm.man.gs[1], trail: [], kickEnv: 0, quiet: 0, splats: [], bMean: 0, bStd: 0.1, cover: 0.2, frame: 0, lastScramble: -1, tokens: 4, rdAcc: 0, t: 0, pulse: 0, srcPhase: 0, src: [0.5, 0.5], alpha: 0, gam: 3, sg: 0.2, mD: [0, 0, 0, 0, 0, 0], padKick: 0, swirl: [0, 0], jogV: [0, 0], jogPk: [150, 150] };
 
 function addSplats(count, rmin, rmax, sign = 1) {
   for (let i = 0; i < count && sim.splats.length < 8; i++)
@@ -1817,17 +2433,44 @@ function guardStep(dt) {
 
 // ---- MFG mode: band envelopes → well depths D_b; kick pulse → speed ----
 const MFG_IDLE = [0, 0, 0.85, 0, 0, 0];   // no audio: low-mid clusters, so the page isn't blank
-function mfgStep(dt, live) {
-  if (live && feat.kick) sim.pulse = 1;
+function mfgStep(dt, live, kick) {
+  if (kick) sim.pulse = 1;
   sim.pulse = ema(sim.pulse, 0, dt, clamp(1.5 * feat.kickTau, 0.08, 0.6));
   sim.t += dt;
   if (!glOK || !mfg) return;
   Object.assign(MFG.opt, { stretch: prm.mstretch, angle: prm.mangle * Math.PI / 180, lam2: prm.mcap ? prm.mlam2 : 0, topK: prm.mcomp ? prm.mtopk : 6 });
   mfgDepths(live ? feat.env : MFG_IDLE, prm.meps, sim.mD, prm.mon, MFG.opt.topK);
-  const tau = prm.mtau * (prm.mpulse ? lerp(1, 1.5, sim.pulse) : 1);
+  const tau = drv('mtau') * (prm.mpulse ? lerp(1, 1.5, sim.pulse) : 1);
   mfg.advance(tau * dt, sim.mD, dt);
   const hue = 0.52 + 0.35 * feat.brightSlow + 0.08 * feat.loudSlow;
   mfg.draw(canvas, { zoom: prm.mzoom, hue, flash: feat.flash, view: prm.mview, cm: sim.cm });
+}
+// Drive (0..1, default 0; the MIDI pitch fader in src/midiui.js): pushes stir gain, flow speed and the
+// reaction rates (aggregation: its speed) from their slider values toward the slider maxima together,
+// x → x + drive·(max − x). Max-everything is the corner the stress checks cover.
+const DRIVE_MAX = { stir: 3, stirHi: 3, flow: 3, flowHi: 3, rLo: 1800, rHi: 2400, mtau: 12 };
+const drv = (k) => lerp(prm[k], DRIVE_MAX[k], prm.drive);
+
+// MIDI jog wheels (src/midiui.js adds ticks to sim.swirl[0] = left jog, [1] = right jog). The platter drags
+// the fluid under it: while it spins, the vorticity at a point 1/3 (left) or 2/3 (right) of the way across
+// the screen relaxes (τ = 0.15 s) toward −wmax · swirl gain · r/r_pk through Gaussian vortices of width σ.
+// r = platter speed (ticks/s, clockwise > 0); r_pk = the fastest recent spin of that jog (forgets over 30 s,
+// at least 150 ticks/s), so a brisk spin is a full swirl whatever the jog's resolution (a 7-bit encoder
+// sends ~10× fewer ticks per turn than a 14-bit platter). Once the platter stops the eddy coasts and
+// decays with the flow's drag, so spinning can't pile up vorticity without bound.
+const SWIRL = { wmax: 12, sigma: 0.6, tau: 0.15, pk0: 150, forget: 30 };
+function jogSwirl(dt) {
+  const W = canvas.width, H = canvas.height, n = fluid.n, h = 2 * Math.PI / n;
+  for (let j = 0; j < 2; j++) {
+    const r = sim.jogV[j] = ema(sim.jogV[j], sim.swirl[j] / Math.max(dt, 1e-3), dt, 0.08); sim.swirl[j] = 0;
+    sim.jogPk[j] = Math.max(Math.abs(r), SWIRL.pk0, sim.jogPk[j] * Math.exp(-dt / SWIRL.forget));
+    if (Math.abs(r) < 0.02 * sim.jogPk[j]) continue;
+    const ux = ((j + 1) / 3 * W - 0.5 * W) / Math.min(W, H) / prm.zoom + 0.5;   // same map as the draw shader
+    const x0 = 2 * Math.PI * (ux - Math.floor(ux)), y0 = Math.PI;
+    const here = fluid.w[(Math.round(y0 / h) % n) * n + (Math.round(x0 / h) % n)] || 0;
+    const target = -SWIRL.wmax * prm.swirl * clamp(r / sim.jogPk[j], -1, 1);
+    fluid.addVortex(x0, y0, (target - here) * (1 - Math.exp(-dt / SWIRL.tau)), SWIRL.sigma);
+  }
 }
 function reseedAll() { reseed(); fluid.reset(); if (mfg && glOK) mfg.reseed(); }
 function setMode(m) {
@@ -1850,7 +2493,9 @@ function step(dt) {
   if (sim.hold) return;   // __viz.rdCompare owns the chemistry texture
   const live = audio.playing || offline.on;
   feat.update(dt, live);
-  if (prm.mode === 'mfg') return mfgStep(dt, live);
+  // a kick from the music, or one triggered by hand (MIDI pad, src/midiui.js; strength sim.padKick)
+  const kick = live && feat.kick ? feat.kick : sim.padKick; sim.padKick = 0;
+  if (prm.mode === 'mfg') return mfgStep(dt, live, kick);
 
   // ---- choose (p, q) = (F, k) for Gray–Scott ----
   const M = RD[prm.kin], K = KP();
@@ -1861,9 +2506,9 @@ function step(dt) {
   sim.t += dt;
   sim.tokens = Math.min(4, sim.tokens + 4 * dt);           // at most ~4 onset seeds per second
   if (live && prm.splats && feat.onset && sim.tokens >= 1) { const c = Math.min(Math.floor(sim.tokens), 1 + Math.round(feat.onset)); addSplats(c, 4, 9); sim.tokens -= c; }
-  if (live && feat.kick) {
+  if (kick) {
     if (sim.t - sim.lastScramble > 0.35) { fluid.kickBand(0); fluid.kickBand(1); sim.lastScramble = sim.t; }
-    sim.kickEnv = Math.max(sim.kickEnv, 0.5 * Math.min(1.5, feat.kick));   // max, not sum: fast kicks don't pile up
+    sim.kickEnv = Math.max(sim.kickEnv, 0.5 * Math.min(1.5, kick));   // max, not sum: fast kicks don't pile up
   }
   sim.kickEnv = ema(sim.kickEnv, 0, dt, 0.18);
   sim.quiet = feat.onset ? 0 : sim.quiet + dt;
@@ -1881,13 +2526,14 @@ function step(dt) {
   for (let b = 0; b < 6; b++) amps[b] = sim.bGate[b] * raw[b];
   amps[0] += prm.gain[0] * sim.kickEnv; amps[1] += 0.6 * prm.gain[1] * sim.kickEnv;
   // kick pulse envelope: jumps to 1 on a kick, decays at a rate set by how fast the kick dies
-  if (live && feat.kick) sim.pulse = 1;
+  if (kick) sim.pulse = 1;
   sim.pulse = ema(sim.pulse, 0, dt, clamp(1.5 * feat.kickTau, 0.08, 0.6));
   // flow pulse: stir gain and flow speed go from their idle values toward their kick values on each kick
-  const stirNow = prm.flowPulse ? lerp(prm.stir, prm.stirHi, sim.pulse) : prm.stir;
-  const flowNow = prm.flowPulse ? lerp(prm.flow, prm.flowHi, sim.pulse) : prm.flow;
+  const stirNow = prm.flowPulse ? lerp(drv('stir'), drv('stirHi'), sim.pulse) : drv('stir');
+  const flowNow = prm.flowPulse ? lerp(drv('flow'), drv('flowHi'), sim.pulse) : drv('flow');
   sim.stirNow = stirNow; sim.flowNow = flowNow;
   const T = dt * flowNow;
+  jogSwirl(dt);
   if (T > 0) fluid.advance(T, amps, stirNow * guard.stir);
   if (prm.guard && prm.kin === 'gs') guardStep(dt); else { guard.stir = 1; guard.dI = 0; guard.state = 'off'; }
   fluid.synthesize();
@@ -1929,13 +2575,15 @@ function step(dt) {
 
   // ---- reaction clock: idle rate, pulsed toward the kick rate on each kick (decay follows the kick) ----
   // full-size steps unless shockwaves need per-pixel speed-ups (then run at the kick rate and scale steps down)
-  const rNow = prm.pulse ? lerp(prm.rLo, prm.rHi, sim.pulse) : prm.rLo;
-  const rRun = prm.waves ? Math.max(prm.rHi, rNow) : rNow;
+  const rNow = prm.pulse ? lerp(drv('rLo'), drv('rHi'), sim.pulse) : drv('rLo');
+  const rRun = prm.waves ? Math.max(drv('rHi'), rNow) : rNow;
   sim.sg = rNow / rRun;
+  // wave → reaction (prm.beta, steps/s at a full-strength crest) enters the shader as a fraction of rRun:
+  // local rate = min(rNow + beta·amplitude, rRun), so a wavefront can lift the rate at most to the kick rate
   sim.rdAcc += rRun * M.spd * dt;            // M.spd: steps per "reaction step" of the sliders (Gray–Scott 1)
   const nrd = Math.min(64, Math.floor(sim.rdAcc)); sim.rdAcc -= nrd; if (sim.rdAcc > 4) sim.rdAcc = 0;
   const ws = 1 / (1.5 * (fluid.wrms || 1) + 1e-3), ssv = M.ss(F, k);
-  for (let i = 0; i < nrd; i++) pass(K.rd, (u) => { rdUniforms(u, M, F, k, prm.kapM[prm.kin], ws, sim.sg, prm.waves ? prm.beta : 0, ssv); });
+  for (let i = 0; i < nrd; i++) pass(K.rd, (u) => { rdUniforms(u, M, F, k, prm.kapM[prm.kin], ws, sim.sg, prm.waves ? prm.beta / rRun : 0, ssv); });
 
   if (++sim.frame % 8 === 0) measure();
 
@@ -1977,7 +2625,7 @@ const ui = {
     bind('stirHi', 'stirHi', (v) => v.toFixed(2)); bind('flowHi', 'flowHi', (v) => v.toFixed(2));
     $('flowPulse').addEventListener('change', (e) => (prm.flowPulse = e.target.checked));
     bind('rLo', 'rLo', (v) => v + '/s', (s) => parseInt(s, 10)); bind('rHi', 'rHi', (v) => v + '/s', (s) => parseInt(s, 10));
-    bind('beta', 'beta', (v) => v.toFixed(2)); bind('alphaMax', 'alphaMax', (v) => v.toFixed(2)); bind('wspeed', 'wspeed', (v) => v.toFixed(2));
+    bind('beta', 'beta', (v) => v + '/s', (s) => parseInt(s, 10)); bind('alphaMax', 'alphaMax', (v) => v.toFixed(2)); bind('wspeed', 'wspeed', (v) => v.toFixed(2));
     for (const id of ['pulse', 'waves', 'showWaves']) $(id).addEventListener('change', (e) => (prm[id] = e.target.checked)); bind('zoom', 'zoom', (v) => v.toFixed(2) + '×');
     for (let i = 0; i < 6; i++) { const el = $('g' + i), out = $('g' + i + 'v');
       const set = () => { prm.gain[i] = parseFloat(el.value); out.textContent = prm.gain[i].toFixed(2) + '×'; };
@@ -2196,6 +2844,7 @@ async function loadDemo() {
 function start() {
   $('status').textContent = '';
   reseedAll(); feat.resetStats(); feat.bMin = 1; feat.bMax = 0; feat.brightMed = 0.3;
+  audio.kickNode?.port.postMessage('reset'); feat.kickQ.length = 0;
   audio.play(0); ui.sync();
 }
 async function togglePlay() {
@@ -2263,8 +2912,671 @@ window.__viz = { feat, sim, fluid, audio, prm, loadDemo, MAP, offline, guard, CO
     await audio.init(); const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
     const buf = await audio.ctx.decodeAudioData(bin.buffer);
     reseedAll(); feat.resetStats();
-    offline.buf = buf; offline.t = 0; offline.on = true; return buf.duration;
+    offline.buf = buf; offline.t = 0; offline.det = null; offline.on = true; return buf.duration;
   }, get cpu() { return cpuMs; } };
+
+// ---------------------------------------------------------------------------
+// MIDI controller glue (docs/DESIGN.md §9): Web MIDI ports → src/midi.js → panel controls.
+// Any panel slider, checkbox, select or button with an id is a target: MIDI sets its value and fires the
+// same input/change/click events the mouse would, so prm, the readouts and the slider fill stay in sync
+// and nothing in the simulation knows about MIDI. Special targets: the jog wheels (swirlA / swirlB →
+// sim.swirl, a platter-driven vortex in main.js) and their touch sensors (touchA / touchB: when bound, a
+// jog only swirls while touched, which is what motorized platters need), a hand-triggered kick
+// (sim.padKick), seeds, page switching, band pairs ('pair:i'), (F, k) music ⇄ manual ('fkToggle').
+// build.py inlines this file at the end of main.js's block, so it shares its names ($, prm, sim, ui, …).
+// Two layers, both active:
+// - Guided setup learns what each physical control is (roles: 'A.eqHi' → its MIDI key). MidiPerform
+//   (src/midi.js) turns roles into actions: deck modes Music / Visualizer, one- and two-deck layouts,
+//   pages, hold-to-tune toggles, preset pads, drive, crossfader morph.
+// - Learn binds any control to any target on a page of a zone (MidiMap), for extras.
+// Presets (16 slots) store every panel setting except mode, kinetics and view (show, colors, zoom).
+// ---------------------------------------------------------------------------
+const midi = (() => {
+  const LS = 'stp.midi.v1', LSP = 'stp.presets.v1';
+  let map = null; try { map = MidiMap.fromJSON(JSON.parse(localStorage.getItem(LS))); } catch (e) {}
+  if (!map) map = new MidiMap();
+  const save = () => { try { localStorage.setItem(LS, JSON.stringify(map)); } catch (e) {} };
+  const SPECIAL = { swirlA: 'Swirl left (jog)', swirlB: 'Swirl right (jog)', touchA: 'Jog touch left', touchB: 'Jog touch right',
+    kick: 'Kick', seeds: 'Drop seeds', 'page:prev': 'Previous page', 'page:next': 'Next page' };
+  const VIRTUAL = { 'pair:0': 'Bands sub + bass', 'pair:1': 'Bands low-mid + mid', 'pair:2': 'Bands presence + air', fkToggle: '(F, k) music ⇄ manual' };
+  // guided setup: physical roles, in the order they are asked for
+  const TOGGLES = ['flow pulse', 'reaction pulse', 'shockwaves', 'fill limiter', 'only the strongest bands'];
+  const deckRoles = (d) => [
+    [d + '.jog', `Deck ${d}: spin the jog wheel`, 'jog', 'Motorized platter: switch the motor off first. Turn the platter top, not the outer ring.'],
+    [d + '.touch', `Deck ${d}: touch the top of the jog wheel, then let go`, 'btn', 'Skip if the jog has no touch sensor.'],
+    [d + '.mode', `Deck ${d}: press the button that switches this deck between music and visualizer`, 'btn', 'Pick one that does nothing harmful on an idle deck in Serato, e.g. key lock.'],
+    [d + '.page', `Deck ${d}: press the button that steps through the visualizer pages`, 'btn'],
+    [d + '.eqHi', `Deck ${d}: turn the EQ high knob`, 'cont'], [d + '.eqMid', `Deck ${d}: turn the EQ mid knob`, 'cont'],
+    [d + '.eqLo', `Deck ${d}: turn the EQ low knob`, 'cont'],
+    [d + '.trim', `Deck ${d}: turn the channel gain (trim) knob`, 'cont', 'Skip if there is none.'],
+    [d + '.filter', `Deck ${d}: turn the filter knob`, 'cont', 'Skip if there is none.'],
+    [d + '.pitch', `Deck ${d}: move the pitch fader`, 'cont'],
+    ...TOGGLES.map((n, i) => [`${d}.t${i + 1}`, `Deck ${d}: press toggle button ${i + 1} of 5 (${n})`, 'btn',
+      i ? '' : 'The loop buttons work well. Tap toggles; hold one and turn the EQ knobs to tune it.']),
+    ...[1, 2, 3, 4, 5, 6, 7, 8].map((i) => [`${d}.p${i}`, `Deck ${d}: press pad ${i} (preset slot)`, 'btn',
+      'Tap recalls a preset, holding 1 s saves one. Use “No more pads” if the deck has fewer.']),
+  ];
+  const ROLES = [...deckRoles('A'), ...deckRoles('B'), ['M.xfade', 'Move the crossfader', 'cont']];
+  const devName = (n) => n.replace(/^\d+-\s*/, '');           // Windows prefixes repeated device names with "2- "
+  const zoneOf = (key) => key.replace(/\|(?:cc|note|pb)(\d+):\d+$/, '|$1');
+  const zoneLabel = (z) => { const i = z.lastIndexOf('|'); return i < 0 ? z : `${z.slice(0, i).slice(0, 18)} · ch${z.slice(i + 1)}`; };
+  const pageTarget = (t) => /^page:\d+$/.test(t);
+  const jogIdx = (t) => (t === 'swirlA' || t === 'touchA' ? 0 : t === 'swirlB' || t === 'touchB' ? 1 : -1);
+  const fire = (e, type) => e.dispatchEvent(new Event(type, { bubbles: true }));
+  let access = null, learn = null, wiz = null, connText = 'Not connected.';
+  const outs = new Map(), acc = {}, absPrev = {}, touch = [false, false], log = [];
+
+  const elOf = (t) => (t in SPECIAL || t in VIRTUAL || t.startsWith('page:')) ? null : $(t);
+  function label(t) {
+    if (pageTarget(t)) return 'Page: ' + (map.pages[+t.slice(5)] || '?');
+    if (SPECIAL[t]) return SPECIAL[t];
+    if (VIRTUAL[t]) return VIRTUAL[t];
+    const e = $(t); if (!e) return t + ' (missing)';
+    const l = document.querySelector(`label[for="${t}"]`) || e.closest('label');
+    const s = ((l ? l.textContent : e.getAttribute('aria-label') || e.textContent) || t).replace(/\s+/g, ' ').trim();
+    return s + (e.closest('.mfgonly') ? ' (aggregation)' : '');
+  }
+  function want(t) {
+    if (t === 'swirlA' || t === 'swirlB') return 'jog';
+    if (t in SPECIAL || t.startsWith('page:') || t === 'fkToggle') return 'btn';
+    if (t in VIRTUAL) return 'cont';
+    const e = $(t); if (!e) return 'any';
+    return e.type === 'range' ? 'cont' : e.tagName === 'SELECT' ? 'any' : 'btn';
+  }
+  // a jog with a bound touch sensor only swirls while touched (motorized platters stream while they spin)
+  const touchGated = (j) => !!(map.roles && map.roles[j ? 'B.touch' : 'A.touch']) ||
+    map.binds.some((b) => b.target === (j ? 'touchB' : 'touchA') && (b.page === -1 || b.page === map.page(b.zone)));
+
+  // ---- band pairs: one knob scales bands 2i, 2i+1 together, keeping their ratio ----
+  // The ratio is remembered unquantized (sliders step 0.05) and re-read when the gains were moved by
+  // something else, so turning a pair down to 0 and back up restores it.
+  const pairR = {}, pairLast = {};
+  const pairGet = (i) => Math.max(prm.gain[2 * i], prm.gain[2 * i + 1]) / 3;
+  function pairSet(i, L) {                                      // L = level of the louder band, 0..3
+    const g = [prm.gain[2 * i], prm.gain[2 * i + 1]], last = pairLast[i];
+    if (!last || Math.abs(last[0] - g[0]) > 0.03 || Math.abs(last[1] - g[1]) > 0.03 || !pairR[i]) {
+      const m = Math.max(g[0], g[1]); pairR[i] = m > 1e-6 ? [g[0] / m, g[1] / m] : [1, 1];
+    }
+    for (let j = 0; j < 2; j++) { const e = $('g' + (2 * i + j)); e.value = clamp(pairR[i][j] * L, 0, 3); fire(e, 'input'); }
+    pairLast[i] = [prm.gain[2 * i], prm.gain[2 * i + 1]];
+  }
+
+  // what a binding or role does to its target
+  const io = {
+    get(t) {
+      if (t.startsWith('pair:')) return pairGet(+t[5]);
+      const e = elOf(t); if (!e) return null;
+      if (e.type === 'range') return (+e.value - +e.min) / (+e.max - +e.min);
+      if (e.tagName === 'SELECT') return e.options.length > 1 ? e.selectedIndex / (e.options.length - 1) : 0;
+      return null;                                   // checkboxes / buttons: no pickup
+    },
+    set(t, v) {
+      if (t === 'swirlA' || t === 'swirlB') {        // a plain knob on a jog target: its motion counts as ticks
+        if (t in absPrev) io.nudge(t, (v - absPrev[t]) * 127);
+        absPrev[t] = v; return v;
+      }
+      if (t.startsWith('pair:')) { pairSet(+t[5], 3 * v); return pairGet(+t[5]); }
+      const e = elOf(t); if (!e || e.disabled) return io.get(t);
+      if (e.type === 'range') { e.value = +e.min + v * (+e.max - +e.min); fire(e, 'input'); }
+      else if (e.tagName === 'SELECT') { const i = Math.round(v * (e.options.length - 1)); if (i !== e.selectedIndex) { e.selectedIndex = i; fire(e, 'change'); } }
+      else if (e.type === 'checkbox' && (v > 0.5) !== e.checked) { e.checked = v > 0.5; fire(e, 'change'); }
+      return io.get(t);
+    },
+    nudge(t, d) {
+      const j = jogIdx(t);
+      if (j >= 0) { if (!touchGated(j) || touch[j]) sim.swirl[j] += d; return; }
+      if (t.startsWith('pair:')) { const i = +t[5]; pairSet(i, clamp(3 * pairGet(i) + 0.05 * d, 0, 3)); return; }
+      const e = elOf(t); if (!e || e.disabled) return;
+      // whole slider steps (14-bit jogs send fractional ticks); selects move 4 ticks per option
+      const per = e.tagName === 'SELECT' ? 4 : 1;
+      acc[t] = (acc[t] || 0) + d; const s = Math.trunc(acc[t] / per); if (!s) return; acc[t] -= s * per;
+      if (e.type === 'range') { e.value = +e.value + s * (+e.step || (+e.max - +e.min) / 200); fire(e, 'input'); }
+      else if (e.tagName === 'SELECT') { e.selectedIndex = clamp(e.selectedIndex + s, 0, e.options.length - 1); fire(e, 'change'); }
+    },
+    press(t) {
+      const j = jogIdx(t);
+      if (t === 'kick') sim.padKick = 1;
+      else if (t === 'seeds') { if (prm.mode === 'gs') addSplats(3, 4, 9); }
+      else if (t === 'fkToggle') ui.setFK(!prm.audioFK);
+      else if (t === 'touchA' || t === 'touchB') touch[j] = true;
+      else if (j >= 0) sim.swirl[j] += 30;
+      else { const e = elOf(t); if (!e || e.disabled) return;
+        if (e.tagName === 'SELECT') { e.selectedIndex = (e.selectedIndex + 1) % e.options.length; fire(e, 'change'); }
+        else if (e.type === 'checkbox') { e.checked = !e.checked; fire(e, 'change'); }
+        else if (e.tagName === 'BUTTON') e.click(); }
+      leds();
+    },
+    release(t) { if (t === 'touchA' || t === 'touchB') touch[jogIdx(t)] = false; },
+    page(zone, p) { hud(`${zoneLabel(zone)}: ${map.pages[p]}`); renderZones(); leds(); },
+  };
+
+  // ---- presets ----
+  // numeric sliders and checkboxes by id; (F, k) manual values, the ω swing and music/manual are kept per
+  // kinetics, so they are stored with the kinetics and only applied under the same one
+  const P_NUM = ['stir', 'flow', 'rLo', 'rHi', 'stirHi', 'flowHi', 'beta', 'alphaMax', 'wspeed', 'btopk', 'g0', 'g1', 'g2', 'g3', 'g4', 'g5',
+    'swirl', 'mtau', 'mon', 'meps', 'mtopk', 'mlam2', 'mstretch', 'mangle'];
+  const P_BOOL = ['pulse', 'flowPulse', 'waves', 'btop', 'splats', 'guard', 'mpulse', 'mcap', 'mcomp'];
+  const GLIDE = 0.5;   // s
+  let presets = []; try { presets = JSON.parse(localStorage.getItem(LSP)) || []; } catch (e) {}
+  const savePresets = () => { try { localStorage.setItem(LSP, JSON.stringify(presets)); } catch (e) {} };
+  function capture() {
+    const num = {}, bool = {};
+    for (const id of P_NUM) num[id] = +$(id).value;
+    for (const id of P_BOOL) bool[id] = $(id).checked;
+    const kin = prm.kin;
+    return { num, bool, kin, kap: prm.kapM[kin], F: prm.man[kin][0], k: prm.man[kin][1], audioFK: prm.audioFK };
+  }
+  function setNum(id, x) {
+    const e = $(id); e.value = x; fire(e, 'input');
+    if (id === 'fF') prm.man[prm.kin][0] = +e.value;   // the (F, k) sliders ignore input while the music sets them
+    if (id === 'fk') prm.man[prm.kin][1] = +e.value;
+  }
+  let glideT = 0;
+  function applyPreset(p, glide) {
+    for (const [id, v] of Object.entries(p.bool)) { const e = $(id); if (e && e.checked !== v) { e.checked = v; fire(e, 'change'); } }
+    const nums = Object.entries(p.num).filter(([id]) => $(id));
+    if (p.kin === prm.kin) {
+      nums.push(['kap', p.kap], ['fF', p.F], ['fk', p.k]);
+      if (p.audioFK !== prm.audioFK) ui.setFK(p.audioFK);
+    }
+    clearInterval(glideT);
+    if (!glide) { for (const [id, v] of nums) setNum(id, v); leds(); return; }
+    const from = nums.map(([id]) => +$(id).value), t0 = performance.now();
+    const tick = () => {
+      const u = Math.min(1, (performance.now() - t0) / (1000 * GLIDE)), s = u * u * (3 - 2 * u);
+      nums.forEach(([id, v], i) => setNum(id, from[i] + (v - from[i]) * s));
+      if (u >= 1) clearInterval(glideT);
+    };
+    glideT = setInterval(tick, 16); tick(); leds();
+  }
+  // crossfader: numbers interpolate, switches flip at the middle
+  function blend(a, b, x) {
+    const p = { num: {}, bool: {}, kin: a.kin === b.kin ? a.kin : null };
+    for (const id of Object.keys(a.num)) p.num[id] = id in b.num ? a.num[id] + (b.num[id] - a.num[id]) * x : a.num[id];
+    for (const id of Object.keys(a.bool)) p.bool[id] = x < 0.5 ? a.bool[id] : b.bool[id];
+    for (const k of ['kap', 'F', 'k']) p[k] = a[k] + (b[k] - a[k]) * x;
+    p.audioFK = x < 0.5 ? a.audioFK : b.audioFK;
+    return p;
+  }
+  const pio = {
+    ...io,
+    mode: () => prm.mode, now: () => performance.now() / 1000, hud: (s) => hud(s),
+    has: (i) => !!presets[i],
+    save(i) { presets[i] = capture(); savePresets(); renderPresets(); },
+    recall(i, glide) { if (presets[i]) { applyPreset(presets[i], glide); lastP = i; } },
+    morph(a, b, x, glide) { if (presets[a] && presets[b]) applyPreset(blend(presets[a], presets[b], x), glide); },
+    changed() { renderPerf(); renderPresets(); leds(); },
+  };
+  let perf = null, lastP = null, hudHook = null;   // lastP: last preset recalled; hudHook: VJ mode takes the toasts
+  function buildPerf() { perf = new MidiPerform(map.roles || {}, pio, map.present); perf.pickup = map.pickup; renderPerf(); }
+
+  // ---- ports ----
+  function onMsg(dev, data) {
+    const m = midiParse(data); if (!m) return;
+    const key = midiKey(dev, m);
+    log.push(`${dev.slice(0, 14)} ${midiKeyLabel(key)} = ${m.raw}`); if (log.length > 6) log.shift();
+    if (wiz) return wizMsg(key, m);
+    if (learn && learn.target) {
+      learn.samples.push({ key, m });
+      const c = midiClassify(learn.samples, want(learn.target));
+      if (c) bindLearned(c);
+      return;
+    }
+    perf.handle(dev, m);
+    map.handle(dev, m, io);
+  }
+  let shown = '';
+  setInterval(() => { const s = log.join('\n'); if (s !== shown) { shown = s; $('midiLog').textContent = s; } }, 100);
+  async function connect() {
+    if (!navigator.requestMIDIAccess) return status('This browser has no Web MIDI (Chrome, Edge and Firefox do; Safari does not). The page also needs https or localhost.');
+    status('Asking for MIDI access…');
+    try { access = await navigator.requestMIDIAccess({ sysex: false }); }
+    catch (e) { return status('MIDI access was refused or failed (' + (e.message || e.name) + ').'); }
+    try { localStorage.setItem(LS + '.on', '1'); } catch (e) {}
+    access.onstatechange = ports; ports();
+  }
+  function ports() {
+    outs.clear(); for (const o of access.outputs.values()) outs.set(devName(o.name), o);
+    const names = [];
+    for (const i of access.inputs.values()) { const dev = devName(i.name); i.onmidimessage = (e) => onMsg(dev, e.data); if (i.state === 'connected') names.push(dev); }
+    map.present = new Set(names); perf.present = map.present;
+    // no inputs at all: the OS has no MIDI port for the controller. Usually it is unplugged, its driver isn't
+    // installed (many DJ controllers aren't class-compliant on Windows: Device Manager shows it with a warning),
+    // or the browser was opened before the driver was installed and needs a restart
+    connText = names.length ? 'Connected: ' + names.join(', ')
+      : 'MIDI is on, but the browser sees no MIDI input. Check that the controller is plugged in and its driver is installed (Windows: Device Manager should show no warning on it), then restart the browser.';
+    if (!learn && !wiz) status(connText);
+    $('midiConnect').textContent = 'Reconnect'; leds();
+  }
+  // LEDs. Learned buttons: page buttons light on their page, checkbox buttons follow the checkbox.
+  // Roles: mode buttons light in visualizer mode; on a visualizer deck, toggles follow their option and
+  // pads light where a preset is saved.
+  function ledOut(key, on) {
+    const mm = key.match(/\|(cc|note)(\d+):(\d+)$/), o = outs.get(midiDev(key)) || (outs.size === 1 ? [...outs.values()][0] : null);
+    if (o && mm) try { o.send([(mm[1] === 'cc' ? 0xb0 : 0x90) | (mm[2] - 1), +mm[3], on ? 127 : 0]); } catch (e) {}
+  }
+  function leds() {
+    if (!outs.size) return;
+    for (const b of map.binds) {
+      if (b.kind !== 'btn' || (b.page !== -1 && b.page !== map.page(b.zone))) continue;
+      let on = null;
+      if (pageTarget(b.target)) on = map.page(b.zone) === +b.target.slice(5);
+      else { const e = elOf(b.target); if (e && e.type === 'checkbox') on = e.checked; }
+      if (on !== null) ledOut(b.key, on);
+    }
+    if (!perf) return;
+    const gs = prm.mode !== 'mfg';
+    for (const [role, c] of Object.entries(map.roles || {})) {
+      if (c.kind !== 'btn') continue;
+      const d = role[0], r = role.slice(2), vis = perf.vis(d), L = perf.layout(d);
+      let on = null;
+      if (r === 'mode') on = vis;
+      else if (/^t[1-5]$/.test(r)) {
+        if (!vis) continue;
+        const T = L === 'B2' ? PERF.TOG_B2[+r[1] - 1] : (gs ? PERF.TOG[+r[1] - 1].gs : PERF.TOG[+r[1] - 1].mfg);
+        const e = T && $(T); on = !!(e && e.type === 'checkbox' && e.checked);
+      } else if (/^p[1-8]$/.test(r)) { if (!vis) continue; on = !!presets[(L === 'B2' ? 8 : 0) + (+r[1] - 1)]; }
+      if (on !== null) ledOut(c.key, on);
+    }
+  }
+
+  // ---- guided setup ----
+  function setWiz(on) {
+    $('midiWiz').hidden = !on; $('midiSetup').classList.toggle('pri', on);
+    if (!on) { wiz = null; status(connText); return; }
+    if (learn) setLearn(false);
+    if ((map.binds.length || map.roles) && !confirm('Guided setup replaces the current controller setup and learned bindings (presets are kept). Continue?')) {
+      $('midiWiz').hidden = true; $('midiSetup').classList.remove('pri'); return;
+    }
+    // first second: hands off, so anything that streams on its own (a spinning platter, a noisy fader) is ignored
+    wiz = { i: -1, got: {}, samples: [], noise: new Set(), mirrored: 0 };
+    $('midiWizStep').textContent = 'Hands off the controller for a moment…'; $('midiWizHint').textContent = ''; $('midiWizPads').hidden = true;
+    setTimeout(() => { if (wiz && wiz.i < 0) { wiz.i = 0; wizShow(); } }, 1200);
+  }
+  function wizShow() {
+    while (wiz.i < ROLES.length && wiz.got[ROLES[wiz.i][0]]) wiz.i++;   // filled by the deck-B mirror
+    if (wiz.i >= ROLES.length) return wizFinish();
+    const [role, text, , hint] = ROLES[wiz.i];
+    wiz.samples = [];
+    $('midiWizStep').textContent = `${wiz.i + 1}/${ROLES.length} · ${text}`;
+    $('midiWizHint').textContent = [hint, wiz.mirrored && role[0] === 'B' ? `Deck B mirrors deck A: ${wiz.mirrored} of its controls were copied, so only the rest are asked for.` : '',
+      wiz.noise.size ? `(Ignoring ${wiz.noise.size} control${wiz.noise.size > 1 ? 's' : ''} that sent on their own.)` : ''].filter(Boolean).join(' ');
+    $('midiWizBack').disabled = wiz.i === 0;
+    $('midiWizPads').hidden = !/\.p[1-8]$/.test(role);
+  }
+  function wizMsg(key, m) {
+    if (wiz.i < 0) { wiz.noise.add(key); return; }
+    const used = new Set();
+    for (const c of Object.values(wiz.got)) { used.add(c.key); const n = +c.key.split(':').pop(); if (c.hires && n < 32) used.add(c.key.replace(/:\d+$/, ':' + (n + 32))); }
+    if (wiz.noise.has(key) || used.has(key)) return;
+    wiz.samples.push({ key, m });
+    const role = ROLES[wiz.i][0], c = midiClassify(wiz.samples, ROLES[wiz.i][2]);
+    if (!c) return;
+    wiz.got[role] = c;
+    if (role === 'B.jog') wiz.mirrored = midiMirror(wiz.got).length;
+    wiz.i++; wizShow();
+  }
+  function wizFinish() {
+    map.binds = []; map.rt.clear(); map.zonePage = {}; map.roles = wiz.got;
+    const n = Object.keys(wiz.got).length;
+    save(); buildPerf(); renderZones(); renderList(); leds();
+    setWiz(false);
+    status(`Guided setup done: ${n} controls. Press a deck's mode button to hand that deck to the visualizer; press both for the two-deck layout.`);
+  }
+
+  // ---- learn ----
+  function setLearn(on) {
+    learn = on ? { target: null, samples: [] } : null;
+    document.body.classList.toggle('midilearn', on); mark(null);
+    $('midiLearn').textContent = on ? 'Done learning' : 'Learn'; $('midiLearn').classList.toggle('pri', on);
+    status(on ? 'Learn: click a panel control (or a target below), then move or press a control on the controller. Esc stops.' : connText);
+  }
+  function mark(e) { document.querySelectorAll('.mlsel').forEach((x) => x.classList.remove('mlsel')); if (e) e.classList.add('mlsel'); }
+  function pick(e) {
+    if (!learn) return;
+    const t = e.target.closest('[data-mt], input[id], select[id], button[id]');
+    if (!t || !t.closest('#panel, #bar') || /^midi/.test(t.id) || t.type === 'file' || t.type === 'text') return;
+    e.preventDefault(); e.stopPropagation();
+    if (e.type !== 'pointerdown') return;            // pick on pointerdown; swallow the mousedown / click that follow
+    learn.target = t.dataset.mt || t.id; learn.samples = []; mark(t);
+    status(`Learn: now move or press the controller control for “${label(learn.target)}”.`);
+  }
+  for (const ev of ['pointerdown', 'mousedown', 'click']) document.addEventListener(ev, pick, true);
+  function bindLearned(c) {
+    const sel = $('midiZoneSel').value, zone = sel === 'auto' ? zoneOf(c.key) : sel;
+    const all = learn.target.startsWith('page:') || jogIdx(learn.target) >= 0;   // page buttons, jogs, touches: every page
+    const b = map.bind({ key: c.key, zone, page: all ? -1 : map.page(zone), target: learn.target, kind: c.kind, enc: c.enc, hires: c.hires });
+    save(); renderList(); renderZones(); leds();
+    status(`Bound ${midiKeyLabel(c.key)} → ${label(b.target)} (${zoneLabel(zone)}, ${all ? 'all pages' : 'page “' + map.pages[b.page] + '”'}). Click the next control, or Done.`);
+    learn.target = null; learn.samples = []; mark(null);
+  }
+
+  // ---- panel ----
+  const status = (s) => ($('midiStatus').textContent = s);
+  let hudT = 0;
+  function hud(s) { if (hudHook && hudHook(s)) return; const h = $('midiHud'); h.textContent = s; h.hidden = false; clearTimeout(hudT); hudT = setTimeout(() => (h.hidden = true), 1400); }
+  function renderPerf() {
+    if (!perf) return;
+    const has = map.roles && Object.keys(map.roles).length;
+    $('midiDecks').innerHTML = has ? ['A', 'B'].map((d) => `<div class="md"><span>Deck ${d}</span><div class="seg">` +
+      `<button data-dm="${d}" data-v="0" aria-checked="${!perf.vis(d)}">Music</button><button data-dm="${d}" data-v="1" aria-checked="${perf.vis(d)}">Visualizer</button></div>` +
+      `<b>${perf.vis(d) ? perf.pageName(d) + (perf.two() && perf.end[d] !== null ? ` · xfade ${d}: preset ${perf.end[d] + 1}` : '') : ''}</b></div>`).join('') +
+      (perf.two() ? '<p class="sub2">Two-deck layout: deck A flow and view, deck B bands; the crossfader morphs between the last preset picked on each deck.</p>' : '')
+      : '<p class="sub2">Run Guided setup to use deck modes, presets and drive.</p>';
+  }
+  function renderPresets() {
+    const xa = perf && perf.two() ? perf.end.A : null, xb = perf && perf.two() ? perf.end.B : null;
+    $('midiPresets').innerHTML = Array.from({ length: 16 }, (_, i) =>
+      `<button data-ps="${i}" class="${presets[i] ? 'full' : ''}${i === xa || i === xb ? ' xf' : ''}" aria-label="Preset ${i + 1}${presets[i] ? ' (saved)' : ''}" title="${saveArm ? 'Save here' : 'Click: recall · Shift+click: save'}">${i + 1}</button>`).join('');
+  }
+  // "Save current settings…" arms saving: the next slot clicked stores the settings (Esc or the button again cancels)
+  let saveArm = false;
+  function armSave(on) {
+    saveArm = on; $('midiPresets').classList.toggle('arm', on);
+    $('presetSave').setAttribute('aria-pressed', on); $('presetSave').textContent = on ? 'Cancel' : 'Save current settings…';
+    $('presetHint').textContent = on ? 'Click the slot to save into (a saved slot is overwritten).' : 'Click a slot to recall it. Green = saved.';
+    renderPresets();
+  }
+  function renderZones() {
+    const zs = map.zones().filter((z) => map.binds.some((b) => b.zone === z && b.page !== -1));   // zones that have paged controls
+    $('midiZones').innerHTML = zs.length ? zs.map((z) => `<div class="mz"><span>${zoneLabel(z)}</span><div class="chips">${map.pages.map((n, i) =>
+      `<button data-z="${z}" data-p="${i}" class="${map.page(z) === i ? 'pri' : ''}">${n}</button>`).join('')}</div></div>`).join('') : '';
+    $('midiTargets').innerHTML = Object.entries(SPECIAL).map(([t, n]) => `<button data-mt="${t}">${n}</button>`).join('') +
+      Object.entries(VIRTUAL).map(([t, n]) => `<button data-mt="${t}">${n}</button>`).join('') +
+      map.pages.map((n, i) => `<button data-mt="page:${i}">→ ${n}</button>`).join('');
+    markBound();
+  }
+  function markBound() {      // in learn mode, bound targets get a green outline
+    document.querySelectorAll('.mbound').forEach((x) => x.classList.remove('mbound'));
+    for (const b of map.binds) { const e = elOf(b.target) || document.querySelector(`[data-mt="${b.target}"]`); if (e) e.classList.add('mbound'); }
+  }
+  const KIND = (b) => b.kind === 'btn' ? 'button' : b.kind === 'rel' ? 'jog ' + b.enc : b.hires ? 'knob 14-bit' : 'knob';
+  const CYCLE = [['abs'], ['rel', 'twos'], ['rel', 'offset'], ['rel', 'sign'], ['rel', 'wrap'], ['rel', 'wrap14']];
+  function renderList() {
+    const bs = map.binds.slice().sort((a, b) => a.zone.localeCompare(b.zone) || a.page - b.page);
+    $('midiList').innerHTML = bs.length ? bs.map((b) => `<div class="mb" data-i="${map.binds.indexOf(b)}"><span class="mbw">${zoneLabel(b.zone)} · ${b.page === -1 ? 'all pages' : map.pages[b.page] || 'page ' + (b.page + 1)}<br>
+      <b>${midiKeyLabel(b.key)}</b> → ${label(b.target)}</span><button class="mk" title="Change how the control is read">${KIND(b)}</button><button class="mx" title="Remove">×</button></div>`).join('')
+      : '<p class="sub2">No learned bindings.</p>';
+    markBound();
+  }
+
+  function init() {
+    buildPerf(); renderZones(); renderList(); renderPresets();
+    $('midiPages').value = map.pages.join(', ');
+    $('midiPickup').checked = map.pickup;
+    $('midiConnect').addEventListener('click', connect);
+    $('midiLearn').addEventListener('click', () => { if (wiz) setWiz(false); setLearn(!learn); });
+    $('midiSetup').addEventListener('click', () => setWiz(!wiz));
+    $('midiWizSkip').addEventListener('click', () => { if (wiz && wiz.i >= 0) { wiz.i++; wizShow(); } });
+    $('midiWizPads').addEventListener('click', () => {           // skip the rest of this deck's pads
+      if (!wiz || wiz.i < 0) return; const d = ROLES[wiz.i][0][0];
+      while (wiz.i < ROLES.length && new RegExp(`^${d}\\.p[1-8]$`).test(ROLES[wiz.i][0])) wiz.i++;
+      wizShow();
+    });
+    $('midiWizBack').addEventListener('click', () => { if (wiz && wiz.i > 0) { wiz.i--; delete wiz.got[ROLES[wiz.i][0]]; wizShow(); } });
+    $('midiWizCancel').addEventListener('click', () => setWiz(false));
+    $('midiPickup').addEventListener('change', (e) => { map.pickup = e.target.checked; perf.pickup = map.pickup; save(); });
+    $('midiPages').addEventListener('change', (e) => {
+      const p = e.target.value.split(',').map((s) => s.trim()).filter(Boolean).slice(0, 8);
+      if (p.length) { map.pages = p; save(); } e.target.value = map.pages.join(', '); renderZones(); renderList();
+    });
+    $('midiDecks').addEventListener('click', (e) => { const b = e.target.closest('[data-dm]'); if (b) perf.setMode(b.dataset.dm, b.dataset.v === '1'); });
+    $('midiPresets').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-ps]'); if (!b) return; const i = +b.dataset.ps;
+      if (e.shiftKey || saveArm) { pio.save(i); hud(`Saved preset ${i + 1}`); if (saveArm) armSave(false); }
+      else if (presets[i]) { pio.recall(i, true); hud(`Preset ${i + 1}`); }
+      else hud(`Preset ${i + 1} is empty: use “Save current settings…” or Shift+click`);
+    });
+    $('presetSave').addEventListener('click', () => armSave(!saveArm));
+    $('midiZones').addEventListener('click', (e) => { const b = e.target.closest('[data-z]'); if (!b) return; io.page(b.dataset.z, map.setPage(b.dataset.z, +b.dataset.p)); });
+    $('midiTargets').addEventListener('click', (e) => {            // outside learn: the targets work as buttons
+      const b = e.target.closest('[data-mt]'); if (!b || learn) return; const t = b.dataset.mt;
+      if (t.startsWith('page:')) for (const z of map.zones()) { const cur = map.page(z), a = t.slice(5);
+        io.page(z, map.setPage(z, a === 'next' ? cur + 1 : a === 'prev' ? cur - 1 : +a)); }
+      else if (!t.startsWith('touch') && !t.startsWith('pair:')) io.press(t);
+    });
+    $('midiList').addEventListener('click', (e) => {
+      const row = e.target.closest('[data-i]'); if (!row) return; const b = map.binds[+row.dataset.i];
+      if (e.target.classList.contains('mx')) map.unbind(b);
+      else if (e.target.classList.contains('mk') && b.kind !== 'btn') {
+        const i = CYCLE.findIndex(([k, enc]) => k === b.kind && (k === 'abs' || enc === b.enc));
+        [b.kind, b.enc] = CYCLE[(i + 1) % CYCLE.length]; map.rt.delete(b);
+      } else return;
+      save(); renderList();
+    });
+    $('midiExport').addEventListener('click', () => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([JSON.stringify({ ...map.toJSON(), presets }, null, 1)], { type: 'application/json' }));
+      a.download = 'musical-pdes-midi.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    });
+    $('midiImport').addEventListener('click', () => $('midiFile').click());
+    $('midiFile').addEventListener('change', async (e) => {
+      const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+      let j = null, m = null; try { j = JSON.parse(await f.text()); m = MidiMap.fromJSON(j); } catch (err) {}
+      if (!m) return status('That file is not a Musical PDEs MIDI map.');
+      m.present = map.present; map = m; save();
+      if (Array.isArray(j.presets)) { presets = j.presets; savePresets(); }
+      $('midiPages').value = map.pages.join(', '); $('midiPickup').checked = map.pickup; buildPerf(); renderZones(); renderList(); renderPresets(); leds();
+      status(`Loaded ${f.name}: ${Object.keys(map.roles || {}).length} controller roles, ${map.binds.length} learned bindings, ${presets.filter(Boolean).length} presets.`);
+    });
+    $('midiClear').addEventListener('click', () => {
+      if ((!map.binds.length && !map.roles) || !confirm('Remove the controller setup and all learned bindings? (Presets are kept.)')) return;
+      map.binds = []; map.roles = null; map.rt.clear(); save(); buildPerf(); renderList(); renderZones();
+    });
+    for (const [id, key, fmt] of [['swirl', 'swirl', (v) => v.toFixed(2) + '×'], ['drive', 'drive', (v) => v.toFixed(2)]]) {
+      const set = () => { prm[key] = +$(id).value; $(id + 'v').textContent = fmt(prm[key]); };
+      $(id).addEventListener('input', set); set();
+    }
+    addEventListener('change', (e) => { if (e.target.type === 'checkbox') leds(); });
+    addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      if (saveArm) armSave(false);
+      else if (wiz) setWiz(false);
+      else if (learn) { if (learn.target) { learn.target = null; mark(null); status('Learn: click a panel control.'); } else setLearn(false); }
+    });
+    let auto = false; try { auto = localStorage.getItem(LS + '.on') === '1'; } catch (e) {}
+    if (auto && navigator.requestMIDIAccess) connect();
+  }
+  init();
+  // testing without hardware: __viz.midi.inject('NS7', [0xb0, 7, 100])
+  return { get map() { return map; }, get perf() { return perf; }, get presets() { return presets; }, get last() { return lastP; },
+    get connected() { return !!access && map.present.size > 0; }, set hudHook(f) { hudHook = f; },
+    // presets from elsewhere (VJ panel): same as clicking / Shift+clicking a slot in the Presets section
+    savePreset(i) { pio.save(i); hud(`Saved preset ${i + 1}`); },
+    recallPreset(i) { if (presets[i]) { pio.recall(i, true); hud(`Preset ${i + 1}`); } else hud(`Preset ${i + 1} is empty`); }, io, inject: onMsg, setLearn, setWiz, connect, get wiz() { return wiz; }, ROLES };
+})();
+window.__viz.midi = midi;
+
+// ---------------------------------------------------------------------------
+// VJ mode (docs/DESIGN.md §10): the full panel and the bottom bar are hidden and one small status panel
+// shows what is needed to play: mode, song, the main parameters and switches, and, with a set-up MIDI
+// controller, each deck's mode, page, what its knobs / toggles / pads do now, knob pickup, the toggle
+// being held and the crossfader. V toggles VJ mode; H hides the overlay too (picture only). "Pop out"
+// moves the overlay into its own window (for the laptop screen while the main window is fullscreen on a
+// projector); MIDI toasts then go to that window instead of the picture.
+// build.py inlines this file after midiui.js, inside main.js's block ($, prm, audio, feat, midi, …).
+// ---------------------------------------------------------------------------
+const vj = (() => {
+  const LS = 'stp.vj.v1', root = $('vj'), body = $('vjBody'), top = $('vjTop'), toast = $('vjToast');
+  const popB = $('vjPop'), padsB = $('vjPads');   // kept: in the pop-out window $() can't find them
+  const st = { on: false, pads: true };
+  try { Object.assign(st, JSON.parse(localStorage.getItem(LS))); } catch (e) {}
+  const save = () => { try { localStorage.setItem(LS, JSON.stringify(st)); } catch (e) {} };
+  let pop = null, timer = 0, shown = '', toastT = 0, arm = false;   // arm: the next preset slot clicked is saved
+
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const NAME = { stir: 'Stir gain', flow: 'Flow speed', rLo: 'Idle reaction', mtau: 'Speed', mon: 'Threshold', meps: 'Pull',
+    zoom: 'Zoom', mzoom: 'Zoom', 'cmap-sel': 'Colors', 'mcmap-sel': 'Colors', 'view-sel': 'Show', mview: 'Show',
+    kap: 'k swing by ω', swirl: 'Jog swirl', drive: 'Drive', stirHi: 'Kick stir', flowHi: 'Kick flow', rHi: 'Kick reaction',
+    beta: 'Wave → reaction', alphaMax: 'α max', wspeed: 'Wave speed', btopk: 'Bands at once', mlam2: 'Cap strength', mtopk: 'Bands at once',
+    'pair:0': 'Sub + bass', 'pair:1': 'Low-mid + mid', 'pair:2': 'Pres. + air' };
+  BAND_NAMES.forEach((n, i) => (NAME['g' + i] = n[0].toUpperCase() + n.slice(1)));
+  const TOG = { flowPulse: 'Flow pulse', pulse: 'React. pulse', waves: 'Shockwaves', guard: 'Fill limiter', btop: 'Top bands',
+    mpulse: 'Kick pulse', mcap: 'Peak cap', mcomp: 'Top bands', showWaves: 'Wavefronts', splats: 'Onset seeds',
+    fkToggle: 'F, k by music', reseed: 'Reseed', 'cmap-sel': 'Next colors' };
+  const MAIN = { gs: ['stir', 'flow', 'rLo'], mfg: ['mtau', 'mon', 'meps'] };
+  const TOGS = { gs: ['flowPulse', 'pulse', 'waves', 'guard', 'btop'], mfg: ['mpulse', 'mcap', 'mcomp'] };
+
+  function val(t) {
+    if (t.startsWith('pair:')) { const i = +t[5]; return prm.gain[2 * i].toFixed(2) + ' · ' + prm.gain[2 * i + 1].toFixed(2); }
+    const e = $(t); if (!e) return '';
+    if (e.tagName === 'SELECT') return e.options[e.selectedIndex] ? e.options[e.selectedIndex].textContent : '';
+    const o = $(t + 'v'); return o ? o.textContent : e.value;
+  }
+  const pct = (x) => (100 * Math.max(0, Math.min(1, x || 0))).toFixed(1);
+  // one knob: [tag] name value [bar]; waiting for pickup → highlighted, with a tick where the knob is
+  function row(tag, k) {
+    if (!k.target) return `<div class="k off"><span class="s">${tag}</span><span class="n">—</span><span></span><span></span></div>`;
+    const wait = k.caught === false, f = midi.io.get(k.target);
+    return `<div class="k${wait ? ' wait' : ''}"${wait ? ' title="Knob not picked up: turn it past the value"' : ''}><span class="s">${tag}</span>` +
+      `<span class="n">${esc(NAME[k.target] || k.target)}</span><span class="v">${esc(val(k.target))}</span>` +
+      `<span class="bar" data-a="bar" data-t="${k.target}"><i style="width:${pct(f)}%"></i>${wait && k.knob !== null ? `<u style="left:${pct(k.knob)}%"></u>` : ''}</span></div>`;
+  }
+  function togOn(t) {
+    if (t === 'fkToggle') return prm.audioFK;
+    const e = $(t); return !!(e && e.type === 'checkbox' && e.checked);
+  }
+  function deck(v, perf) {
+    if (!v.mapped) return '';
+    if (!v.vis) return `<div class="dk"><div class="dh"><span class="b" data-a="mode" data-d="${v.deck}" title="Switch to visualizer">Deck ${v.deck}</span><span class="dim">Music · jog swirls</span></div></div>`;
+    const held = v.hold !== null ? v.toggles.find((t) => t.i === v.hold) : null;
+    const D = `data-d="${v.deck}"`;
+    let h = `<div class="dk"><div class="dh"><span><span class="b" data-a="mode" ${D} title="Switch to music">Deck ${v.deck}</span> ` +
+      `<em class="b" data-a="page" ${D} data-i="${v.page + 1}" title="Next page">${esc(v.pages[v.page])}</em></span>` +
+      `<span class="pg">${v.pages.map((p, i) => `<i class="b${i === v.page ? ' on' : ''}" data-a="page" ${D} data-i="${i}" title="${esc(p)}"></i>`).join('')}</span></div>`;
+    if (held) h += `<div class="hold">Holding ${held.i + 1} · ${esc(TOG[held.target] || '—')}: EQs tune it</div>`;
+    const tags = { eqHi: 'HI', eqMid: 'MID', eqLo: 'LO', trim: 'TRIM', filter: 'FILT', pitch: 'PITCH' };
+    h += v.knobs.map((k) => row(tags[k.role], k)).join('') + v.extra.map((k) => row(tags[k.role], k)).join('');
+    if (v.toggles.length) h += '<div class="tg">' + v.toggles.map((t) => {
+      const lbl = t.target === 'cmap-sel' ? val('cmap-sel') : TOG[t.target] || '—';
+      return `<span class="b${t.target && togOn(t.target) ? ' on' : ''}${t.i === v.hold ? ' held' : ''}${t.target ? '' : ' off'}" data-a="tap" ${D} data-i="${t.i}">${t.i + 1} ${esc(lbl)}</span>`;
+    }).join('') + '</div>';
+    if (st.pads && v.pads.length) {
+      const cur = perf.two() ? perf.end[v.deck] : midi.last;
+      h += '<div class="pads" title="Click: recall · hold 1 s or Shift+click: save">' + v.pads.map((s) =>
+        `<span class="b${midi.presets[s] ? ' full' : ''}${s === cur ? ' cur' : ''}" data-a="pad" ${D} data-i="${s % 8}">${s + 1}</span>`).join('') + '</div>';
+    }
+    return h + '</div>';
+  }
+  function render() {
+    const gs = prm.mode !== 'mfg', perf = midi.perf;
+    top.textContent = (gs ? 'Stirred RD · ' + RD[prm.kin].name : 'Aggregation–diffusion') + ' · ' + $('fps').textContent;
+    let h = `<div class="ln"><span class="dot" style="opacity:${feat.flash > 0.05 ? 1 : 0.2}"></span>` +
+      (audio.buffer ? `<span class="b pl" data-a="play" title="Play / pause (Space)">${audio.playing ? '❚❚' : '▶'}</span><span class="tr">${esc(audio.name)}</span><span class="dim">${esc($('time').textContent)}</span>`
+        : '<span class="dim">No song loaded</span>') + '</div>';
+    const live = perf && (midi.connected || perf.vis('A') || perf.vis('B'));   // decks can be set from the panel too
+    const views = live ? ['A', 'B'].map((d) => perf.view(d)) : [];
+    if (!views.some((v) => v.vis)) {            // no deck on the visualizer: the main knobs and switches
+      h += '<div class="dk">' + MAIN[gs ? 'gs' : 'mfg'].map((t) => row('', { target: t, caught: true })).join('') +
+        '<div class="tg">' + TOGS[gs ? 'gs' : 'mfg'].map((t) => `<span class="b${togOn(t) ? ' on' : ''}" data-a="chk" data-t="${t}">${TOG[t]}</span>`).join('') + '</div></div>';
+    }
+    if (st.pads && !views.some((v) => v.vis && v.pads.length)) {   // no deck pads on screen: all 16 slots + Save
+      h += '<div class="dk"><div class="pads' + (arm ? ' arm' : '') + '" title="Click: recall · Shift+click or hold 1 s: save">' +
+        Array.from({ length: 16 }, (_, i) => `<span class="b${midi.presets[i] ? ' full' : ''}${i === midi.last ? ' cur' : ''}" data-a="slot" data-i="${i}">${i + 1}</span>`).join('') +
+        `</div><div class="tg"><span class="b${arm ? ' on' : ''}" data-a="arm">${arm ? 'Cancel' : 'Save current settings…'}</span>` +
+        (arm ? '<span class="hint">click a slot to save into</span>' : '') + '</div></div>';
+    }
+    const info = [gs ? 'F, k ' + (prm.audioFK ? 'by music' : 'manual') : null, val(gs ? 'cmap-sel' : 'mcmap-sel'), prm.drive > 0 ? 'drive ' + prm.drive.toFixed(2) : null];
+    h += `<div class="ln dim">${esc(info.filter(Boolean).join(' · '))}</div>`;
+    if (live) {
+      if (!Object.keys(perf.roles).length) h += '<div class="ln dim">MIDI connected · no guided setup yet</div>';
+      h += views.map((v) => deck(v, perf)).join('');
+      const x = perf.xfView();
+      if (x) h += `<div class="xf" title="Crossfader: drag to morph"><span>${x.a === null ? '–' : x.a + 1}</span><span class="bar" data-a="xf"><u style="left:${pct(x.x)}%"></u></span><span>${x.b === null ? '–' : x.b + 1}</span></div>`;
+    }
+    if (h !== shown) { shown = h; body.innerHTML = h; }
+    if (pop && pop.closed) dock();
+  }
+
+  function say(s) { toast.textContent = s; toast.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => toast.classList.remove('on'), 2200); }
+  function set(on) {
+    st.on = on; save();
+    document.body.classList.toggle('vj', on);
+    if (!on && pop) dock();
+    root.hidden = !on;
+    clearInterval(timer); timer = 0; shown = '';
+    if (on) { timer = setInterval(render, 100); render(); }
+    $('midiHud').hidden = true;
+    midi.hudHook = on ? (s) => (say(s), true) : null;   // toasts go to the VJ panel, not the picture
+  }
+  // keys typed in the pop-out window act as if typed in the main one
+  function fwd(e) {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.code === 'Space') e.preventDefault();
+    dispatchEvent(new KeyboardEvent('keydown', { key: e.key, code: e.code, shiftKey: e.shiftKey }));
+  }
+  function popOut() {
+    const w = open('', 'musical-pdes-vj', 'popup,width=380,height=680');
+    if (!w) return say('The browser blocked the pop-out window: allow pop-ups for this page.');
+    const d = w.document;
+    d.head.innerHTML = '<meta charset="utf-8"><title>Musical PDEs · VJ</title><style>' + $('vjcss').textContent +
+      'body{margin:0;background:#18191c;overflow:auto}#vj{position:static;width:auto;border:0;background:none;font-size:13px}</style>';
+    d.body.innerHTML = ''; d.body.appendChild(root);   // the node moves (listeners and refs stay valid)
+    w.addEventListener('keydown', fwd);
+    pop = w; popB.textContent = 'Dock'; root.hidden = false;
+  }
+  function dock() {
+    const w = pop; pop = null;
+    document.body.appendChild(root); popB.textContent = 'Pop out';
+    root.hidden = !st.on;
+    if (w && !w.closed) w.close();
+  }
+
+  // Mouse: everything in the body acts on pointer-down (the body is re-rendered 10 times a second, so a
+  // click whose down and up land on different nodes would be lost). Bars drag; pads act on release
+  // (held ≥ 1 s or Shift = save, like the controller).
+  const drag = (e, el, f) => {
+    const r = el.getBoundingClientRect(), doc = root.ownerDocument;
+    const at = (ev) => f(Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)));
+    const mv = (ev) => at(ev), up = () => { doc.removeEventListener('pointermove', mv); doc.removeEventListener('pointerup', up); };
+    doc.addEventListener('pointermove', mv); doc.addEventListener('pointerup', up); at(e);
+  };
+  body.addEventListener('pointerdown', (e) => {
+    const el = e.target.closest('[data-a]'); if (!el || e.button !== 0) return;
+    e.preventDefault();
+    const a = el.dataset.a, d = el.dataset.d, i = +el.dataset.i, perf = midi.perf;
+    if (a === 'bar') { const t = el.dataset.t; drag(e, el, (x) => midi.io.set(t, x)); }
+    else if (a === 'xf') drag(e, el, (x) => perf.xfade(x));
+    else if (a === 'chk') midi.io.press(el.dataset.t);
+    else if (a === 'play') togglePlay();
+    else if (a === 'mode') perf.setMode(d, !perf.vis(d));
+    else if (a === 'page') perf.setPage(d, i);
+    else if (a === 'tap') perf.tap(d, i);
+    else if (a === 'arm') arm = !arm;
+    else if (a === 'slot') {
+      const t0 = performance.now(), sh = e.shiftKey, doc = root.ownerDocument;
+      doc.addEventListener('pointerup', () => {
+        if (arm || sh || performance.now() - t0 >= 1000 * PERF.HOLD_SAVE) { midi.savePreset(i); arm = false; } else midi.recallPreset(i);
+        shown = ''; render();
+      }, { once: true });
+      return;
+    }
+    else if (a === 'pad') {
+      const t0 = performance.now(), sh = e.shiftKey, doc = root.ownerDocument;
+      doc.addEventListener('pointerup', () => perf.pad(d, i, sh || performance.now() - t0 >= 1000 * PERF.HOLD_SAVE), { once: true });
+      return;
+    }
+    shown = ''; render();
+  });
+  root.addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b === popB) pop ? dock() : popOut();
+    else if (b === padsB) { st.pads = !st.pads; save(); b.setAttribute('aria-pressed', st.pads); shown = ''; render(); }
+    else if (b.id === 'vjExit') set(false);
+  });
+  padsB.setAttribute('aria-pressed', st.pads);
+  $('vjBtn').addEventListener('click', () => set(true));
+  addEventListener('keydown', (e) => {
+    if (e.target.tagName === 'INPUT' && e.target.type !== 'range' && e.target.type !== 'checkbox') return;
+    if (e.ctrlKey || e.metaKey || e.altKey || !$('info').hidden) return;
+    if (e.key === 'v' || e.key === 'V') set(!st.on);
+    else if (e.key === 'Escape' && arm) { arm = false; shown = ''; render(); }
+  });
+  addEventListener('pagehide', () => { if (pop && !pop.closed) pop.close(); });
+  if (st.on) set(true);
+  return { set, get on() { return st.on; }, get popped() { return !!pop; }, popOut, dock, render };
+})();
+window.__viz.vj = vj;
 }
 
 </script>

@@ -35,9 +35,22 @@ const audio = {
       this.analyser.fftSize = 2048;
       this.analyser.smoothingTimeConstant = 0;
       this.out = this.ctx.createGain();
-      this.delay = this.ctx.createDelay(0.5); this.delay.delayTime.value = 0.06;   // analysis + kick detection lag ≈ 50–60 ms
+      // audio output delay: kick detection (median ~28 ms, src/kick.js) + FFT band analysis + one frame and the
+      // display pipeline (~20–30 ms) ≈ 60 ms
+      this.delay = this.ctx.createDelay(0.5); this.delay.delayTime.value = 0.06;
       this.analyser.connect(this.delay); this.delay.connect(this.out);
       this.out.connect(this.ctx.destination);
+      // kick detector on the audio thread; its detections queue up in feat.kickQ until the next frame.
+      // Without AudioWorklet the old FFT detector (feat.detectKick) runs instead.
+      try {
+        const url = URL.createObjectURL(new Blob([KICK_WORKLET], { type: 'application/javascript' }));
+        await this.ctx.audioWorklet.addModule(url); URL.revokeObjectURL(url);
+        const k = new AudioWorkletNode(this.ctx, 'kick-detector', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] });
+        k.port.onmessage = (e) => feat.kickQ.push(e.data);
+        const mute = this.ctx.createGain(); mute.gain.value = 0;   // keeps the node pulled by the graph
+        this.analyser.connect(k); k.connect(mute); mute.connect(this.ctx.destination);
+        this.kickNode = k;
+      } catch (e) { console.warn('AudioWorklet kick detector unavailable; using the FFT detector', e); this.kickNode = null; }
     }
     if (this.ctx.state !== 'running') await this.ctx.resume();
   },
@@ -111,6 +124,18 @@ const offline = { on: false, t: 0, buf: null, fft: new FFT(2048), re: new Float6
     this.fft.transform(this.re, this.im, -1);
     for (let k = 0; k < db.length; k++) db[k] = 20 * Math.log10(Math.hypot(this.re[k], this.im[k]) / N + 1e-20);
   },
+  // kick detections in the samples since the last call (mono mix, as the worklet hears it)
+  det: null, pos: 0, mono: null,
+  kicks() {
+    const b = this.buf, sr = b.sampleRate, end = Math.min(Math.floor(this.t * sr), b.length);
+    if (!this.det || this.det.sr !== sr || end < this.pos) { this.det = new KickDetector(sr); this.pos = 0; }
+    const n = end - this.pos; if (n <= 0) return [];
+    if (!this.mono || this.mono.length < n) this.mono = new Float32Array(n);
+    const m = this.mono.subarray(0, n); m.fill(0);
+    for (let c = 0; c < b.numberOfChannels; c++) { const ch = b.getChannelData(c); for (let i = 0; i < n; i++) m[i] += ch[this.pos + i] / b.numberOfChannels; }
+    this.det.push(m); this.pos = end;
+    return this.det.out.splice(0);
+  },
 };
 
 // ---- feature extraction ----------------------------------------------------
@@ -122,7 +147,10 @@ const feat = {
   onset: 0, kick: 0, flash: 0,
   db: null, td: null, prev: null,
   // ---- kick tracker: how distorted each kick is (D) and how fast it dies (tau10) ----
-  // ---- kick detector (40–130 Hz only). A kick must (1) rise ≥ 7 dB above the minimum of the last
+  // ---- kick detector: src/kick.js (AudioWorklet live, KickDetector on the buffer offline) fills kickQ.
+  // Fallback when AudioWorklet is missing, the old FFT detector below (median latency ~56 ms vs ~28 ms).
+  kickQ: [],
+  // ---- FFT kick detector (40–130 Hz only). A kick must (1) rise ≥ 7 dB above the minimum of the last
   // 100 ms, (2) rise no less than 8 dB below how much the rest of the spectrum rose (so broadband
   // swells, crashes and drops don't count), (3) be within 10 dB of the song's recent (4 s) 80th-percentile
   // low-end level. On a ground-truth test: 69/71 kicks found, 9 false triggers (old detector: 67).
@@ -193,6 +221,7 @@ const feat = {
   update(dt, live) {
     this.t += dt; this.onset = 0; this.kick = 0;
     if (!live) {
+      this.kickQ.length = 0;
       for (let b = 0; b < this.nb; b++) this.env[b] = ema(this.env[b], 0, dt, 0.3);
       this.loud = ema(this.loud, 0, dt, 0.3); this.loudMed = ema(this.loudMed, 0, dt, 1);
       this.loudSlow = ema(this.loudSlow, 0, dt, 3); this.flash = ema(this.flash, 0, dt, 0.15);
@@ -250,7 +279,11 @@ const feat = {
     this.bassFluxMean = ema(this.bassFluxMean, bflux, dt, 1.0);
     const r = flux / (this.fluxMean + 1e-6), rb = bflux / (this.bassFluxMean + 1e-6);
     if (r > 1.6 && this.t - this.lastOnset > 0.12 && this.loud > 0.12) { this.onset = Math.min(3, r - 1); this.lastOnset = this.t; }
-    this.detectKick(kickP, restP);
+    const ks = offline.on ? offline.kicks() : audio.kickNode ? this.kickQ.splice(0) : null;
+    if (ks) {
+      for (const k of ks) this.kick = Math.max(this.kick, Math.min(3, 1 + (k.rk - KICK.rise) / 6));
+      if (this.kick) this.lastKick = this.t;
+    } else this.detectKick(kickP, restP);
     this.trackKick(bassP, hmP, lowP);
     if (this.kt && bassP > 0) this.kickPitch = ema(this.kickPitch, clamp(bassF / bassP, 35, 160), 1 / 60, 0.05);
     this.flash = ema(Math.max(this.flash, this.onset ? 0.4 + 0.2 * this.onset : 0), 0, dt, 0.15);
@@ -532,7 +565,7 @@ function reseed() {
 // ---------------------------------------------------------------------------
 const fluid = new SpectralFluid({ n: NFL, shells: SHELLS });
 const velData = new Float32Array(NFL * NFL * 4);
-const P0 = { stir: 3.0, flow: 2.0, rLo: 60, rHi: 600, pulse: true, flowPulse: true, stirHi: 3.0, flowHi: 3.0, waves: false, showWaves: true, beta: 1.0, mode: 'gs', mtau: 7, meps: 0.5, mon: 0.5, mcomp: true, mtopk: 2, mcap: false, mlam2: 0.005, mstretch: 1, mangle: 0, mpulse: true, mzoom: 0.5, mview: 0, cmap: 0, btop: false, btopk: 2, gain: [1, 1, 1, 1, 1, 1], alphaMax: 2.5, wspeed: 0.8, kap: 0.0025, zoom: 0.5, view: 0, audioFK: true, splats: true, guard: false, kin: 'gs' };
+const P0 = { stir: 3.0, flow: 2.0, rLo: 60, rHi: 600, pulse: true, flowPulse: true, stirHi: 3.0, flowHi: 3.0, waves: false, showWaves: false, beta: 600, mode: 'gs', mtau: 7, meps: 0.5, mon: 0.5, mcomp: true, mtopk: 2, mcap: false, mlam2: 0.005, mstretch: 1, mangle: 0, mpulse: true, mzoom: 0.5, mview: 0, cmap: 0, btop: false, btopk: 2, gain: [1, 1, 1, 1, 1, 1], alphaMax: 2.5, wspeed: 0.8, kap: 0.0025, zoom: 0.5, view: 0, audioFK: true, splats: true, guard: false, kin: 'gs', swirl: 1, drive: 0 };
 // per-kinetics manual (p, q) and ω swing; Gray–Scott: (F, k) = (0.0367, 0.0649), κ = 0.0025
 const freshMan = () => Object.fromEntries(RD_IDS.map((id) => [id, RD[id].man.slice()]));
 const freshKap = () => Object.fromEntries(RD_IDS.map((id) => [id, RD[id].swing[3]]));
@@ -542,7 +575,7 @@ const WAVE = { amp: 12000, radius: 3, m2: 16, e0: 40, lam: 0.15 };   // source a
 const guard = { stir: 1, dI: 0, target: 0.2, state: 'ok', acc: 0 };
 const prm = { ...P0, gain: P0.gain.slice(), man: freshMan(), kapM: freshKap() };
 // sim.F, sim.k: the live (p, q) of the current kinetics (Gray–Scott: F, k)
-const sim = { cm: cmapData(0), bGate: [1, 1, 1, 1, 1, 1], F: prm.man.gs[0], k: prm.man.gs[1], trail: [], kickEnv: 0, quiet: 0, splats: [], bMean: 0, bStd: 0.1, cover: 0.2, frame: 0, lastScramble: -1, tokens: 4, rdAcc: 0, t: 0, pulse: 0, srcPhase: 0, src: [0.5, 0.5], alpha: 0, gam: 3, sg: 0.2, mD: [0, 0, 0, 0, 0, 0] };
+const sim = { cm: cmapData(0), bGate: [1, 1, 1, 1, 1, 1], F: prm.man.gs[0], k: prm.man.gs[1], trail: [], kickEnv: 0, quiet: 0, splats: [], bMean: 0, bStd: 0.1, cover: 0.2, frame: 0, lastScramble: -1, tokens: 4, rdAcc: 0, t: 0, pulse: 0, srcPhase: 0, src: [0.5, 0.5], alpha: 0, gam: 3, sg: 0.2, mD: [0, 0, 0, 0, 0, 0], padKick: 0, swirl: [0, 0], jogV: [0, 0], jogPk: [150, 150] };
 
 function addSplats(count, rmin, rmax, sign = 1) {
   for (let i = 0; i < count && sim.splats.length < 8; i++)
@@ -568,17 +601,44 @@ function guardStep(dt) {
 
 // ---- MFG mode: band envelopes → well depths D_b; kick pulse → speed ----
 const MFG_IDLE = [0, 0, 0.85, 0, 0, 0];   // no audio: low-mid clusters, so the page isn't blank
-function mfgStep(dt, live) {
-  if (live && feat.kick) sim.pulse = 1;
+function mfgStep(dt, live, kick) {
+  if (kick) sim.pulse = 1;
   sim.pulse = ema(sim.pulse, 0, dt, clamp(1.5 * feat.kickTau, 0.08, 0.6));
   sim.t += dt;
   if (!glOK || !mfg) return;
   Object.assign(MFG.opt, { stretch: prm.mstretch, angle: prm.mangle * Math.PI / 180, lam2: prm.mcap ? prm.mlam2 : 0, topK: prm.mcomp ? prm.mtopk : 6 });
   mfgDepths(live ? feat.env : MFG_IDLE, prm.meps, sim.mD, prm.mon, MFG.opt.topK);
-  const tau = prm.mtau * (prm.mpulse ? lerp(1, 1.5, sim.pulse) : 1);
+  const tau = drv('mtau') * (prm.mpulse ? lerp(1, 1.5, sim.pulse) : 1);
   mfg.advance(tau * dt, sim.mD, dt);
   const hue = 0.52 + 0.35 * feat.brightSlow + 0.08 * feat.loudSlow;
   mfg.draw(canvas, { zoom: prm.mzoom, hue, flash: feat.flash, view: prm.mview, cm: sim.cm });
+}
+// Drive (0..1, default 0; the MIDI pitch fader in src/midiui.js): pushes stir gain, flow speed and the
+// reaction rates (aggregation: its speed) from their slider values toward the slider maxima together,
+// x → x + drive·(max − x). Max-everything is the corner the stress checks cover.
+const DRIVE_MAX = { stir: 3, stirHi: 3, flow: 3, flowHi: 3, rLo: 1800, rHi: 2400, mtau: 12 };
+const drv = (k) => lerp(prm[k], DRIVE_MAX[k], prm.drive);
+
+// MIDI jog wheels (src/midiui.js adds ticks to sim.swirl[0] = left jog, [1] = right jog). The platter drags
+// the fluid under it: while it spins, the vorticity at a point 1/3 (left) or 2/3 (right) of the way across
+// the screen relaxes (τ = 0.15 s) toward −wmax · swirl gain · r/r_pk through Gaussian vortices of width σ.
+// r = platter speed (ticks/s, clockwise > 0); r_pk = the fastest recent spin of that jog (forgets over 30 s,
+// at least 150 ticks/s), so a brisk spin is a full swirl whatever the jog's resolution (a 7-bit encoder
+// sends ~10× fewer ticks per turn than a 14-bit platter). Once the platter stops the eddy coasts and
+// decays with the flow's drag, so spinning can't pile up vorticity without bound.
+const SWIRL = { wmax: 12, sigma: 0.6, tau: 0.15, pk0: 150, forget: 30 };
+function jogSwirl(dt) {
+  const W = canvas.width, H = canvas.height, n = fluid.n, h = 2 * Math.PI / n;
+  for (let j = 0; j < 2; j++) {
+    const r = sim.jogV[j] = ema(sim.jogV[j], sim.swirl[j] / Math.max(dt, 1e-3), dt, 0.08); sim.swirl[j] = 0;
+    sim.jogPk[j] = Math.max(Math.abs(r), SWIRL.pk0, sim.jogPk[j] * Math.exp(-dt / SWIRL.forget));
+    if (Math.abs(r) < 0.02 * sim.jogPk[j]) continue;
+    const ux = ((j + 1) / 3 * W - 0.5 * W) / Math.min(W, H) / prm.zoom + 0.5;   // same map as the draw shader
+    const x0 = 2 * Math.PI * (ux - Math.floor(ux)), y0 = Math.PI;
+    const here = fluid.w[(Math.round(y0 / h) % n) * n + (Math.round(x0 / h) % n)] || 0;
+    const target = -SWIRL.wmax * prm.swirl * clamp(r / sim.jogPk[j], -1, 1);
+    fluid.addVortex(x0, y0, (target - here) * (1 - Math.exp(-dt / SWIRL.tau)), SWIRL.sigma);
+  }
 }
 function reseedAll() { reseed(); fluid.reset(); if (mfg && glOK) mfg.reseed(); }
 function setMode(m) {
@@ -601,7 +661,9 @@ function step(dt) {
   if (sim.hold) return;   // __viz.rdCompare owns the chemistry texture
   const live = audio.playing || offline.on;
   feat.update(dt, live);
-  if (prm.mode === 'mfg') return mfgStep(dt, live);
+  // a kick from the music, or one triggered by hand (MIDI pad, src/midiui.js; strength sim.padKick)
+  const kick = live && feat.kick ? feat.kick : sim.padKick; sim.padKick = 0;
+  if (prm.mode === 'mfg') return mfgStep(dt, live, kick);
 
   // ---- choose (p, q) = (F, k) for Gray–Scott ----
   const M = RD[prm.kin], K = KP();
@@ -612,9 +674,9 @@ function step(dt) {
   sim.t += dt;
   sim.tokens = Math.min(4, sim.tokens + 4 * dt);           // at most ~4 onset seeds per second
   if (live && prm.splats && feat.onset && sim.tokens >= 1) { const c = Math.min(Math.floor(sim.tokens), 1 + Math.round(feat.onset)); addSplats(c, 4, 9); sim.tokens -= c; }
-  if (live && feat.kick) {
+  if (kick) {
     if (sim.t - sim.lastScramble > 0.35) { fluid.kickBand(0); fluid.kickBand(1); sim.lastScramble = sim.t; }
-    sim.kickEnv = Math.max(sim.kickEnv, 0.5 * Math.min(1.5, feat.kick));   // max, not sum: fast kicks don't pile up
+    sim.kickEnv = Math.max(sim.kickEnv, 0.5 * Math.min(1.5, kick));   // max, not sum: fast kicks don't pile up
   }
   sim.kickEnv = ema(sim.kickEnv, 0, dt, 0.18);
   sim.quiet = feat.onset ? 0 : sim.quiet + dt;
@@ -632,13 +694,14 @@ function step(dt) {
   for (let b = 0; b < 6; b++) amps[b] = sim.bGate[b] * raw[b];
   amps[0] += prm.gain[0] * sim.kickEnv; amps[1] += 0.6 * prm.gain[1] * sim.kickEnv;
   // kick pulse envelope: jumps to 1 on a kick, decays at a rate set by how fast the kick dies
-  if (live && feat.kick) sim.pulse = 1;
+  if (kick) sim.pulse = 1;
   sim.pulse = ema(sim.pulse, 0, dt, clamp(1.5 * feat.kickTau, 0.08, 0.6));
   // flow pulse: stir gain and flow speed go from their idle values toward their kick values on each kick
-  const stirNow = prm.flowPulse ? lerp(prm.stir, prm.stirHi, sim.pulse) : prm.stir;
-  const flowNow = prm.flowPulse ? lerp(prm.flow, prm.flowHi, sim.pulse) : prm.flow;
+  const stirNow = prm.flowPulse ? lerp(drv('stir'), drv('stirHi'), sim.pulse) : drv('stir');
+  const flowNow = prm.flowPulse ? lerp(drv('flow'), drv('flowHi'), sim.pulse) : drv('flow');
   sim.stirNow = stirNow; sim.flowNow = flowNow;
   const T = dt * flowNow;
+  jogSwirl(dt);
   if (T > 0) fluid.advance(T, amps, stirNow * guard.stir);
   if (prm.guard && prm.kin === 'gs') guardStep(dt); else { guard.stir = 1; guard.dI = 0; guard.state = 'off'; }
   fluid.synthesize();
@@ -680,13 +743,15 @@ function step(dt) {
 
   // ---- reaction clock: idle rate, pulsed toward the kick rate on each kick (decay follows the kick) ----
   // full-size steps unless shockwaves need per-pixel speed-ups (then run at the kick rate and scale steps down)
-  const rNow = prm.pulse ? lerp(prm.rLo, prm.rHi, sim.pulse) : prm.rLo;
-  const rRun = prm.waves ? Math.max(prm.rHi, rNow) : rNow;
+  const rNow = prm.pulse ? lerp(drv('rLo'), drv('rHi'), sim.pulse) : drv('rLo');
+  const rRun = prm.waves ? Math.max(drv('rHi'), rNow) : rNow;
   sim.sg = rNow / rRun;
+  // wave → reaction (prm.beta, steps/s at a full-strength crest) enters the shader as a fraction of rRun:
+  // local rate = min(rNow + beta·amplitude, rRun), so a wavefront can lift the rate at most to the kick rate
   sim.rdAcc += rRun * M.spd * dt;            // M.spd: steps per "reaction step" of the sliders (Gray–Scott 1)
   const nrd = Math.min(64, Math.floor(sim.rdAcc)); sim.rdAcc -= nrd; if (sim.rdAcc > 4) sim.rdAcc = 0;
   const ws = 1 / (1.5 * (fluid.wrms || 1) + 1e-3), ssv = M.ss(F, k);
-  for (let i = 0; i < nrd; i++) pass(K.rd, (u) => { rdUniforms(u, M, F, k, prm.kapM[prm.kin], ws, sim.sg, prm.waves ? prm.beta : 0, ssv); });
+  for (let i = 0; i < nrd; i++) pass(K.rd, (u) => { rdUniforms(u, M, F, k, prm.kapM[prm.kin], ws, sim.sg, prm.waves ? prm.beta / rRun : 0, ssv); });
 
   if (++sim.frame % 8 === 0) measure();
 
@@ -728,7 +793,7 @@ const ui = {
     bind('stirHi', 'stirHi', (v) => v.toFixed(2)); bind('flowHi', 'flowHi', (v) => v.toFixed(2));
     $('flowPulse').addEventListener('change', (e) => (prm.flowPulse = e.target.checked));
     bind('rLo', 'rLo', (v) => v + '/s', (s) => parseInt(s, 10)); bind('rHi', 'rHi', (v) => v + '/s', (s) => parseInt(s, 10));
-    bind('beta', 'beta', (v) => v.toFixed(2)); bind('alphaMax', 'alphaMax', (v) => v.toFixed(2)); bind('wspeed', 'wspeed', (v) => v.toFixed(2));
+    bind('beta', 'beta', (v) => v + '/s', (s) => parseInt(s, 10)); bind('alphaMax', 'alphaMax', (v) => v.toFixed(2)); bind('wspeed', 'wspeed', (v) => v.toFixed(2));
     for (const id of ['pulse', 'waves', 'showWaves']) $(id).addEventListener('change', (e) => (prm[id] = e.target.checked)); bind('zoom', 'zoom', (v) => v.toFixed(2) + '×');
     for (let i = 0; i < 6; i++) { const el = $('g' + i), out = $('g' + i + 'v');
       const set = () => { prm.gain[i] = parseFloat(el.value); out.textContent = prm.gain[i].toFixed(2) + '×'; };
@@ -947,6 +1012,7 @@ async function loadDemo() {
 function start() {
   $('status').textContent = '';
   reseedAll(); feat.resetStats(); feat.bMin = 1; feat.bMax = 0; feat.brightMed = 0.3;
+  audio.kickNode?.port.postMessage('reset'); feat.kickQ.length = 0;
   audio.play(0); ui.sync();
 }
 async function togglePlay() {
@@ -1014,6 +1080,6 @@ window.__viz = { feat, sim, fluid, audio, prm, loadDemo, MAP, offline, guard, CO
     await audio.init(); const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
     const buf = await audio.ctx.decodeAudioData(bin.buffer);
     reseedAll(); feat.resetStats();
-    offline.buf = buf; offline.t = 0; offline.on = true; return buf.duration;
+    offline.buf = buf; offline.t = 0; offline.det = null; offline.on = true; return buf.duration;
   }, get cpu() { return cpuMs; } };
 }

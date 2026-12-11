@@ -131,8 +131,8 @@ body:not([data-kin=gs]) .kgs{display:none}
     <div class="sec opt closed" data-sec="waves">
       <div class="sec-h"><input type="checkbox" id="waves" aria-label="Kick shockwaves"><button class="sec-t" aria-expanded="false"><span>Kick shockwaves</span><span class="car" aria-hidden="true">▾</span></button></div>
       <div class="sec-body">
-        <label class="chk"><input type="checkbox" id="showWaves" checked> Show wavefronts</label>
-        <div class="row"><label for="beta">Wave → reaction</label><input type="range" id="beta" min="0" max="3" step="0.05" value="1"><output id="betav"></output></div>
+        <label class="chk"><input type="checkbox" id="showWaves"> Show wavefronts</label>
+        <div class="row"><label for="beta">Wave → reaction</label><input type="range" id="beta" min="0" max="3600" step="30" value="600"><output id="betav"></output></div>
         <div class="row"><label for="alphaMax">Refraction α max</label><input type="range" id="alphaMax" min="0" max="4" step="0.05" value="2.5"><output id="alphaMaxv"></output></div>
         <div class="row"><label for="wspeed">Wave speed</label><input type="range" id="wspeed" min="0.3" max="3" step="0.05" value="0.8"><output id="wspeedv"></output></div>
         <div class="ro"><div>kick sub+bass<b id="kS">–</b></div><div>kick distortion D<b id="kD">–</b></div><div>kick decay<b id="kT">–</b></div><div>α now<b id="kA">–</b></div></div>
@@ -223,7 +223,38 @@ body:not([data-kin=gs]) .kgs{display:none}
       </div>
     </div>
   </section>
-  <div class="acts2"><button id="reseed">Reseed</button><button id="hide">Hide panels</button><button id="infoBtn" aria-haspopup="dialog">Info</button></div>
+  <section class="blk sec closed" data-sec="presets">
+    <h2 class="sec-h"><button class="sec-t" aria-expanded="false"><span>Presets</span><span class="car" aria-hidden="true">▾</span></button></h2>
+    <div class="sec-body">
+      <div class="chips" id="midiPresets"></div>
+      <div class="chips"><button id="presetSave">Save current settings…</button></div>
+      <p class="sub2" id="presetHint">Click a slot to recall it. Green = saved.</p>
+    </div>
+  </section>
+  <section class="blk sec closed" data-sec="midi">
+    <h2 class="sec-h"><button class="sec-t" aria-expanded="false"><span>MIDI controller</span><span class="car" aria-hidden="true">▾</span></button></h2>
+    <div class="sec-body">
+      <div class="chips"><button id="midiConnect">Connect</button><button id="midiSetup">Guided setup</button><button id="midiLearn">Learn</button></div>
+      <p class="sub2" id="midiStatus">Not connected.</p>
+      <div id="midiWiz" hidden><p id="midiWizStep"></p><p class="sub2" id="midiWizHint"></p>
+        <div class="chips"><button id="midiWizBack">Back</button><button id="midiWizSkip">Skip</button><button id="midiWizPads" hidden>No more pads</button><button id="midiWizCancel">Cancel</button></div></div>
+      <pre id="midiLog" aria-label="Last MIDI messages"></pre>
+      <div id="midiDecks"></div>
+      <div class="row"><label for="drive">Drive</label><input type="range" id="drive" min="0" max="1" step="0.01" value="0"><output id="drivev"></output></div>
+      <div class="row"><label for="swirl">Jog swirl</label><input type="range" id="swirl" min="0" max="3" step="0.05" value="1"><output id="swirlv"></output></div>
+      <label class="chk"><input type="checkbox" id="midiPickup" checked> Knob pickup (soft takeover)</label>
+      <p class="sub2" style="margin-top:8px">Extra bindings (Learn)</p>
+      <div class="row"><label for="midiZoneSel">Learn into</label><select id="midiZoneSel" style="grid-column:span 2"><option value="auto">Deck by MIDI channel</option><option>Deck A</option><option>Deck B</option><option>Mixer</option></select></div>
+      <div class="row"><label for="midiPages">Pages</label><input type="text" id="midiPages" spellcheck="false" style="grid-column:span 2"></div>
+      <div id="midiZones"></div>
+      <p class="sub2">Jog, pad and page targets</p>
+      <div class="chips" id="midiTargets"></div>
+      <div id="midiList"></div>
+      <div class="chips"><button id="midiExport">Export</button><button id="midiImport">Import</button><button id="midiClear">Clear all</button></div>
+      <input type="file" id="midiFile" accept=".json,application/json" hidden>
+    </div>
+  </section>
+  <div class="acts2"><button id="reseed">Reseed</button><button id="hide">Hide panels</button><button id="vjBtn" title="V">VJ mode</button><button id="infoBtn" aria-haspopup="dialog">Info</button></div>
 </aside>
 
 <style>
@@ -242,7 +273,7 @@ body:not([data-kin=gs]) .kgs{display:none}
   <div class="card">
     <button id="infoClose" aria-label="Close">Close</button>
     <h2 id="infoTitle">What the controls do</h2>
-    <p>Space play/pause · H hide panels · R reseed · Esc closes this · drop an audio file anywhere.</p>
+    <p>Space play/pause · H hide panels · V VJ mode · R reseed · Esc closes this · drop an audio file anywhere.</p>
     <div class="gsonly">
     <h3>Stirred reaction–diffusion</h3>
     <p>The music forces a 2D fluid band by band: bass drives large eddies, treble small ones. The fluid carries two reacting chemicals that keep forming spots, stripes, waves or spirals as they are stretched.</p>
@@ -301,6 +332,8 @@ body:not([data-kin=gs]) .kgs{display:none}
       <dt>Show, Colors, Zoom</dt><dd>Density alone or with the potential; the colormap (Shifting hues follows the music, the rest are fixed); tiles on screen.</dd>
     </dl>
     </div>
+    <h3>Presets</h3>
+    <p>16 slots that keep the current settings: flow, reaction, pulses, shockwaves, band gains and gates, fill limiter, onset seeds, jog swirl and the aggregation parameters; (F, k), the ω swing and music/manual only under the same kinetics. Mode, kinetics and the view (show, colors, zoom) are left alone. “Save current settings…”, then click a slot (Esc cancels); Shift+click a slot saves directly. Clicking a saved slot glides to it in 0.5 s. A MIDI controller's pads are the same slots (tap recalls, hold 1 s saves). They are kept in this browser and go with the MIDI Export / Import.</p>
   </div>
 </div>
 
@@ -379,6 +412,65 @@ body[data-theme=studio] .seg button[aria-checked=true]{background:#ff8f3f;color:
 body[data-theme=studio] .chips button{border-radius:3px}
 
 </style>
+<style>
+/* MIDI controller section and learn mode (src/midiui.js) */
+#midiPages{background:#151618;border:1px solid #393b40;border-radius:2px;color:inherit;font:inherit;padding:3px 5px;min-width:0}
+#midiLog{font:11px/1.35 ui-monospace,Consolas,monospace;color:var(--dim);margin:4px 0;white-space:pre;overflow:hidden;min-height:1.35em}#midiLog:empty::before{content:"MIDI monitor: messages show here"}
+#midiWiz{background:#151618;border:1px solid #ff8f3f;border-radius:3px;padding:6px 8px;margin:6px 0}#midiWizStep{margin:0 0 4px;font-weight:600;color:#ffd2b0}#midiWizHint{margin:0 0 6px}
+.mz{margin:4px 0}.mz>span{font-size:11.5px;color:var(--dim)}.mz .chips{margin-top:2px}
+#midiTargets button,.mz button{font-size:11.5px;padding:3px 7px}
+.mb{display:grid;grid-template-columns:1fr auto auto;gap:4px;align-items:center;font-size:11.5px;padding:3px 0;border-bottom:1px solid var(--line)}
+.mb .mbw{color:var(--dim)}.mb b{color:var(--ink);font-weight:600}
+.mb button{font-size:11px;padding:2px 6px}
+body.midilearn #panel :is(input,select,button)[id]:not([id^=midi]):not([type=file]),body.midilearn #bar :is(input,button)[id]:not([type=file]),body.midilearn [data-mt]{outline:1px dashed rgba(255,143,63,.55);outline-offset:1px;cursor:crosshair}
+body.midilearn .mbound{outline:1px solid #5bd16d!important}
+body.midilearn .mlsel{outline:2px solid #ff8f3f!important;outline-offset:2px}
+#midiDecks .md{display:grid;grid-template-columns:52px 150px 1fr;gap:6px;align-items:center;font-size:11.5px;margin:2px 0}#midiDecks .seg{margin:0}#midiDecks .seg button{min-height:24px;padding:2px 6px;font-size:11.5px}#midiDecks b{color:#ffd2b0;font-weight:600}
+#midiPresets{display:grid;grid-template-columns:repeat(8,1fr);gap:3px}#midiPresets button{font-size:11px;padding:3px 0;min-width:0}#midiPresets .full{border-color:#5bd16d;color:var(--ink)}#midiPresets .xf{background:#3a2a1c;border-color:#ff8f3f}#midiPresets.arm button{border-style:dashed;border-color:#ff8f3f}#presetSave[aria-pressed=true]{background:#3a2a1c;border-color:#ff8f3f;color:#ffd2b0}
+#midiHud{position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:12;background:rgba(20,21,23,.92);border:1px solid #ff8f3f;color:#ffd2b0;padding:6px 14px;border-radius:3px;font:600 13px Inter,sans-serif;pointer-events:none}
+</style>
+<style id="vjcss">
+#vj{position:fixed;left:12px;top:12px;z-index:11;width:310px;box-sizing:border-box;background:rgba(24,25,28,.9);border:1px solid #33353a;border-radius:3px;color:#e7e8ea;font:12px/1.4 Inter,system-ui,sans-serif;padding:8px 10px;user-select:none;font-variant-numeric:tabular-nums}
+#vj[hidden]{display:none}
+#vj .vj-h{display:flex;gap:5px;align-items:center;margin-bottom:6px}
+#vj .vj-h b{color:#ff8f3f;letter-spacing:.08em;font-size:11px}
+#vj .vj-h span{flex:1;min-width:0;color:#9a9ea5;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:11px}
+#vj button{font:inherit;font-size:11px;line-height:16px;height:20px;min-height:0;min-width:0;white-space:nowrap;background:#2a2c30;color:#e7e8ea;border:1px solid #44474d;border-radius:2px;padding:1px 6px;cursor:pointer}
+#vj button:hover{border-color:#ff8f3f}#vj button[aria-pressed=true]{color:#ffb27a;border-color:#7a5233}
+#vj .ln{display:flex;gap:6px;align-items:center;white-space:nowrap;overflow:hidden;min-height:18px}
+#vj .ln .tr{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+#vj .dim{color:#9a9ea5}
+#vj .dot{width:8px;height:8px;border-radius:50%;background:#ff8f3f;flex:none}
+#vj .dk{border-top:1px solid #33353a;margin-top:6px;padding-top:6px}
+#vj .dh{display:flex;justify-content:space-between;align-items:center;font-weight:600;margin-bottom:3px}
+#vj .dh em{font-style:normal;color:#ff8f3f;margin-left:4px}
+#vj .pg i{display:inline-block;width:6px;height:6px;border-radius:50%;background:#44474d;margin-left:3px}#vj .pg i.on{background:#ff8f3f}
+#vj .hold{background:#3a2a1c;color:#ffd2b0;padding:1px 5px;margin-bottom:3px;border-radius:2px}
+#vj .k{display:grid;grid-template-columns:34px 96px 64px 1fr;gap:6px;align-items:center;min-height:18px}
+#vj .k .s{color:#9a9ea5;font-size:10px;letter-spacing:.04em}
+#vj .k .n,#vj .k .v{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}#vj .k .v{text-align:right;color:#cfd2d6}
+#vj .k.off .n{color:#6d7077}
+#vj .bar{position:relative;height:6px;background:#131416;border-radius:1px;box-shadow:inset 0 0 0 1px #0b0b0c}
+#vj .bar i{position:absolute;left:0;top:0;bottom:0;background:#ff8f3f}
+#vj .bar u{position:absolute;top:-3px;bottom:-3px;width:2px;margin-left:-1px;background:#fff}
+#vj .k.wait .n,#vj .k.wait .s{color:#ffb27a}#vj .k.wait .bar i{background:#7a5233}
+#vj .tg{display:flex;gap:3px;flex-wrap:wrap;margin-top:4px}
+#vj .tg span{padding:0 5px;border:1px solid #44474d;border-radius:2px;color:#9a9ea5;font-size:11px;line-height:17px}
+#vj .tg span.on{background:#ff8f3f;color:#1a0f06;border-color:#ff8f3f}#vj .tg span.held{box-shadow:0 0 0 2px #fff}#vj .tg span.off{opacity:.45}
+#vj .pads{display:grid;grid-template-columns:repeat(8,1fr);gap:3px;margin-top:4px}
+#vj .pads span{text-align:center;border:1px solid #3a3c41;border-radius:2px;font-size:11px;color:#6d7077;line-height:17px}
+#vj .pads span.full{background:#2f4a33;color:#cfe8d2;border-color:#3f6b45}#vj .pads span.cur{box-shadow:inset 0 0 0 2px #ff8f3f;color:#fff}
+#vj .xf{display:grid;grid-template-columns:22px 1fr 22px;gap:6px;align-items:center;border-top:1px solid #33353a;margin-top:6px;padding-top:6px;text-align:center}
+#vj .xf u{background:#ff8f3f;width:4px;margin-left:-2px}
+#vjToast{min-height:0;max-height:0;overflow:hidden;color:#ffd2b0;transition:max-height .2s}#vjToast.on{max-height:40px;margin-top:6px}
+#vj .b{cursor:pointer}#vj .bar[data-a]{cursor:ew-resize;touch-action:none}#vj .bar[data-a]::before{content:"";position:absolute;left:0;right:0;top:-6px;bottom:-6px}
+#vj .tg span.b:hover,#vj .pads span.b:hover{border-color:#ff8f3f}#vj .dh .b:hover,#vj .pl:hover{color:#ffb27a}#vj .pg i.b:hover{background:#ffb27a}
+#vj .pg i{width:8px;height:8px}#vj .pads.arm span{border-style:dashed;border-color:#ff8f3f}#vj .tg .hint{border:0;color:#ffb27a;padding:0}
+body.vj #panel,body.vj #bar,body.vj #midiHud{display:none}
+body.vj.bare #vj{display:none}body.vj.bare::after{content:none}
+</style>
+<div id="vj" hidden><div class="vj-h"><b>VJ</b><span id="vjTop"></span><button id="vjPop" title="Move this panel into its own window">Pop out</button><button id="vjPads" title="Show or hide the preset pads">Pads</button><button id="vjExit" title="Leave VJ mode (V)">Exit</button></div><div id="vjBody"></div><div id="vjToast" role="status"></div></div>
+<div id="midiHud" hidden></div>
 <div id="nogl" hidden>This visualizer needs WebGL 2 with floating-point render targets, which this browser does not provide. Try a recent desktop Chrome, Firefox or Safari.</div>
 
 <script>

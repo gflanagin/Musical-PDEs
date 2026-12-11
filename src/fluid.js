@@ -138,6 +138,20 @@ class SpectralFluid {
     for (const m of this.bands[b].modes) m.phase = this.rng() * 2 * Math.PI;
   }
 
+  // add a Gaussian vortex (minus its mean, since ω̂(0) = 0 on the torus) centred at (x0, y0) ∈ [0, 2π)²:
+  // Δω = wpk · exp(−|x − x0|² / 2σ²) − mean, peak wpk (> 0 = counter-clockwise). Used by the MIDI jog wheels.
+  // Forward FFT is unnormalised: ω̂(k) += wpk·2πσ²·n²/(4π²) · exp(−σ²|k|²/2 − i k·x0), dealiased modes only.
+  addVortex(x0, y0, wpk, sigma) {
+    const n = this.n, N2 = n * n, { kx, ky, k2, mask, wr, wi } = this;
+    const amp = wpk * sigma * sigma * N2 / (2 * Math.PI), s2 = 0.5 * sigma * sigma;
+    for (let i = 1; i < N2; i++) {
+      if (!mask[i]) continue;
+      const a = amp * Math.exp(-s2 * k2[i]), ph = -(kx[i] * x0 + ky[i] * y0);
+      wr[i] += a * Math.cos(ph); wi[i] += a * Math.sin(ph);
+    }
+    this.umax = (this.umax || 0) + 0.64 * Math.abs(wpk) * sigma;   // peak swirl speed ≈ 0.64 wpk σ: keeps the next CFL estimate honest
+  }
+
   // amps[b] in [0, ~1]; gain scales overall forcing
   step(dt, amps, gain) {
     const n = this.n, N2 = n * n;
