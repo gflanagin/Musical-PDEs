@@ -125,17 +125,28 @@ body:not([data-kin=gs]) .kgs{display:none}
     <div class="sec opt closed" data-sec="pulse">
       <div class="sec-h"><input type="checkbox" id="pulse" checked aria-label="Reaction pulse"><button class="sec-t" aria-expanded="false"><span>Reaction pulse</span><span class="car" aria-hidden="true">▾</span></button></div>
       <div class="sec-body">
-        <div class="row"><label for="rHi">Kick reaction</label><input type="range" id="rHi" min="300" max="2400" step="30" value="600"><output id="rHiv"></output></div>
+        <div class="row"><label for="rHi">Kick reaction</label><input type="range" id="rHi" min="0" max="2400" step="30" value="600"><output id="rHiv"></output></div>
       </div>
     </div>
     <div class="sec opt closed" data-sec="waves">
       <div class="sec-h"><input type="checkbox" id="waves" aria-label="Kick shockwaves"><button class="sec-t" aria-expanded="false"><span>Kick shockwaves</span><span class="car" aria-hidden="true">▾</span></button></div>
       <div class="sec-body">
-        <label class="chk"><input type="checkbox" id="showWaves"> Show wavefronts</label>
-        <div class="row"><label for="beta">Wave → reaction</label><input type="range" id="beta" min="0" max="3600" step="30" value="600"><output id="betav"></output></div>
-        <div class="row"><label for="alphaMax">Refraction α max</label><input type="range" id="alphaMax" min="0" max="4" step="0.05" value="2.5"><output id="alphaMaxv"></output></div>
+        <div class="row"><label for="wfill">Wave erase ↔ fill</label><input type="range" id="wfill" min="-30" max="30" step="0.5" value="12"><output id="wfillv"></output></div>
+        <label class="chk"><input type="checkbox" id="wrip"> Ripples (crests fill, troughs erase)</label>
+        <div class="row"><label for="wpush">Wave push</label><input type="range" id="wpush" min="0" max="600" step="10" value="120"><output id="wpushv"></output></div>
+        <div class="row"><label for="beta">Reaction change</label><input type="range" id="beta" min="-2400" max="3600" step="30" value="600"><output id="betav"></output></div>
+        <div class="chips"><button id="betaIdle" title="Set the reaction change to the idle rate, keeping its sign">Reaction change = idle</button></div>
+        <div class="row"><label for="alphaMax">Refraction α max</label><input type="range" id="alphaMax" min="0" max="4" step="0.05" value="1.5"><output id="alphaMaxv"></output></div>
         <div class="row"><label for="wspeed">Wave speed</label><input type="range" id="wspeed" min="0.3" max="3" step="0.05" value="0.8"><output id="wspeedv"></output></div>
+        <label class="chk"><input type="checkbox" id="showWaves"> Show wavefronts</label>
         <div class="ro"><div>kick sub+bass<b id="kS">–</b></div><div>kick distortion D<b id="kD">–</b></div><div>kick decay<b id="kT">–</b></div><div>α now<b id="kA">–</b></div></div>
+      </div>
+    </div>
+    <div class="sec opt closed" data-sec="pfix">
+      <div class="sec-h"><input type="checkbox" id="pfix" aria-label="Fixed pulse length"><button class="sec-t" aria-expanded="false"><span>Fixed pulse length</span><span class="car" aria-hidden="true">▾</span></button></div>
+      <div class="sec-body">
+        <div class="row"><label for="ptau">Pulse length</label><input type="range" id="ptau" min="0.04" max="0.6" step="0.01" value="0.15"><output id="ptauv"></output></div>
+        <div class="ro"><div>kick spacing<b id="kI">–</b></div><div>pulse length now<b id="kP">–</b></div></div>
       </div>
     </div>
     <div class="sec opt closed" data-sec="btop">
@@ -179,6 +190,14 @@ body:not([data-kin=gs]) .kgs{display:none}
       <div class="row"><label for="mon">Threshold</label><input type="range" id="mon" min="0.2" max="0.8" step="0.05" value="0.5"><output id="monv"></output></div>
       <div class="row"><label for="meps">Pull</label><input type="range" id="meps" min="0.2" max="2" step="0.05" value="0.5"><output id="mepsv"></output></div>
     <label class="chk"><input type="checkbox" id="mpulse" checked> Kick pulse</label>
+    <div class="sec opt closed" data-sec="mwaves">
+      <div class="sec-h"><input type="checkbox" id="mwaves" aria-label="Kick shockwaves"><button class="sec-t" aria-expanded="false"><span>Kick shockwaves</span><span class="car" aria-hidden="true">▾</span></button></div>
+      <div class="sec-body">
+        <div class="row"><label for="mwpush">Wave push</label><input type="range" id="mwpush" min="0" max="600" step="10" value="120"><output id="mwpushv"></output></div>
+        <div class="row"><label for="mwspeed">Wave speed</label><input type="range" id="mwspeed" min="0.3" max="3" step="0.05" value="0.8"><output id="mwspeedv"></output></div>
+        <label class="chk"><input type="checkbox" id="mwshow"> Show wavefronts</label>
+      </div>
+    </div>
     <div class="sec opt closed" data-sec="mcap">
       <div class="sec-h"><input type="checkbox" id="mcap" aria-label="Peak cap"><button class="sec-t" aria-expanded="false"><span>Peak cap</span><span class="car" aria-hidden="true">▾</span></button></div>
       <div class="sec-body">
@@ -291,12 +310,16 @@ body:not([data-kin=gs]) .kgs{display:none}
       <dt>Flow speed</dt><dd>How much fluid time passes per second.</dd>
       <dt>Idle reaction</dt><dd>Reaction steps per second between kicks. Low rate + strong stirring gives a marbled look; high rate gives crisp separate blobs.</dd>
       <dt>Flow pulse</dt><dd>Kicks push stir gain and flow speed toward the kick values, then relax with the kick's decay.</dd>
-      <dt>Reaction pulse</dt><dd>Kicks push the reaction rate toward the kick rate, then relax with the kick's decay.</dd>
+      <dt>Reaction pulse</dt><dd>Kicks push the reaction rate toward the kick rate, then relax with the kick's decay. A kick rate below the idle rate makes kicks slow the reaction down (0 freezes it).</dd>
+      <dt>Fixed pulse length</dt><dd>Off (auto): the pulses relax with the kick's decay, but never longer than a third of the time between kicks, so fast kicks stay separate pulses. On: every pulse relaxes over the length you set. Also sets how fast shockwaves die out.</dd>
     </dl>
     <h3>Kick shockwaves</h3>
     <dl>
       <dt>Kick shockwaves</dt><dd>Each kick launches a damped wave from a random point. The pattern and the eddies bend it.</dd>
-      <dt>Wave → reaction</dt><dd>How much the wave speeds up the reaction where it passes.</dd>
+      <dt>Wave erase ↔ fill</dt><dd>Where the wave passes, the pattern is erased (left of center, −) or filled in (right, +), then grows back. Center = off.</dd>
+      <dt>Ripples</dt><dd>Uses the wave's sign instead of its strength: crests fill and troughs erase (flipped left of center), printing the ring's ripples into the pattern as bands.</dd>
+      <dt>Wave push</dt><dd>The wave shoves the pattern back and forth as it passes, like a pressure wave. In cells per second at a full-strength crest.</dd>
+      <dt>Reaction change</dt><dd>How much the wave changes the reaction rate where it passes, in steps/s at a full crest. Positive speeds it up; negative slows it down, and at minus the current rate it stops the reaction under the crest. <b>Reaction change = idle</b> sets it to the idle rate, keeping its sign: + doubles the idle rate at a crest, − freezes it.</dd>
       <dt>Refraction α max</dt><dd>How strongly the pattern and eddies slow or speed the wave, scaled by how distorted the kick is.</dd>
       <dt>Wave speed</dt><dd>In screens per second.</dd>
     </dl>
@@ -326,6 +349,7 @@ body:not([data-kin=gs]) .kgs{display:none}
       <dt>Threshold</dt><dd>Band level at which that band starts forming clusters.</dd>
       <dt>Pull</dt><dd>How strongly a loud band pulls the density together above the threshold.</dd>
       <dt>Kick pulse</dt><dd>Kicks speed the dynamics up 1.5×.</dd>
+      <dt>Kick shockwaves</dt><dd>Each kick sends a ring out from a random point, as in the stirred mode. <b>Wave push</b> shoves the crowd along with the ring (screen/512 per second at a full-strength crest); the clusters regroup afterwards. Mass is conserved exactly. Ring damping follows the kick spacing and the pulse length settings of the stirred mode.</dd>
       <dt>Only the strongest bands</dt><dd>Only the N loudest bands form clusters; the others stay just below threshold. Lit meters are the bands forming clusters.</dd>
       <dt>Peak cap</dt><dd>Extra crowding cost above the mean density, so clusters inside clusters can't pile up into spikes.</dd>
       <dt>Stretch, Angle</dt><dd>Distances along the angle count stretch× longer, so clusters come out that much narrower in that direction.</dd>

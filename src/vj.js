@@ -19,14 +19,14 @@ const vj = (() => {
   const NAME = { stir: 'Stir gain', flow: 'Flow speed', rLo: 'Idle reaction', mtau: 'Speed', mon: 'Threshold', meps: 'Pull',
     zoom: 'Zoom', mzoom: 'Zoom', 'cmap-sel': 'Colors', 'mcmap-sel': 'Colors', 'view-sel': 'Show', mview: 'Show',
     kap: 'k swing by ω', swirl: 'Jog swirl', drive: 'Drive', stirHi: 'Kick stir', flowHi: 'Kick flow', rHi: 'Kick reaction',
-    beta: 'Wave → reaction', alphaMax: 'α max', wspeed: 'Wave speed', btopk: 'Bands at once', mlam2: 'Cap strength', mtopk: 'Bands at once',
+    beta: 'Reaction change', wfill: 'Erase ↔ fill', wpush: 'Wave push', ptau: 'Pulse length', alphaMax: 'α max', wspeed: 'Wave speed', btopk: 'Bands at once', mlam2: 'Cap strength', mtopk: 'Bands at once', mwpush: 'Wave push', mwspeed: 'Wave speed',
     'pair:0': 'Sub + bass', 'pair:1': 'Low-mid + mid', 'pair:2': 'Pres. + air' };
   BAND_NAMES.forEach((n, i) => (NAME['g' + i] = n[0].toUpperCase() + n.slice(1)));
   const TOG = { flowPulse: 'Flow pulse', pulse: 'React. pulse', waves: 'Shockwaves', guard: 'Fill limiter', btop: 'Top bands',
-    mpulse: 'Kick pulse', mcap: 'Peak cap', mcomp: 'Top bands', showWaves: 'Wavefronts', splats: 'Onset seeds',
+    mpulse: 'Kick pulse', mwaves: 'Shockwaves', mcap: 'Peak cap', mcomp: 'Top bands', showWaves: 'Wavefronts', splats: 'Onset seeds',
     fkToggle: 'F, k by music', reseed: 'Reseed', 'cmap-sel': 'Next colors' };
   const MAIN = { gs: ['stir', 'flow', 'rLo'], mfg: ['mtau', 'mon', 'meps'] };
-  const TOGS = { gs: ['flowPulse', 'pulse', 'waves', 'guard', 'btop'], mfg: ['mpulse', 'mcap', 'mcomp'] };
+  const TOGS = { gs: ['flowPulse', 'pulse', 'waves', 'guard', 'btop'], mfg: ['mpulse', 'mwaves', 'mcap', 'mcomp'] };
 
   function val(t) {
     if (t.startsWith('pair:')) { const i = +t[5]; return prm.gain[2 * i].toFixed(2) + ' · ' + prm.gain[2 * i + 1].toFixed(2); }

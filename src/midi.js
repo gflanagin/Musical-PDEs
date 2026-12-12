@@ -195,7 +195,7 @@ const PERF = {
   // toggle buttons 1–5: tap = on/off; hold + turn the EQ knobs = tune that option
   TOG: [
     { gs: 'flowPulse', tune: { hi: 'stirHi', mid: 'flowHi' }, mfg: 'mpulse' },
-    { gs: 'pulse', tune: { hi: 'rHi' } },
+    { gs: 'pulse', tune: { hi: 'rHi' }, mfg: 'mwaves', mtune: { hi: 'mwpush', lo: 'mwspeed' } },
     { gs: 'waves', tune: { hi: 'beta', mid: 'alphaMax', lo: 'wspeed' }, mfg: 'mcap', mtune: { hi: 'mlam2' } },
     { gs: 'guard' },
     { gs: 'btop', tune: { hi: 'btopk' }, mfg: 'mcomp', mtune: { hi: 'mtopk' } },

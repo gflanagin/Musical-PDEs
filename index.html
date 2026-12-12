@@ -125,17 +125,28 @@ body:not([data-kin=gs]) .kgs{display:none}
     <div class="sec opt closed" data-sec="pulse">
       <div class="sec-h"><input type="checkbox" id="pulse" checked aria-label="Reaction pulse"><button class="sec-t" aria-expanded="false"><span>Reaction pulse</span><span class="car" aria-hidden="true">▾</span></button></div>
       <div class="sec-body">
-        <div class="row"><label for="rHi">Kick reaction</label><input type="range" id="rHi" min="300" max="2400" step="30" value="600"><output id="rHiv"></output></div>
+        <div class="row"><label for="rHi">Kick reaction</label><input type="range" id="rHi" min="0" max="2400" step="30" value="600"><output id="rHiv"></output></div>
       </div>
     </div>
     <div class="sec opt closed" data-sec="waves">
       <div class="sec-h"><input type="checkbox" id="waves" aria-label="Kick shockwaves"><button class="sec-t" aria-expanded="false"><span>Kick shockwaves</span><span class="car" aria-hidden="true">▾</span></button></div>
       <div class="sec-body">
-        <label class="chk"><input type="checkbox" id="showWaves"> Show wavefronts</label>
-        <div class="row"><label for="beta">Wave → reaction</label><input type="range" id="beta" min="0" max="3600" step="30" value="600"><output id="betav"></output></div>
-        <div class="row"><label for="alphaMax">Refraction α max</label><input type="range" id="alphaMax" min="0" max="4" step="0.05" value="2.5"><output id="alphaMaxv"></output></div>
+        <div class="row"><label for="wfill">Wave erase ↔ fill</label><input type="range" id="wfill" min="-30" max="30" step="0.5" value="12"><output id="wfillv"></output></div>
+        <label class="chk"><input type="checkbox" id="wrip"> Ripples (crests fill, troughs erase)</label>
+        <div class="row"><label for="wpush">Wave push</label><input type="range" id="wpush" min="0" max="600" step="10" value="120"><output id="wpushv"></output></div>
+        <div class="row"><label for="beta">Reaction change</label><input type="range" id="beta" min="-2400" max="3600" step="30" value="600"><output id="betav"></output></div>
+        <div class="chips"><button id="betaIdle" title="Set the reaction change to the idle rate, keeping its sign">Reaction change = idle</button></div>
+        <div class="row"><label for="alphaMax">Refraction α max</label><input type="range" id="alphaMax" min="0" max="4" step="0.05" value="1.5"><output id="alphaMaxv"></output></div>
         <div class="row"><label for="wspeed">Wave speed</label><input type="range" id="wspeed" min="0.3" max="3" step="0.05" value="0.8"><output id="wspeedv"></output></div>
+        <label class="chk"><input type="checkbox" id="showWaves"> Show wavefronts</label>
         <div class="ro"><div>kick sub+bass<b id="kS">–</b></div><div>kick distortion D<b id="kD">–</b></div><div>kick decay<b id="kT">–</b></div><div>α now<b id="kA">–</b></div></div>
+      </div>
+    </div>
+    <div class="sec opt closed" data-sec="pfix">
+      <div class="sec-h"><input type="checkbox" id="pfix" aria-label="Fixed pulse length"><button class="sec-t" aria-expanded="false"><span>Fixed pulse length</span><span class="car" aria-hidden="true">▾</span></button></div>
+      <div class="sec-body">
+        <div class="row"><label for="ptau">Pulse length</label><input type="range" id="ptau" min="0.04" max="0.6" step="0.01" value="0.15"><output id="ptauv"></output></div>
+        <div class="ro"><div>kick spacing<b id="kI">–</b></div><div>pulse length now<b id="kP">–</b></div></div>
       </div>
     </div>
     <div class="sec opt closed" data-sec="btop">
@@ -179,6 +190,14 @@ body:not([data-kin=gs]) .kgs{display:none}
       <div class="row"><label for="mon">Threshold</label><input type="range" id="mon" min="0.2" max="0.8" step="0.05" value="0.5"><output id="monv"></output></div>
       <div class="row"><label for="meps">Pull</label><input type="range" id="meps" min="0.2" max="2" step="0.05" value="0.5"><output id="mepsv"></output></div>
     <label class="chk"><input type="checkbox" id="mpulse" checked> Kick pulse</label>
+    <div class="sec opt closed" data-sec="mwaves">
+      <div class="sec-h"><input type="checkbox" id="mwaves" aria-label="Kick shockwaves"><button class="sec-t" aria-expanded="false"><span>Kick shockwaves</span><span class="car" aria-hidden="true">▾</span></button></div>
+      <div class="sec-body">
+        <div class="row"><label for="mwpush">Wave push</label><input type="range" id="mwpush" min="0" max="600" step="10" value="120"><output id="mwpushv"></output></div>
+        <div class="row"><label for="mwspeed">Wave speed</label><input type="range" id="mwspeed" min="0.3" max="3" step="0.05" value="0.8"><output id="mwspeedv"></output></div>
+        <label class="chk"><input type="checkbox" id="mwshow"> Show wavefronts</label>
+      </div>
+    </div>
     <div class="sec opt closed" data-sec="mcap">
       <div class="sec-h"><input type="checkbox" id="mcap" aria-label="Peak cap"><button class="sec-t" aria-expanded="false"><span>Peak cap</span><span class="car" aria-hidden="true">▾</span></button></div>
       <div class="sec-body">
@@ -291,12 +310,16 @@ body:not([data-kin=gs]) .kgs{display:none}
       <dt>Flow speed</dt><dd>How much fluid time passes per second.</dd>
       <dt>Idle reaction</dt><dd>Reaction steps per second between kicks. Low rate + strong stirring gives a marbled look; high rate gives crisp separate blobs.</dd>
       <dt>Flow pulse</dt><dd>Kicks push stir gain and flow speed toward the kick values, then relax with the kick's decay.</dd>
-      <dt>Reaction pulse</dt><dd>Kicks push the reaction rate toward the kick rate, then relax with the kick's decay.</dd>
+      <dt>Reaction pulse</dt><dd>Kicks push the reaction rate toward the kick rate, then relax with the kick's decay. A kick rate below the idle rate makes kicks slow the reaction down (0 freezes it).</dd>
+      <dt>Fixed pulse length</dt><dd>Off (auto): the pulses relax with the kick's decay, but never longer than a third of the time between kicks, so fast kicks stay separate pulses. On: every pulse relaxes over the length you set. Also sets how fast shockwaves die out.</dd>
     </dl>
     <h3>Kick shockwaves</h3>
     <dl>
       <dt>Kick shockwaves</dt><dd>Each kick launches a damped wave from a random point. The pattern and the eddies bend it.</dd>
-      <dt>Wave → reaction</dt><dd>How much the wave speeds up the reaction where it passes.</dd>
+      <dt>Wave erase ↔ fill</dt><dd>Where the wave passes, the pattern is erased (left of center, −) or filled in (right, +), then grows back. Center = off.</dd>
+      <dt>Ripples</dt><dd>Uses the wave's sign instead of its strength: crests fill and troughs erase (flipped left of center), printing the ring's ripples into the pattern as bands.</dd>
+      <dt>Wave push</dt><dd>The wave shoves the pattern back and forth as it passes, like a pressure wave. In cells per second at a full-strength crest.</dd>
+      <dt>Reaction change</dt><dd>How much the wave changes the reaction rate where it passes, in steps/s at a full crest. Positive speeds it up; negative slows it down, and at minus the current rate it stops the reaction under the crest. <b>Reaction change = idle</b> sets it to the idle rate, keeping its sign: + doubles the idle rate at a crest, − freezes it.</dd>
       <dt>Refraction α max</dt><dd>How strongly the pattern and eddies slow or speed the wave, scaled by how distorted the kick is.</dd>
       <dt>Wave speed</dt><dd>In screens per second.</dd>
     </dl>
@@ -326,6 +349,7 @@ body:not([data-kin=gs]) .kgs{display:none}
       <dt>Threshold</dt><dd>Band level at which that band starts forming clusters.</dd>
       <dt>Pull</dt><dd>How strongly a loud band pulls the density together above the threshold.</dd>
       <dt>Kick pulse</dt><dd>Kicks speed the dynamics up 1.5×.</dd>
+      <dt>Kick shockwaves</dt><dd>Each kick sends a ring out from a random point, as in the stirred mode. <b>Wave push</b> shoves the crowd along with the ring (screen/512 per second at a full-strength crest); the clusters regroup afterwards. Mass is conserved exactly. Ring damping follows the kick spacing and the pulse length settings of the stirred mode.</dd>
       <dt>Only the strongest bands</dt><dd>Only the N loudest bands form clusters; the others stay just below threshold. Lit meters are the bands forming clusters.</dd>
       <dt>Peak cap</dt><dd>Extra crowding cost above the mean density, so clusters inside clusters can't pile up into spikes.</dd>
       <dt>Stretch, Angle</dt><dd>Distances along the angle count stretch× longer, so clusters come out that much narrower in that direction.</dd>
@@ -795,6 +819,7 @@ function gauss(rng) {
 //   lam2                peak cap: W += λ₂ ((m − 1)₊)², zero at linear order about m̄ = 1. It rides in the
 //                       imaginary part of the drift FFT (r + i q), so it costs no extra passes.
 //   topK                band competition: only the topK loudest bands may go above threshold
+// Kick shockwaves (main.js) add a push velocity u_w = κ∇φ to the drift flux: ∂t m = −∇·(m (u + u_w)).
 // ---------------------------------------------------------------------------
 
 const MFG = {
@@ -804,7 +829,7 @@ const MFG = {
   aOn: 0.5,                                      // envelope at which a band's well reaches threshold
                                                  // (band envelopes have a median ≈ 0.6–0.7 in practice)
   mob: [5, 2, 20],                               // M̂ = (ref / clip(|k|, lo, hi))²
-  cfl: 0.3, clampC: 0.5, growthCap: 0.2, maxSub: 16,
+  cfl: 0.3, clampC: 0.5, growthCap: 0.2, maxSub: 16, pushC: 0.2,
   opt: { stretch: 1, angle: 0, lam2: 0, topK: 6 },   // angle in radians
   get T() { return this.nu + this.lam; },
 };
@@ -932,14 +957,22 @@ function createMFGGPU(gl, h) {
     vec4 wb = vec4(cm(w, b.xy), cm(w, b.zw));
     o = r < uP ? a + wb : a - wb;
   }`;
-  // r = m + dt ∇·(m∇V), upwind flux; reads (m, V) from .ba
+  // r = m + dt ∇·(m∇V) − dt ∇·(m u_w), upwind flux; reads (m, V) from .ba.
+  // u_w = kick-shockwave push (main.js): face velocity uWk·Δφ along +∇φ, each face capped at uWcap and at a
+  // push CFL of MFG.pushC = 0.2 (four faces can never take more than 0.8 of a cell: strong crests saturate
+  // instead of emptying cells). It rides in the same flux, so mass stays exact.
   const FS_DRIFT = h.HEAD + `
-  uniform float uDt, uDx, uClamp, uLam2;
-  float flux(vec2 a, vec2 b, float cmax){ float u = clamp(-(b.y - a.y)/uDx, -cmax, cmax); return max(u > 0.0 ? a.x : b.x, 0.0)*u; }
+  uniform sampler2D uWave; uniform float uDt, uDx, uClamp, uLam2, uWk, uWcap, uPushC;
+  float ph(ivec2 q){ ivec2 n = NS(), m = textureSize(uWave, 0); q = (q%n + n)%n; return texelFetch(uWave, q*m/n, 0).x; }
+  float flux(vec2 a, vec2 b, float pa, float pb, float cmax){
+    float wc = min(uWcap, uPushC*uDx/uDt), uw = uWk == 0.0 ? 0.0 : clamp(uWk*(pb - pa), -wc, wc); if (isnan(uw) || isinf(uw)) uw = 0.0;
+    float u = clamp(-(b.y - a.y)/uDx + uw, -cmax, cmax); return max(u > 0.0 ? a.x : b.x, 0.0)*u; }
   void main(){
     ivec2 p = ivec2(gl_FragCoord.xy); float cmax = uClamp*uDx/uDt;
     vec2 c = F(p).zw, e = F(p+ivec2(1,0)).zw, w = F(p-ivec2(1,0)).zw, nn = F(p+ivec2(0,1)).zw, s = F(p-ivec2(0,1)).zw;
-    float div = flux(c, e, cmax) - flux(w, c, cmax) + flux(c, nn, cmax) - flux(s, c, cmax);
+    float pc = 0.0, pe = 0.0, pw = 0.0, pn = 0.0, ps = 0.0;
+    if (uWk != 0.0) { pc = ph(p); pe = ph(p+ivec2(1,0)); pw = ph(p-ivec2(1,0)); pn = ph(p+ivec2(0,1)); ps = ph(p-ivec2(0,1)); }
+    float div = flux(c, e, pc, pe, cmax) - flux(w, c, pw, pc, cmax) + flux(c, nn, pc, pn, cmax) - flux(s, c, ps, pc, cmax);
     float ex = max(c.x - 1.0, 0.0);
     o = vec4(c.x - uDt*div/uDx, uLam2*ex*ex, 0.0, 0.0);   // (r, q): q = peak-cap pressure, FFT'd with r
   }`;
@@ -965,7 +998,7 @@ function createMFGGPU(gl, h) {
       s.x = max(s.x, c.x); s.y = max(s.y, max(abs(vx - c.y), abs(vy - c.y))); s.z += c.x; s.w = min(s.w, c.x); }
     s.z /= 64.0; o = s; }`;
   const FS_DRAW = h.HEAD + `
-  uniform vec2 uRes; uniform float uZoom, uHue, uFlash, uMref; uniform int uView;
+  uniform sampler2D uWave; uniform vec2 uRes; uniform float uZoom, uHue, uFlash, uMref, uWaveVis, uE0; uniform int uView;
   float mAt(vec2 pc){ vec2 q = pc - 0.5, fl = floor(q), f = q - fl; ivec2 i = ivec2(fl);
     return mix(mix(F(i).z, F(i+ivec2(1,0)).z, f.x), mix(F(i+ivec2(0,1)).z, F(i+ivec2(1,1)).z, f.x), f.y); }
   float vAt(vec2 pc){ return F(ivec2(pc)).w; }
@@ -984,6 +1017,8 @@ function createMFGGPU(gl, h) {
     if (uView == 1) bg += 0.10*vec3(0.25,0.55,0.95)*(0.5 + 0.5*tanh(-vAt(pc)*4.0));
     vec3 crowd = cmap(clamp(c, 0.0, 1.0))*(0.35 + 0.85*dif) + 0.35*spec*clamp(c, 0.0, 1.0);
     vec3 col = mix(bg, crowd, smoothstep(0.08, 0.45, c));
+    if (uWaveVis > 0.0) { float ring = min(1.0, sqrt(max(texelFetch(uWave, ivec2(fract(uv)*vec2(textureSize(uWave,0))), 0).z, 0.0)/uE0));
+      if (!isnan(ring)) col += uWaveVis*0.28*vec3(0.55,0.85,1.0)*ring*ring; }
     if (any(isnan(col))) col = vec3(0.0);
     col *= 1.0 + uFlash*0.35;
     vec2 v = gl_FragCoord.xy/uRes - 0.5; col *= 1.0 - 0.35*dot(v,v);
@@ -1032,8 +1067,13 @@ function createMFGGPU(gl, h) {
     xc = 1 - xc;
     fft(X[xc], A, B, +1);
   }
+  // kick-shockwave push (set each frame by main.js): wave texture, face coefficient, face cap, full-crest speed
+  const push = { tex: null, k: 0, cap: 0, u: 0 };
+  function setPush(tex, k, cap, u) { const on = !!tex && k > 0 && Number.isFinite(k); push.tex = on ? tex : null; push.k = on ? k : 0; push.cap = on ? cap : 0; push.u = on ? u : 0; }
   function step(dt) {
-    run(P.drift, B, A, (u) => { gl.uniform1f(u.uDt, dt); gl.uniform1f(u.uDx, 2 * Math.PI / N); gl.uniform1f(u.uClamp, MFG.clampC); gl.uniform1f(u.uLam2, MFG.opt.lam2); });
+    run(P.drift, B, A, (u) => { gl.uniform1f(u.uDt, dt); gl.uniform1f(u.uDx, 2 * Math.PI / N); gl.uniform1f(u.uClamp, MFG.clampC); gl.uniform1f(u.uLam2, MFG.opt.lam2);
+      gl.uniform1f(u.uWk, push.k); gl.uniform1f(u.uWcap, push.cap); gl.uniform1f(u.uPushC, MFG.pushC);
+      if (push.tex) { gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, push.tex); gl.uniform1i(u.uWave, 2); } });
     fft(A, B, A, -1);
     solveAndInvert(dt);
     st.steps++; st.t += dt;
@@ -1077,6 +1117,9 @@ function createMFGGPU(gl, h) {
     let n = Math.ceil(T / cap - 1e-9);
     st.slow = n > MFG.maxSub ? T / (MFG.maxSub * cap) : 1;
     n = Math.min(n, MFG.maxSub);
+    // kick-shockwave push: extra substeps so a full crest moves ≤ pushC cells per substep, but only up to
+    // maxSub; the push never slows the dynamics (past that, crests saturate at pushC per substep)
+    if (push.u > 0) n = Math.max(n, Math.min(MFG.maxSub, Math.ceil(T * push.u / (MFG.pushC * 2 * Math.PI / N) - 1e-9)));
     const dt = Math.min(T / n, cap);
     for (let i = 0; i < n; i++) step(dt);
     st.dt = dt; st.n = n;
@@ -1088,6 +1131,8 @@ function createMFGGPU(gl, h) {
     gl.uniform2f(u.uRes, canvas.width, canvas.height); gl.uniform1f(u.uZoom, o.zoom); gl.uniform1f(u.uHue, o.hue);
     gl.uniform1f(u.uFlash, o.flash); gl.uniform1f(u.uMref, st.mref); gl.uniform1i(u.uView, o.view);
     if (o.cm && u.uCm) { gl.uniform3fv(u.uCm, o.cm.a); gl.uniform1i(u.uCmN, o.cm.n); }
+    gl.uniform1f(u.uWaveVis, o.wave ? 1 : 0); gl.uniform1f(u.uE0, o.e0 || 40);
+    if (o.wave) { gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, o.wave); gl.uniform1i(u.uWave, 2); }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, canvas.width, canvas.height);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
@@ -1098,7 +1143,7 @@ function createMFGGPU(gl, h) {
     return { m, V };
   }
   reseed();
-  return { st, step, advance, reseed, upload, draw, read, measure, N };
+  return { st, step, advance, reseed, upload, draw, read, measure, setPush, N };
 }
 
 
@@ -1548,7 +1593,7 @@ const PERF = {
   // toggle buttons 1–5: tap = on/off; hold + turn the EQ knobs = tune that option
   TOG: [
     { gs: 'flowPulse', tune: { hi: 'stirHi', mid: 'flowHi' }, mfg: 'mpulse' },
-    { gs: 'pulse', tune: { hi: 'rHi' } },
+    { gs: 'pulse', tune: { hi: 'rHi' }, mfg: 'mwaves', mtune: { hi: 'mwpush', lo: 'mwspeed' } },
     { gs: 'waves', tune: { hi: 'beta', mid: 'alphaMax', lo: 'wspeed' }, mfg: 'mcap', mtune: { hi: 'mlam2' } },
     { gs: 'guard' },
     { gs: 'btop', tune: { hi: 'btopk' }, mfg: 'mcomp', mtune: { hi: 'mtopk' } },
@@ -2149,20 +2194,35 @@ void main(){
   // other down, so different regions sit in different regimes and the pattern takes on the flow's structure
   float w = texture(uVel, gl_FragCoord.xy/vec2(NS()) + uVoff).z;
   float ql = uQ + uKap*tanh(w*uWs);
-  // local reaction clock: global beat-pulse level plus a boost wherever a shockwave carries energy
+  // local reaction clock: global beat-pulse level plus a boost (or a slow-down) wherever a shockwave carries energy
   float sl = uSg;
   if (uBeta > 0.0) {
     float e = texelFetch(uWave, p*textureSize(uWave,0)/NS(), 0).z;
     float boost = uBeta*min(1.0, sqrt(max(e, 0.0)/uE0));        // ∝ local wave amplitude, capped
-    if (!isnan(boost) && !isinf(boost)) sl = clamp(uSg + boost, 0.03, 1.0);
+    if (!isnan(boost) && !isinf(boost)) sl = clamp(uSg + boost, 0.0, 1.0);   // uBeta ≥ 0: uSg + uBeta = 1, never clipped; uBeta < 0 slows
   }
   vec2 n = c + sl*(DL(lap, uP, ql) + R(c, uP, ql));
   if (any(isnan(n)) || any(isinf(n))) n = uSS;
   o = vec4(clamp(n, uLo, uHi), 0.0, 1.0);
 }`;
+// wave push: the shockwave as a velocity potential, u_w = P·c0·∇φ/√(e0/2) (≈ P cells/s at a full-strength
+// crest, in chemistry cells), added to the backtrace; uPush = (P·Δt·c0/√(e0/2), 3·P·Δt): gain on ∇φ (φ per
+// wave cell) and the cap on the displacement (3 full-strength crests), 0 = off. φ is
+// interpolated bilinearly from the 256² wave lattice so the displacement has no 2×2 steps.
 const FS_ADV = HEAD + `
-uniform sampler2D uVel; uniform float uDisp, uVoff;
+uniform sampler2D uVel, uWave; uniform float uDisp, uVoff; uniform vec2 uPush;
 vec2 vel(vec2 pc){ return texture(uVel, pc/vec2(NS()) + uVoff).xy; }
+float phW(ivec2 q){ ivec2 n=textureSize(uWave,0); return texelFetch(uWave, (q%n+n)%n, 0).x; }
+float phB(vec2 x){ vec2 y = x - 0.5, f = fract(y); ivec2 i = ivec2(floor(y));
+  return mix(mix(phW(i), phW(i+ivec2(1,0)), f.x), mix(phW(i+ivec2(0,1)), phW(i+ivec2(1,1)), f.x), f.y); }
+vec2 push(vec2 pc){
+  if (uPush.x == 0.0) return vec2(0.0);
+  vec2 x = pc*vec2(textureSize(uWave,0))/vec2(NS());
+  vec2 g = 0.5*vec2(phB(x+vec2(1,0)) - phB(x-vec2(1,0)), phB(x+vec2(0,1)) - phB(x-vec2(0,1)));
+  vec2 d = uPush.x*g; float L = length(d), Lm = uPush.y;
+  if (isnan(L) || isinf(L)) return vec2(0.0);
+  return L > Lm ? d*(Lm/L) : d;
+}
 vec4 cr(vec2 pc){  // Catmull–Rom, clamped to the local 2×2 range (no new extrema)
   vec2 q = pc - 0.5, fl = floor(q), f = q - fl; ivec2 i0 = ivec2(fl);
   vec4 wx = vec4(f.x*(-0.5+f.x*(1.0-0.5*f.x)), 1.0+f.x*f.x*(-2.5+1.5*f.x), f.x*(0.5+f.x*(2.0-1.5*f.x)), f.x*f.x*(-0.5+0.5*f.x));
@@ -2175,7 +2235,7 @@ vec4 cr(vec2 pc){  // Catmull–Rom, clamped to the local 2×2 range (no new ext
 void main(){
   vec2 p = gl_FragCoord.xy;
   vec2 pm = p - 0.5*uDisp*vel(p);       // midpoint (RK2) backtrace
-  o = cr(p - uDisp*vel(pm));
+  o = cr(p - uDisp*vel(pm) - push(p));
 }`;
 // onset seeds: SPL (per model) inside each disc; a negative strength relaxes toward the steady state
 const fsSplat = (M) => HEAD + M.hs + M.glsl + `
@@ -2220,6 +2280,29 @@ const FS_WRED = HEAD + `
 void main(){ ivec2 p = ivec2(gl_FragCoord.xy)*4; float m = 0.0;
   for(int j=0;j<4;j++) for(int i=0;i<4;i++) m = max(m, texelFetch(uState, p+ivec2(i,j), 0).z);
   o = vec4(m, 0.0, 0.0, 1.0); }`;
+// wave → fill: wherever a shockwave passes, relax the chemicals toward a target state,
+//   c ← c + (1 − e^{−|μ| A Δt}) (c* − c),   A = min(1, √(e/e0)),
+// c* = the steady state (μ < 0: the ring erases pattern) or the model's onset seed SPL(c, 1, ∇φ) (μ > 0:
+// the ring fills). Exact for the linear relaxation, so it can't overshoot or go negative; once per frame.
+const fsWFill = (M) => HEAD + M.hs + M.glsl + `
+uniform sampler2D uWave; uniform float uMu, uDt, uE0, uRip; uniform vec2 uSS, uLo, uHi;
+float ph(ivec2 q){ ivec2 n=textureSize(uWave,0); return texelFetch(uWave, (q%n+n)%n, 0).x; }
+void main(){
+  ivec2 p = ivec2(gl_FragCoord.xy); vec4 s = F(p);
+  ivec2 q = p*textureSize(uWave,0)/NS();
+  // envelope mode: A = min(1, √(e/e0)), sign of μ picks erase/fill; ripple mode (uRip = 1/φ_ref > 0):
+  // A = clamp(φ/φ_ref, −1, 1), so crests fill and troughs erase (μ < 0 flips that) and the ring's oscillation
+  // is printed into the pattern as concentric bands
+  float a = uRip > 0.0 ? clamp(texelFetch(uWave, q, 0).x*uRip, -1.0, 1.0) : min(1.0, sqrt(max(texelFetch(uWave, q, 0).z, 0.0)/uE0));
+  float sg = uMu*(uRip > 0.0 ? sign(a) : 1.0);
+  float m = 1.0 - exp(-abs(uMu*a)*uDt);
+  if (!(m > 0.0) || m > 1.0) { o = s; return; }        // no wave here (also catches NaN)
+  vec2 g = vec2(ph(q+ivec2(1,0)) - ph(q-ivec2(1,0)), ph(q+ivec2(0,1)) - ph(q-ivec2(0,1)));
+  vec2 tgt = sg < 0.0 ? uSS : SPL(s.xy, 1.0, g);
+  vec2 n = s.xy + m*(tgt - s.xy);
+  if (any(isnan(n)) || any(isinf(n))) n = s.xy;
+  o = vec4(clamp(n, uLo, uHi), s.zw);
+}`;
 // 8×8 block means of (H, H², u, COV); Gray–Scott: H = b, COV = [b > 0.1]
 const fsRed = (M) => HEAD + M.hs + M.glsl + `
 void main(){ ivec2 p = ivec2(gl_FragCoord.xy)*8; vec4 s = vec4(0.0);
@@ -2327,7 +2410,7 @@ canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); glOK = 
 canvas.addEventListener('webglcontextrestored', () => { initGL(); WAVE.e0 = 40; reseedAll(); });
 // the programs that depend on the kinetics, compiled on first use and cached per model
 function KP(id = prm.kin) {
-  if (!P.k[id]) { const M = RD[id]; P.k[id] = { rd: prog(fsRD(M)), splat: prog(fsSplat(M)), draw: prog(fsDraw(M)), red: prog(fsRed(M)), wave: prog(fsWave(M)) }; }
+  if (!P.k[id]) { const M = RD[id]; P.k[id] = { rd: prog(fsRD(M)), splat: prog(fsSplat(M)), draw: prog(fsDraw(M)), red: prog(fsRed(M)), wave: prog(fsWave(M)), wfill: prog(fsWFill(M)) }; }
   return P.k[id];
 }
 function rdUniforms(u, M, p, q, kap, ws, sg, beta, ss) {
@@ -2397,7 +2480,7 @@ function reseed() {
 // ---------------------------------------------------------------------------
 const fluid = new SpectralFluid({ n: NFL, shells: SHELLS });
 const velData = new Float32Array(NFL * NFL * 4);
-const P0 = { stir: 3.0, flow: 2.0, rLo: 60, rHi: 600, pulse: true, flowPulse: true, stirHi: 3.0, flowHi: 3.0, waves: false, showWaves: false, beta: 600, mode: 'gs', mtau: 7, meps: 0.5, mon: 0.5, mcomp: true, mtopk: 2, mcap: false, mlam2: 0.005, mstretch: 1, mangle: 0, mpulse: true, mzoom: 0.5, mview: 0, cmap: 0, btop: false, btopk: 2, gain: [1, 1, 1, 1, 1, 1], alphaMax: 2.5, wspeed: 0.8, kap: 0.0025, zoom: 0.5, view: 0, audioFK: true, splats: true, guard: false, kin: 'gs', swirl: 1, drive: 0 };
+const P0 = { stir: 3.0, flow: 2.0, rLo: 60, rHi: 600, pulse: true, flowPulse: true, stirHi: 3.0, flowHi: 3.0, waves: false, showWaves: false, beta: 600, wfill: 12, wrip: false, wpush: 120, pfix: false, ptau: 0.15, mode: 'gs', mtau: 7, meps: 0.5, mon: 0.5, mcomp: true, mtopk: 2, mcap: false, mlam2: 0.005, mstretch: 1, mangle: 0, mpulse: true, mwaves: false, mwshow: false, mwpush: 120, mwspeed: 0.8, mzoom: 0.5, mview: 0, cmap: 0, btop: false, btopk: 2, gain: [1, 1, 1, 1, 1, 1], alphaMax: 1.5, wspeed: 0.8, kap: 0.0025, zoom: 0.5, view: 0, audioFK: true, splats: true, guard: false, kin: 'gs', swirl: 1, drive: 0 };
 // per-kinetics manual (p, q) and ω swing; Gray–Scott: (F, k) = (0.0367, 0.0649), κ = 0.0025
 const freshMan = () => Object.fromEntries(RD_IDS.map((id) => [id, RD[id].man.slice()]));
 const freshKap = () => Object.fromEntries(RD_IDS.map((id) => [id, RD[id].swing[3]]));
@@ -2407,7 +2490,7 @@ const WAVE = { amp: 12000, radius: 3, m2: 16, e0: 40, lam: 0.15 };   // source a
 const guard = { stir: 1, dI: 0, target: 0.2, state: 'ok', acc: 0 };
 const prm = { ...P0, gain: P0.gain.slice(), man: freshMan(), kapM: freshKap() };
 // sim.F, sim.k: the live (p, q) of the current kinetics (Gray–Scott: F, k)
-const sim = { cm: cmapData(0), bGate: [1, 1, 1, 1, 1, 1], F: prm.man.gs[0], k: prm.man.gs[1], trail: [], kickEnv: 0, quiet: 0, splats: [], bMean: 0, bStd: 0.1, cover: 0.2, frame: 0, lastScramble: -1, tokens: 4, rdAcc: 0, t: 0, pulse: 0, srcPhase: 0, src: [0.5, 0.5], alpha: 0, gam: 3, sg: 0.2, mD: [0, 0, 0, 0, 0, 0], padKick: 0, swirl: [0, 0], jogV: [0, 0], jogPk: [150, 150] };
+const sim = { cm: cmapData(0), bGate: [1, 1, 1, 1, 1, 1], F: prm.man.gs[0], k: prm.man.gs[1], trail: [], kickEnv: 0, quiet: 0, splats: [], bMean: 0, bStd: 0.1, cover: 0.2, frame: 0, lastScramble: -1, tokens: 4, rdAcc: 0, t: 0, pulse: 0, srcPhase: 0, src: [0.5, 0.5], alpha: 0, gam: 3, sg: 0.2, mD: [0, 0, 0, 0, 0, 0], padKick: 0, kclock: 0, kLast: -9, kIoi: [], ioi: 0, ptau: 0.27, swirl: [0, 0], jogV: [0, 0], jogPk: [150, 150] };
 
 function addSplats(count, rmin, rmax, sign = 1) {
   for (let i = 0; i < count && sim.splats.length < 8; i++)
@@ -2431,19 +2514,73 @@ function guardStep(dt) {
   if (empty && guard.acc > 0.25) { guard.acc = 0; addSplats(2, 5, 9, 1); }
 }
 
+// ---- kick pulse envelope: jumps to 1 on a kick, then decays with time constant sim.ptau ----
+// natural length clamp(1.5 τ10, 0.08, 0.6) s follows how fast the kick dies; "auto" also caps it at a third of
+// the kick spacing Δ (median of the last 8 intervals in 0.12–1.5 s), so it falls to e^{-3} ≈ 5% before the
+// next kick and fast kicks stay separate pulses. "Fixed pulse length" (prm.pfix) uses prm.ptau instead.
+function kickPulse(kick, dt) {
+  sim.kclock += dt;
+  if (kick) {
+    const d = sim.kclock - sim.kLast; sim.kLast = sim.kclock;
+    if (d >= 0.12 && d <= 1.5) { sim.kIoi.push(d); if (sim.kIoi.length > 8) sim.kIoi.shift(); }
+  }
+  if (sim.kclock - sim.kLast > 2) sim.kIoi.length = 0;   // the beat stopped
+  const so = [...sim.kIoi].sort((a, b) => a - b), n = so.length;
+  sim.ioi = n >= 2 ? (n % 2 ? so[n >> 1] : 0.5 * (so[n / 2 - 1] + so[n / 2])) : 0;
+  const tNat = clamp(1.5 * feat.kickTau, 0.08, 0.6);
+  sim.ptau = prm.pfix ? prm.ptau : sim.ioi ? Math.min(tNat, sim.ioi / 3) : tNat;
+  if (kick) sim.pulse = 1;
+  sim.pulse = ema(sim.pulse, 0, dt, sim.ptau);
+}
+
+// ---- shockwave (both modes): new random source on each kick, emitting while the kick's bass rings.
+// on: waves enabled in this mode; alphaMax: refraction (0 in aggregation mode, where nothing refracts them);
+// wspeed: screens per second; K: the current kinetics' programs (the wave shader lives with them)
+function waveStep(dt, live, on, alphaMax, wspeed, K) {
+  if (live && feat.kick && on) { sim.src = [Math.random(), Math.random()]; sim.srcPhase = 0; }
+  sim.alpha = ema(sim.alpha, alphaMax * feat.kickD, dt, 0.3);
+  sim.gam = clamp(0.25 / feat.kickTau, 0.5, 4);           // short clicks fade fast, long boomy kicks travel far
+  // ...but a ring is down to ~20% amplitude (e^{-γΔ/2} = 1/5) when the next kick fires; with a fixed pulse
+  // length the spacing it implies is Δ = 3·τ
+  const spacing = prm.pfix ? 3 * prm.ptau : sim.ioi;
+  if (spacing > 0) sim.gam = Math.min(30, Math.max(sim.gam, 2 * Math.log(5) / spacing));
+  if (on || sim.waveOn) {
+    sim.waveOn = on;
+    const amp = on && live ? WAVE.amp * feat.kickE * sim.pulse : 0;   // emission window = the kick pulse
+    const c0 = wspeed * NW;                        // cells/s (wspeed = screens per second)
+    const cmax = c0 * Math.min(1.6, 1 + sim.alpha * WAVE.lam);           // eddies can speed waves up by this much
+    const nw = Math.min(64, Math.max(1, Math.ceil(dt * cmax / 0.5)));
+    const dtw = Math.min(dt / nw, 0.5 / cmax);                            // never exceed c·dt = 0.5 cells (limit ≈ 0.707)
+    const fs = feat.kickPitch / 8;                     // ripple frequency: the kick's pitch scaled down 8×
+    for (let i = 0; i < nw; i++) { sim.srcPhase = (sim.srcPhase + 2 * Math.PI * fs * dtw) % (2 * Math.PI); pass(K.wave, (u) => {
+      gl.uniform1f(u.uDt, dtw); gl.uniform1f(u.uC0, c0); gl.uniform1f(u.uGam, sim.gam); gl.uniform1f(u.uM2, WAVE.m2);
+      gl.uniform1f(u.uAlpha, sim.alpha); gl.uniform4f(u.uSrc, sim.src[0], sim.src[1], amp * Math.sin(sim.srcPhase), WAVE.radius);
+      gl.uniform1f(u.uLam, WAVE.lam); gl.uniform1f(u.uWs, 1 / (1.5 * (fluid.wrms || 1) + 1e-3));
+    }, wave); }
+    if (!on) clearWave();
+  }
+}
+
 // ---- MFG mode: band envelopes → well depths D_b; kick pulse → speed ----
 const MFG_IDLE = [0, 0, 0.85, 0, 0, 0];   // no audio: low-mid clusters, so the page isn't blank
 function mfgStep(dt, live, kick) {
-  if (kick) sim.pulse = 1;
-  sim.pulse = ema(sim.pulse, 0, dt, clamp(1.5 * feat.kickTau, 0.08, 0.6));
+  kickPulse(kick, dt);
   sim.t += dt;
   if (!glOK || !mfg) return;
   Object.assign(MFG.opt, { stretch: prm.mstretch, angle: prm.mangle * Math.PI / 180, lam2: prm.mcap ? prm.mlam2 : 0, topK: prm.mcomp ? prm.mtopk : 6 });
   mfgDepths(live ? feat.env : MFG_IDLE, prm.meps, sim.mD, prm.mon, MFG.opt.topK);
   const tau = drv('mtau') * (prm.mpulse ? lerp(1, 1.5, sim.pulse) : 1);
+  // kick shockwaves: the same wave field as the stirred mode (no flow carries it, nothing refracts it); the
+  // ring pushes the crowd along ∇φ inside the conservative drift step (mass exact, see src/mfg.js).
+  // mwpush P is in screen/512 per real second at a full crest, as in the stirred mode: u = P·(2π/512)/τ in
+  // sim units, and a full crest has |∇φ| ≈ √(e0/2)/c0 per wave cell
+  waveStep(dt, live, prm.mwaves, 0, prm.mwspeed, KP());
+  const uFull = prm.mwaves && prm.mwpush && tau > 0 ? prm.mwpush * (2 * Math.PI / 512) / tau : 0;
+  mfg.setPush(uFull ? wave.s[wave.cur].t : null, uFull / (Math.sqrt(WAVE.e0 / 2) / (prm.mwspeed * NW) * NW / mfg.N), 3 * uFull, uFull);
   mfg.advance(tau * dt, sim.mD, dt);
   const hue = 0.52 + 0.35 * feat.brightSlow + 0.08 * feat.loudSlow;
-  mfg.draw(canvas, { zoom: prm.mzoom, hue, flash: feat.flash, view: prm.mview, cm: sim.cm });
+  mfg.draw(canvas, { zoom: prm.mzoom, hue, flash: feat.flash, view: prm.mview, cm: sim.cm,
+    wave: prm.mwaves && prm.mwshow ? wave.s[wave.cur].t : null, e0: WAVE.e0 });
 }
 // Drive (0..1, default 0; the MIDI pitch fader in src/midiui.js): pushes stir gain, flow speed and the
 // reaction rates (aggregation: its speed) from their slider values toward the slider maxima together,
@@ -2525,9 +2662,7 @@ function step(dt) {
   for (let r = 0; r < 6; r++) { const b = order[r]; sim.bGate[b] = ema(sim.bGate[b], !prm.btop || r < prm.btopk ? 1 : 0, dt, 0.1); }
   for (let b = 0; b < 6; b++) amps[b] = sim.bGate[b] * raw[b];
   amps[0] += prm.gain[0] * sim.kickEnv; amps[1] += 0.6 * prm.gain[1] * sim.kickEnv;
-  // kick pulse envelope: jumps to 1 on a kick, decays at a rate set by how fast the kick dies
-  if (kick) sim.pulse = 1;
-  sim.pulse = ema(sim.pulse, 0, dt, clamp(1.5 * feat.kickTau, 0.08, 0.6));
+  kickPulse(kick, dt);
   // flow pulse: stir gain and flow speed go from their idle values toward their kick values on each kick
   const stirNow = prm.flowPulse ? lerp(drv('stir'), drv('stirHi'), sim.pulse) : drv('stir');
   const flowNow = prm.flowPulse ? lerp(drv('flow'), drv('flowHi'), sim.pulse) : drv('flow');
@@ -2545,45 +2680,40 @@ function step(dt) {
 
   // ---- chemistry: advect once per frame, then react–diffuse ----
   const disp = T * NGS / (2 * Math.PI);    // grid cells per unit fluid velocity this frame
-  if (disp > 0) pass(P.adv, (u) => gl.uniform1f(u.uDisp, disp));
+  // wave push uses last frame's wave (the waves step after this); Lm in the shader caps it at 3 full crests
+  const pushK = prm.waves && prm.wpush ? prm.wpush * dt * prm.wspeed * NW / Math.sqrt(WAVE.e0 / 2) : 0;
+  if (disp > 0 || pushK) pass(P.adv, (u) => { gl.uniform1f(u.uDisp, disp); gl.uniform2f(u.uPush, pushK, 3 * prm.wpush * dt); });
   if (sim.splats.length) {
     const flat = new Float32Array(32); sim.splats.forEach((s, i) => flat.set(s, 4 * i));
     const ss = M.ss(F, k);
     pass(K.splat, (u) => { gl.uniform4fv(u.uS, flat); gl.uniform1i(u.uCount, sim.splats.length); gl.uniform2f(u.uSS, ss[0], ss[1]); });
     sim.splats = [];
   }
-  // ---- shockwave: new random source on each kick, emitting while the kick's bass rings ----
-  if (live && feat.kick && prm.waves) { sim.src = [Math.random(), Math.random()]; sim.srcPhase = 0; }
-  sim.alpha = ema(sim.alpha, prm.alphaMax * feat.kickD, dt, 0.3);
-  sim.gam = clamp(0.25 / feat.kickTau, 0.5, 4);           // short clicks fade fast, long boomy kicks travel far
-  if (prm.waves || sim.waveOn) {
-    sim.waveOn = prm.waves;
-    const amp = prm.waves && live ? WAVE.amp * feat.kickE : 0;
-    const c0 = prm.wspeed * NW;                        // cells/s (wspeed = screens per second)
-    const cmax = c0 * Math.min(1.6, 1 + sim.alpha * WAVE.lam);           // eddies can speed waves up by this much
-    const nw = Math.min(64, Math.max(1, Math.ceil(dt * cmax / 0.5)));
-    const dtw = Math.min(dt / nw, 0.5 / cmax);                            // never exceed c·dt = 0.5 cells (limit ≈ 0.707)
-    const fs = feat.kickPitch / 8;                     // ripple frequency: the kick's pitch scaled down 8×
-    for (let i = 0; i < nw; i++) { sim.srcPhase = (sim.srcPhase + 2 * Math.PI * fs * dtw) % (2 * Math.PI); pass(K.wave, (u) => {
-      gl.uniform1f(u.uDt, dtw); gl.uniform1f(u.uC0, c0); gl.uniform1f(u.uGam, sim.gam); gl.uniform1f(u.uM2, WAVE.m2);
-      gl.uniform1f(u.uAlpha, sim.alpha); gl.uniform4f(u.uSrc, sim.src[0], sim.src[1], amp * Math.sin(sim.srcPhase), WAVE.radius);
-      gl.uniform1f(u.uLam, WAVE.lam); gl.uniform1f(u.uWs, 1 / (1.5 * (fluid.wrms || 1) + 1e-3));
-    }, wave); }
-    if (!prm.waves) clearWave();
-  }
-  if (disp > 0 && prm.waves) pass(P.adv, (u) => gl.uniform1f(u.uDisp, T * NW / (2 * Math.PI)), wave);   // carried by the flow
+  waveStep(dt, live, prm.waves, prm.alphaMax, prm.wspeed, K);
+  if (disp > 0 && prm.waves) pass(P.adv, (u) => { gl.uniform1f(u.uDisp, T * NW / (2 * Math.PI)); gl.uniform2f(u.uPush, 0, 0); }, wave);   // carried by the flow
 
   // ---- reaction clock: idle rate, pulsed toward the kick rate on each kick (decay follows the kick) ----
   // full-size steps unless shockwaves need per-pixel speed-ups (then run at the kick rate and scale steps down)
   const rNow = prm.pulse ? lerp(drv('rLo'), drv('rHi'), sim.pulse) : drv('rLo');
-  const rRun = prm.waves ? Math.max(drv('rHi'), rNow) : rNow;
-  sim.sg = rNow / rRun;
+  const wBeta = prm.waves ? prm.beta : 0;
+  const rRun = rNow + Math.max(0, wBeta);
+  sim.sg = rRun > 0 ? rNow / rRun : 1;   // kick reaction may be below idle, even 0 (kicks freeze the reaction)
   // wave → reaction (prm.beta, steps/s at a full-strength crest) enters the shader as a fraction of rRun:
-  // local rate = min(rNow + beta·amplitude, rRun), so a wavefront can lift the rate at most to the kick rate
+  // local rate = max(0, rNow + beta·amplitude). beta > 0 speeds it up, never clipped (rRun includes the boost;
+  // it used to be capped at the kick rate, so a fresh ring did nothing while the reaction pulse was high);
+  // beta < 0 slows it, and a crest with beta ≤ −rNow freezes the reaction there.
+  const wFrac = rRun > 0 ? wBeta / rRun : 0;
   sim.rdAcc += rRun * M.spd * dt;            // M.spd: steps per "reaction step" of the sliders (Gray–Scott 1)
   const nrd = Math.min(64, Math.floor(sim.rdAcc)); sim.rdAcc -= nrd; if (sim.rdAcc > 4) sim.rdAcc = 0;
   const ws = 1 / (1.5 * (fluid.wrms || 1) + 1e-3), ssv = M.ss(F, k);
-  for (let i = 0; i < nrd; i++) pass(K.rd, (u) => { rdUniforms(u, M, F, k, prm.kapM[prm.kin], ws, sim.sg, prm.waves ? prm.beta / rRun : 0, ssv); });
+  for (let i = 0; i < nrd; i++) pass(K.rd, (u) => { rdUniforms(u, M, F, k, prm.kapM[prm.kin], ws, sim.sg, wFrac, ssv); });
+  // wave → fill (prm.wfill, 1/s at a full-strength crest; < 0 erases, > 0 fills)
+  // ripple mode: φ_ref = crest amplitude of a full-strength (e = e0) wave at the source frequency Ω = 2π f_K/8,
+  // since a travelling wave has e ≈ 2Ω²φ² at its crests
+  const phiRef = Math.sqrt(WAVE.e0 / 2) / (2 * Math.PI * Math.max(20, feat.kickPitch) / 8);
+  if (prm.waves && prm.wfill) pass(K.wfill, (u) => { gl.uniform1f(u.uMu, prm.wfill); gl.uniform1f(u.uDt, dt); gl.uniform1f(u.uE0, WAVE.e0);
+    gl.uniform1f(u.uRip, prm.wrip ? 1 / phiRef : 0);
+    gl.uniform2f(u.uSS, ssv[0], ssv[1]); gl.uniform2f(u.uLo, M.lo[0], M.lo[1]); gl.uniform2f(u.uHi, M.hi[0], M.hi[1]); });
 
   if (++sim.frame % 8 === 0) measure();
 
@@ -2625,8 +2755,14 @@ const ui = {
     bind('stirHi', 'stirHi', (v) => v.toFixed(2)); bind('flowHi', 'flowHi', (v) => v.toFixed(2));
     $('flowPulse').addEventListener('change', (e) => (prm.flowPulse = e.target.checked));
     bind('rLo', 'rLo', (v) => v + '/s', (s) => parseInt(s, 10)); bind('rHi', 'rHi', (v) => v + '/s', (s) => parseInt(s, 10));
-    bind('beta', 'beta', (v) => v + '/s', (s) => parseInt(s, 10)); bind('alphaMax', 'alphaMax', (v) => v.toFixed(2)); bind('wspeed', 'wspeed', (v) => v.toFixed(2));
-    for (const id of ['pulse', 'waves', 'showWaves']) $(id).addEventListener('change', (e) => (prm[id] = e.target.checked)); bind('zoom', 'zoom', (v) => v.toFixed(2) + '×');
+    bind('beta', 'beta', (v) => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v) + '/s', (s) => parseInt(s, 10));
+    // wave → reaction = ±idle rate, keeping the slider's sign (+ when it is 0): +idle doubles the idle rate at a
+    // crest, −idle freezes the idle reaction there
+    $('betaIdle').addEventListener('click', () => { const b = $('beta'); b.value = (prm.beta < 0 ? -1 : 1) * prm.rLo; b.dispatchEvent(new Event('input')); });
+    bind('wfill', 'wfill', (v) => (v ? (v < 0 ? '−' : '+') + Math.abs(v) + '/s' : 'off'));   // − erases, + fills
+    bind('wpush', 'wpush', (v) => (v ? v + '/s' : 'off'), (s) => parseInt(s, 10));
+    bind('ptau', 'ptau', (v) => v.toFixed(2) + 's'); bind('alphaMax', 'alphaMax', (v) => v.toFixed(2)); bind('wspeed', 'wspeed', (v) => v.toFixed(2));
+    for (const id of ['pulse', 'waves', 'showWaves', 'pfix', 'wrip']) $(id).addEventListener('change', (e) => (prm[id] = e.target.checked)); bind('zoom', 'zoom', (v) => v.toFixed(2) + '×');
     for (let i = 0; i < 6; i++) { const el = $('g' + i), out = $('g' + i + 'v');
       const set = () => { prm.gain[i] = parseFloat(el.value); out.textContent = prm.gain[i].toFixed(2) + '×'; };
       el.addEventListener('input', set); set(); }
@@ -2644,6 +2780,8 @@ const ui = {
     bind('mstretch', 'mstretch', (v) => v.toFixed(2) + '×'); bind('mangle', 'mangle', (v) => v.toFixed(0) + '°');
     for (const id of ['mcomp', 'mcap']) { $(id).addEventListener('change', (e) => (prm[id] = e.target.checked)); prm[id] = $(id).checked; } bind('mzoom', 'mzoom', (v) => v.toFixed(2) + '×');
     $('mpulse').addEventListener('change', (e) => (prm.mpulse = e.target.checked)); prm.mpulse = $('mpulse').checked;
+    for (const id of ['mwaves', 'mwshow']) { $(id).addEventListener('change', (e) => (prm[id] = e.target.checked)); prm[id] = $(id).checked; }
+    bind('mwpush', 'mwpush', (v) => (v ? v + '/s' : 'off'), (s) => parseInt(s, 10)); bind('mwspeed', 'mwspeed', (v) => v.toFixed(2));
     $('mview').addEventListener('change', (e) => (prm.mview = +e.target.value)); prm.mview = +$('mview').value;
     // colormap: one setting shared by both modes, shown in each mode's view section
     const cmSel = document.querySelectorAll('.cmap-sel');
@@ -2669,7 +2807,7 @@ const ui = {
     $('splats').addEventListener('change', (e) => (prm.splats = e.target.checked));
     $('guard').addEventListener('change', (e) => (prm.guard = e.target.checked));
     // read toggles back from the DOM (browsers may restore form state on reload)
-    for (const [id, key] of [['pulse', 'pulse'], ['flowPulse', 'flowPulse'], ['waves', 'waves'], ['showWaves', 'showWaves'], ['splats', 'splats'], ['guard', 'guard'], ['btop', 'btop']]) prm[key] = $(id).checked;
+    for (const [id, key] of [['pulse', 'pulse'], ['flowPulse', 'flowPulse'], ['waves', 'waves'], ['showWaves', 'showWaves'], ['pfix', 'pfix'], ['wrip', 'wrip'], ['splats', 'splats'], ['guard', 'guard'], ['btop', 'btop']]) prm[key] = $(id).checked;
     prm.view = +$('view-sel').value;
     $('file').addEventListener('change', (e) => e.target.files[0] && loadFile(e.target.files[0]));
     $('demo').addEventListener('click', loadDemo);
@@ -2727,6 +2865,7 @@ const ui = {
     $('ru').textContent = fluid.urms.toFixed(2); $('rw').textContent = (fluid.wrms || 0).toFixed(2);
     $('rs').textContent = (100 * sim.cover).toFixed(0) + '%';
     $('kD').textContent = feat.kickD.toFixed(2); $('kT').textContent = (1000 * feat.kickTau).toFixed(0) + ' ms'; $('kA').textContent = sim.alpha.toFixed(2); $('kS').textContent = feat.kickGain.toFixed(2); $('rg').textContent = guard.state;
+    $('kI').textContent = sim.ioi ? (1000 * sim.ioi).toFixed(0) + ' ms' : '–'; $('kP').textContent = (1000 * sim.ptau).toFixed(0) + ' ms';
     $('rl').textContent = feat.loudMed.toFixed(2); $('rb').textContent = feat.brightSlow.toFixed(2);
     $('fps').textContent = fps.toFixed(0) + ' fps';
     $('dot').style.opacity = feat.flash > 0.05 ? 1 : 0.25;
@@ -3053,9 +3192,9 @@ const midi = (() => {
   // ---- presets ----
   // numeric sliders and checkboxes by id; (F, k) manual values, the ω swing and music/manual are kept per
   // kinetics, so they are stored with the kinetics and only applied under the same one
-  const P_NUM = ['stir', 'flow', 'rLo', 'rHi', 'stirHi', 'flowHi', 'beta', 'alphaMax', 'wspeed', 'btopk', 'g0', 'g1', 'g2', 'g3', 'g4', 'g5',
-    'swirl', 'mtau', 'mon', 'meps', 'mtopk', 'mlam2', 'mstretch', 'mangle'];
-  const P_BOOL = ['pulse', 'flowPulse', 'waves', 'btop', 'splats', 'guard', 'mpulse', 'mcap', 'mcomp'];
+  const P_NUM = ['stir', 'flow', 'rLo', 'rHi', 'stirHi', 'flowHi', 'beta', 'wfill', 'wpush', 'ptau', 'alphaMax', 'wspeed', 'btopk', 'g0', 'g1', 'g2', 'g3', 'g4', 'g5',
+    'swirl', 'mtau', 'mon', 'meps', 'mtopk', 'mlam2', 'mstretch', 'mangle', 'mwpush', 'mwspeed'];
+  const P_BOOL = ['pulse', 'flowPulse', 'pfix', 'waves', 'wrip', 'btop', 'splats', 'guard', 'mpulse', 'mcap', 'mcomp', 'mwaves', 'mwshow'];
   const GLIDE = 0.5;   // s
   let presets = []; try { presets = JSON.parse(localStorage.getItem(LSP)) || []; } catch (e) {}
   const savePresets = () => { try { localStorage.setItem(LSP, JSON.stringify(presets)); } catch (e) {} };
@@ -3408,14 +3547,14 @@ const vj = (() => {
   const NAME = { stir: 'Stir gain', flow: 'Flow speed', rLo: 'Idle reaction', mtau: 'Speed', mon: 'Threshold', meps: 'Pull',
     zoom: 'Zoom', mzoom: 'Zoom', 'cmap-sel': 'Colors', 'mcmap-sel': 'Colors', 'view-sel': 'Show', mview: 'Show',
     kap: 'k swing by ω', swirl: 'Jog swirl', drive: 'Drive', stirHi: 'Kick stir', flowHi: 'Kick flow', rHi: 'Kick reaction',
-    beta: 'Wave → reaction', alphaMax: 'α max', wspeed: 'Wave speed', btopk: 'Bands at once', mlam2: 'Cap strength', mtopk: 'Bands at once',
+    beta: 'Reaction change', wfill: 'Erase ↔ fill', wpush: 'Wave push', ptau: 'Pulse length', alphaMax: 'α max', wspeed: 'Wave speed', btopk: 'Bands at once', mlam2: 'Cap strength', mtopk: 'Bands at once', mwpush: 'Wave push', mwspeed: 'Wave speed',
     'pair:0': 'Sub + bass', 'pair:1': 'Low-mid + mid', 'pair:2': 'Pres. + air' };
   BAND_NAMES.forEach((n, i) => (NAME['g' + i] = n[0].toUpperCase() + n.slice(1)));
   const TOG = { flowPulse: 'Flow pulse', pulse: 'React. pulse', waves: 'Shockwaves', guard: 'Fill limiter', btop: 'Top bands',
-    mpulse: 'Kick pulse', mcap: 'Peak cap', mcomp: 'Top bands', showWaves: 'Wavefronts', splats: 'Onset seeds',
+    mpulse: 'Kick pulse', mwaves: 'Shockwaves', mcap: 'Peak cap', mcomp: 'Top bands', showWaves: 'Wavefronts', splats: 'Onset seeds',
     fkToggle: 'F, k by music', reseed: 'Reseed', 'cmap-sel': 'Next colors' };
   const MAIN = { gs: ['stir', 'flow', 'rLo'], mfg: ['mtau', 'mon', 'meps'] };
-  const TOGS = { gs: ['flowPulse', 'pulse', 'waves', 'guard', 'btop'], mfg: ['mpulse', 'mcap', 'mcomp'] };
+  const TOGS = { gs: ['flowPulse', 'pulse', 'waves', 'guard', 'btop'], mfg: ['mpulse', 'mwaves', 'mcap', 'mcomp'] };
 
   function val(t) {
     if (t.startsWith('pair:')) { const i = +t[5]; return prm.gain[2 * i].toFixed(2) + ' · ' + prm.gain[2 * i + 1].toFixed(2); }

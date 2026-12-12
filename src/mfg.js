@@ -21,6 +21,7 @@
 //   lam2                peak cap: W += λ₂ ((m − 1)₊)², zero at linear order about m̄ = 1. It rides in the
 //                       imaginary part of the drift FFT (r + i q), so it costs no extra passes.
 //   topK                band competition: only the topK loudest bands may go above threshold
+// Kick shockwaves (main.js) add a push velocity u_w = κ∇φ to the drift flux: ∂t m = −∇·(m (u + u_w)).
 // ---------------------------------------------------------------------------
 
 const MFG = {
@@ -30,7 +31,7 @@ const MFG = {
   aOn: 0.5,                                      // envelope at which a band's well reaches threshold
                                                  // (band envelopes have a median ≈ 0.6–0.7 in practice)
   mob: [5, 2, 20],                               // M̂ = (ref / clip(|k|, lo, hi))²
-  cfl: 0.3, clampC: 0.5, growthCap: 0.2, maxSub: 16,
+  cfl: 0.3, clampC: 0.5, growthCap: 0.2, maxSub: 16, pushC: 0.2,
   opt: { stretch: 1, angle: 0, lam2: 0, topK: 6 },   // angle in radians
   get T() { return this.nu + this.lam; },
 };
@@ -158,14 +159,22 @@ function createMFGGPU(gl, h) {
     vec4 wb = vec4(cm(w, b.xy), cm(w, b.zw));
     o = r < uP ? a + wb : a - wb;
   }`;
-  // r = m + dt ∇·(m∇V), upwind flux; reads (m, V) from .ba
+  // r = m + dt ∇·(m∇V) − dt ∇·(m u_w), upwind flux; reads (m, V) from .ba.
+  // u_w = kick-shockwave push (main.js): face velocity uWk·Δφ along +∇φ, each face capped at uWcap and at a
+  // push CFL of MFG.pushC = 0.2 (four faces can never take more than 0.8 of a cell: strong crests saturate
+  // instead of emptying cells). It rides in the same flux, so mass stays exact.
   const FS_DRIFT = h.HEAD + `
-  uniform float uDt, uDx, uClamp, uLam2;
-  float flux(vec2 a, vec2 b, float cmax){ float u = clamp(-(b.y - a.y)/uDx, -cmax, cmax); return max(u > 0.0 ? a.x : b.x, 0.0)*u; }
+  uniform sampler2D uWave; uniform float uDt, uDx, uClamp, uLam2, uWk, uWcap, uPushC;
+  float ph(ivec2 q){ ivec2 n = NS(), m = textureSize(uWave, 0); q = (q%n + n)%n; return texelFetch(uWave, q*m/n, 0).x; }
+  float flux(vec2 a, vec2 b, float pa, float pb, float cmax){
+    float wc = min(uWcap, uPushC*uDx/uDt), uw = uWk == 0.0 ? 0.0 : clamp(uWk*(pb - pa), -wc, wc); if (isnan(uw) || isinf(uw)) uw = 0.0;
+    float u = clamp(-(b.y - a.y)/uDx + uw, -cmax, cmax); return max(u > 0.0 ? a.x : b.x, 0.0)*u; }
   void main(){
     ivec2 p = ivec2(gl_FragCoord.xy); float cmax = uClamp*uDx/uDt;
     vec2 c = F(p).zw, e = F(p+ivec2(1,0)).zw, w = F(p-ivec2(1,0)).zw, nn = F(p+ivec2(0,1)).zw, s = F(p-ivec2(0,1)).zw;
-    float div = flux(c, e, cmax) - flux(w, c, cmax) + flux(c, nn, cmax) - flux(s, c, cmax);
+    float pc = 0.0, pe = 0.0, pw = 0.0, pn = 0.0, ps = 0.0;
+    if (uWk != 0.0) { pc = ph(p); pe = ph(p+ivec2(1,0)); pw = ph(p-ivec2(1,0)); pn = ph(p+ivec2(0,1)); ps = ph(p-ivec2(0,1)); }
+    float div = flux(c, e, pc, pe, cmax) - flux(w, c, pw, pc, cmax) + flux(c, nn, pc, pn, cmax) - flux(s, c, ps, pc, cmax);
     float ex = max(c.x - 1.0, 0.0);
     o = vec4(c.x - uDt*div/uDx, uLam2*ex*ex, 0.0, 0.0);   // (r, q): q = peak-cap pressure, FFT'd with r
   }`;
@@ -191,7 +200,7 @@ function createMFGGPU(gl, h) {
       s.x = max(s.x, c.x); s.y = max(s.y, max(abs(vx - c.y), abs(vy - c.y))); s.z += c.x; s.w = min(s.w, c.x); }
     s.z /= 64.0; o = s; }`;
   const FS_DRAW = h.HEAD + `
-  uniform vec2 uRes; uniform float uZoom, uHue, uFlash, uMref; uniform int uView;
+  uniform sampler2D uWave; uniform vec2 uRes; uniform float uZoom, uHue, uFlash, uMref, uWaveVis, uE0; uniform int uView;
   float mAt(vec2 pc){ vec2 q = pc - 0.5, fl = floor(q), f = q - fl; ivec2 i = ivec2(fl);
     return mix(mix(F(i).z, F(i+ivec2(1,0)).z, f.x), mix(F(i+ivec2(0,1)).z, F(i+ivec2(1,1)).z, f.x), f.y); }
   float vAt(vec2 pc){ return F(ivec2(pc)).w; }
@@ -210,6 +219,8 @@ function createMFGGPU(gl, h) {
     if (uView == 1) bg += 0.10*vec3(0.25,0.55,0.95)*(0.5 + 0.5*tanh(-vAt(pc)*4.0));
     vec3 crowd = cmap(clamp(c, 0.0, 1.0))*(0.35 + 0.85*dif) + 0.35*spec*clamp(c, 0.0, 1.0);
     vec3 col = mix(bg, crowd, smoothstep(0.08, 0.45, c));
+    if (uWaveVis > 0.0) { float ring = min(1.0, sqrt(max(texelFetch(uWave, ivec2(fract(uv)*vec2(textureSize(uWave,0))), 0).z, 0.0)/uE0));
+      if (!isnan(ring)) col += uWaveVis*0.28*vec3(0.55,0.85,1.0)*ring*ring; }
     if (any(isnan(col))) col = vec3(0.0);
     col *= 1.0 + uFlash*0.35;
     vec2 v = gl_FragCoord.xy/uRes - 0.5; col *= 1.0 - 0.35*dot(v,v);
@@ -258,8 +269,13 @@ function createMFGGPU(gl, h) {
     xc = 1 - xc;
     fft(X[xc], A, B, +1);
   }
+  // kick-shockwave push (set each frame by main.js): wave texture, face coefficient, face cap, full-crest speed
+  const push = { tex: null, k: 0, cap: 0, u: 0 };
+  function setPush(tex, k, cap, u) { const on = !!tex && k > 0 && Number.isFinite(k); push.tex = on ? tex : null; push.k = on ? k : 0; push.cap = on ? cap : 0; push.u = on ? u : 0; }
   function step(dt) {
-    run(P.drift, B, A, (u) => { gl.uniform1f(u.uDt, dt); gl.uniform1f(u.uDx, 2 * Math.PI / N); gl.uniform1f(u.uClamp, MFG.clampC); gl.uniform1f(u.uLam2, MFG.opt.lam2); });
+    run(P.drift, B, A, (u) => { gl.uniform1f(u.uDt, dt); gl.uniform1f(u.uDx, 2 * Math.PI / N); gl.uniform1f(u.uClamp, MFG.clampC); gl.uniform1f(u.uLam2, MFG.opt.lam2);
+      gl.uniform1f(u.uWk, push.k); gl.uniform1f(u.uWcap, push.cap); gl.uniform1f(u.uPushC, MFG.pushC);
+      if (push.tex) { gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, push.tex); gl.uniform1i(u.uWave, 2); } });
     fft(A, B, A, -1);
     solveAndInvert(dt);
     st.steps++; st.t += dt;
@@ -303,6 +319,9 @@ function createMFGGPU(gl, h) {
     let n = Math.ceil(T / cap - 1e-9);
     st.slow = n > MFG.maxSub ? T / (MFG.maxSub * cap) : 1;
     n = Math.min(n, MFG.maxSub);
+    // kick-shockwave push: extra substeps so a full crest moves ≤ pushC cells per substep, but only up to
+    // maxSub; the push never slows the dynamics (past that, crests saturate at pushC per substep)
+    if (push.u > 0) n = Math.max(n, Math.min(MFG.maxSub, Math.ceil(T * push.u / (MFG.pushC * 2 * Math.PI / N) - 1e-9)));
     const dt = Math.min(T / n, cap);
     for (let i = 0; i < n; i++) step(dt);
     st.dt = dt; st.n = n;
@@ -314,6 +333,8 @@ function createMFGGPU(gl, h) {
     gl.uniform2f(u.uRes, canvas.width, canvas.height); gl.uniform1f(u.uZoom, o.zoom); gl.uniform1f(u.uHue, o.hue);
     gl.uniform1f(u.uFlash, o.flash); gl.uniform1f(u.uMref, st.mref); gl.uniform1i(u.uView, o.view);
     if (o.cm && u.uCm) { gl.uniform3fv(u.uCm, o.cm.a); gl.uniform1i(u.uCmN, o.cm.n); }
+    gl.uniform1f(u.uWaveVis, o.wave ? 1 : 0); gl.uniform1f(u.uE0, o.e0 || 40);
+    if (o.wave) { gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, o.wave); gl.uniform1i(u.uWave, 2); }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, canvas.width, canvas.height);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
@@ -324,7 +345,7 @@ function createMFGGPU(gl, h) {
     return { m, V };
   }
   reseed();
-  return { st, step, advance, reseed, upload, draw, read, measure, N };
+  return { st, step, advance, reseed, upload, draw, read, measure, setPush, N };
 }
 
 if (typeof module !== 'undefined') module.exports = { MFG, MFGRef, mfgDepths, mfgMob, mfgKhat, mfgLap, mfgSigK, mfgKeff, mfgPress, mfgStab };

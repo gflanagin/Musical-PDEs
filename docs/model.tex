@@ -80,7 +80,9 @@ $d\tau/dt = \Phi(t)$ (the ``flow speed''),
 \end{aligned}
 \end{equation}
 where $\bU = \Phi\,\tfrac{512}{2\pi}\,\bu$ is the fluid velocity in cells per second, $R$ is a
-reaction rate (Gray--Scott steps per second), and $s\in[0.03,1]$ is a local clock factor.
+reaction rate (Gray--Scott steps per second), and $s\in[0,1]$ is a local clock factor. With
+shockwaves on, each frame also relaxes $(a,b)$ toward a target state where a wave passes
+(``wave erase $\leftrightarrow$ fill'', \S\ref{sec:wfill}); that term is applied by operator splitting and is not written in \eqref{eq:gs}.
 
 \paragraph{Shockwaves.} On a $256\times256$ periodic lattice (coordinates $\bX_w$), transported by the same flow,
 \begin{equation}\label{eq:wave}
@@ -91,11 +93,11 @@ reaction rate (Gray--Scott steps per second), and $s\in[0.03,1]$ is a local cloc
 \begin{align}
   k(\bX,t) &= \bar k(t) + \kappa\tanh\!\bigl(\omega/\omega_s\bigr), \label{eq:kloc}\\
   c(\bX,t) &= c_0\,\clamp\!\Bigl(1 - \alpha(t)\bigl[\,b + \lambda\tanh(\omega/\omega_s)\bigr],\ 0.15,\ 1.6\Bigr), \label{eq:cloc}\\
-  s(\bX,t) &= \clamp\!\Bigl(s_g(t) + \beta\,\min\bigl(1,\sqrt{e/e_0}\bigr),\ 0.03,\ 1\Bigr), \label{eq:sloc}
+  s(\bX,t) &= \clamp\!\Bigl(s_g(t) + \beta\,\min\bigl(1,\sqrt{e/e_0}\bigr),\ 0,\ 1\Bigr), \label{eq:sloc}
 \end{align}
 with $\omega_s = 1.5\,\omega_\rms + 10^{-3}$ and $e$ the wave energy density
 (Section~\ref{sec:wave}). The flow does not feel the chemistry. The chemistry sets the wave speed
-through $b$, and the waves set the chemistry's clock through $e$.
+through $b$, and the waves set the chemistry's clock through $e$ and, optionally, relax the chemistry toward an erased or filled state (\S\ref{sec:wfill}).
 
 \paragraph{Audio.} Everything with an explicit $t$ above is a function of the audio:
 $f$ through band energies, $F$ and $\bar k$ through brightness and loudness, and $R$, $S$, $\alpha$, $\gamma$
@@ -353,14 +355,15 @@ The chemistry advances by an integer number of steps per frame. An accumulator $
 Each step is scaled pointwise by $s(\bX)$ from \eqref{eq:sloc}. The global part $s_g$ and the run
 rate $R_{\mathrm{run}}$ depend on whether shockwaves are enabled:
 \[
-  R_{\mathrm{run}} = \begin{cases} R(t), & \text{waves off},\\ \max(R_{\mathrm{hi}},R(t)) = R_{\mathrm{hi}}, & \text{waves on},\end{cases}
-  \qquad s_g = R(t)/R_{\mathrm{run}} .
+  R_{\mathrm{run}} = \begin{cases} R(t), & \text{waves off},\\ R(t) + \max(0,R_w), & \text{waves on},\end{cases}
+  \qquad s_g = R(t)/R_{\mathrm{run}} ,
 \]
-With waves off, $s\equiv1$ and the chemistry takes full-size steps at rate $R(t)$. With waves on,
-it always steps at the kick rate $R_{\mathrm{hi}}$ with reduced steps $s_g\in[R_{\mathrm{lo}}/R_{\mathrm{hi}},1] = [0.2,1]$.
-That leaves room for a wavefront to raise $s$ locally up to $1$, giving the medium the kick
-reaction rate exactly where the wave is. In either case the effective rate is
-$R_{\mathrm{run}}\,s_g = R(t)$ wherever $e=0$. The definition of $R(t)$ is in \S\ref{sec:pulse}.
+with $R_w$ the wave-to-reaction rate of \S\ref{sec:wavereact}. With waves off (or $R_w=0$), $s\equiv1$ and the chemistry takes full-size steps at rate $R(t)$. With waves on,
+it steps at $R(t)+R_w$ with reduced steps $s_g$, which leaves exactly enough room for a full-strength
+crest to add $R_w$ on top of whatever the pulse is doing. In either case the effective rate is
+$R_{\mathrm{run}}\,s_g = R(t)$ wherever $e=0$. (Until 2026-12-11, $R_{\mathrm{run}} = \max(R_{\mathrm{hi}},R)$, so the
+boost was clipped at the kick rate and a fresh ring did nothing while the reaction pulse was high.)
+At $R_{\mathrm{hi}} + R_w > 64/\Delta t_n$ the step cap binds and the reaction runs slow. The definition of $R(t)$ is in \S\ref{sec:pulse}.
 
 \begin{remark}
 In \eqref{eq:gs} the factor $Rs$ multiplies the diffusion as well as the reaction, so changing it
@@ -540,7 +543,9 @@ phase is reset to $\theta_S = 0$. The source is
   \dot\theta_S = 2\pi f_K/8,
 \]
 with $A_S = 12000$ and $r_S = 3$ cells. $E_K(t)\in[0,1]$ is the live low-end amplitude of the current
-kick (\S\ref{sec:kickdesc}), which is zero $0.8\s$ after the kick. $f_K$ is the kick pitch, scaled
+kick (\S\ref{sec:kickdesc}), which is zero $0.8\s$ after the kick, multiplied by the kick pulse
+$\Pi(t)$ (\S\ref{sec:pulse}) so that emission stops before the next kick: with a sustained sub and fast
+kicks, $E_K$ alone kept each source emitting ring after ring until the next kick. $f_K$ is the kick pitch, scaled
 down by a factor of 8 to a visible ripple frequency.
 
 \begin{remark}[Why the source oscillates]
@@ -590,7 +595,7 @@ The code uses $0.5$:
   \Delta t_w = \min\bigl(\Delta t_n/n_w,\ 0.5/c_{\max}\bigr).
 \]
 The bound $c\le c_{\max}$ holds because $b\ge0$ and $\tanh\ge-1$. With $\gamma\le4$ and
-$\Delta t_w\le 0.5/c_0\approx2.4\,$ms, $\gamma\Delta t_w\le0.01$, so explicit damping is harmless.
+$\Delta t_w\le 0.5/c_0\approx2.4\,$ms, $\gamma\Delta t_w\le0.01$, so explicit damping is harmless (with the kick-spacing bound of \S\ref{sec:wavepar}, $\gamma\le30$ and $\gamma\Delta t_w\le0.07$).
 The source phase advances by $2\pi(f_K/8)\Delta t_w$ before each substep.
 
 \paragraph{Energy density.} A third channel stores
@@ -605,20 +610,67 @@ coupling \eqref{eq:sloc} and the wavefront overlay.
 \paragraph{Transport.} After the wave substeps, the triple $(\phi,\varpi,e)$ is advected by the same
 clamped semi-Lagrangian scheme with displacement $d_n^{w} = T_n N_w/(2\pi)$.
 
-\subsection{Wave-to-reaction coupling}
+\subsection{Wave-to-reaction coupling}\label{sec:wavereact}
 
 With $e_0 = 40$ fixed (a full-strength crest is $\approx e_0$) and $\beta = R_w/R_{\mathrm{run}}$, where
-$R_w$ (the ``Wave $\to$ reaction'' slider, $0$--$3600$ steps/s, default $600$) is the reaction rate a
-full-strength crest adds,
+$R_w$ (the ``Reaction change'' slider in the shockwave panel, $-2400$--$3600$ steps/s, default $600$) is the reaction rate a
+full-strength crest adds (or removes, if negative),
 \[
-  s(\bX) = \clamp\Bigl(s_g + \beta\min\bigl(1,\sqrt{e(\bX_w)/e_0}\bigr),\ 0.03,\ 1\Bigr),
+  s(\bX) = \clamp\Bigl(s_g + \beta\min\bigl(1,\sqrt{e(\bX_w)/e_0}\bigr),\ 0,\ 1\Bigr),
 \]
 where $e$ is read at the corresponding wave cell (nearest sample). The effective local rate is
-$R_{\mathrm{run}}\,s = \min\bigl(R(t) + R_w\min(1,\sqrt{e/e_0}),\ R_{\mathrm{run}}\bigr)$ (above the $0.03$ floor), in the same
-steps/s as $R_{\mathrm{lo}}$ and $R_{\mathrm{hi}}$; a wavefront lifts the reaction at most to the kick rate. The default
+\[
+  R_{\mathrm{run}}\,s = \max\Bigl(0,\ R(t) + R_w\min\bigl(1,\sqrt{e/e_0}\bigr)\Bigr),
+\]
+in the same steps/s as $R_{\mathrm{lo}}$ and $R_{\mathrm{hi}}$. For $R_w\ge0$, $s_g+\beta = 1$ and the clamp
+never binds. For $R_w<0$, $R_{\mathrm{run}} = R(t)$, $s_g = 1$ and $\beta = R_w/R(t) < 0$: a ring slows the
+reaction, and only the lower clamp can bind, freezing it under a crest when $R_w\le -R(t)$ (2026-12-12). A
+button sets $R_w = \pm R_{\mathrm{lo}}$ with the slider's sign. The default
 $R_w = 600$ equals the earlier unitless $\beta = 1$ at the default $R_{\mathrm{hi}}$. The square root makes the boost
 proportional to the local wave amplitude. An earlier adaptive $e_0$ normalized away the loudness
 differences between kicks and was replaced by this constant.
+
+\subsection{Wave erase and fill}\label{sec:wfill}
+
+A rate change only alters how fast the pattern evolves, so a train of fast kicks integrates into a
+uniformly faster reaction. This coupling acts on the state instead. Once per frame, after the
+reaction steps, with $A = \min(1,\sqrt{e/e_0})$ and $\mu$ the ``Wave erase $\leftrightarrow$ fill'' slider
+($-30$ to $30\s^{-1}$, default $+12$),
+\[
+  \bc \leftarrow \bc + \bigl(1 - e^{-|\mu| A\,\Delta t_n}\bigr)\,(\bc^* - \bc),\qquad
+  \bc^* = \begin{cases} \bc_{\mathrm{ss}}, & \mu<0\ \text{(erase)},\\ \mathrm{SPL}\bigl(\bc,\,1,\,\nabla_h\phi\bigr), & \mu>0\ \text{(fill)},\end{cases}
+\]
+then clamped to the model's range. This is the exact solution over $\Delta t_n$ of
+$\dot\bc = |\mu| A\,(\bc^*-\bc)$ with $A$ and $\bc^*$ frozen, so it cannot overshoot $\bc^*$ for any $\mu$ or frame length. $\bc_{\mathrm{ss}}$ is the model's
+homogeneous state (Gray--Scott $(1,0)$) and SPL its onset seed at full mask (Gray--Scott
+$(0.5,\max(b,0.25))$; Brusselator $u+1.5A$, which is additive and only bounded by the clamp; Barkley $u\to1$; CGLE a phase rotation by
+the direction of $\nabla_h\phi$). The wave lattice is read at every second cell, as for $s$. Erased
+regions refill by the reaction dynamics, so each kick leaves a ring-shaped scar
+that heals. On hardcore.wav at $\mu = -30$ the drop's pattern coverage falls from $\approx100\%$ to $70$--$80\%$;
+at $\mu = +30$ the mean of $b$ rises from $0.19$--$0.24$ to $0.25$--$0.31$.
+
+\paragraph{Ripples.} With ``Ripples'' on, the envelope $A$ is replaced by the signed amplitude
+\[
+  A_\pm = \clamp\bigl(\phi/\phi_{\mathrm{ref}},\,-1,\,1\bigr),\qquad \phi_{\mathrm{ref}} = \frac{\sqrt{e_0/2}}{\Omega_K},\quad \Omega_K = 2\pi f_K/8,
+\]
+the crest amplitude of a travelling wave with $e = e_0$ at the source frequency (a travelling wave has
+$e\approx 2\Omega^2\phi^2$ at its crests). The rate is $|\mu A_\pm|$ and the target is the fill state where
+$\mu A_\pm>0$ and the erase state where $\mu A_\pm<0$: for $\mu>0$ crests fill and troughs erase. Since
+$\phi$ oscillates at $\Omega_K$ behind the front, this prints the ring's oscillation into the pattern as
+concentric bands, which the flow then stirs.
+
+\subsection{Wave push}\label{sec:wpush}
+
+Treating $\phi$ as a velocity potential, the chemistry's backtrace gets the extra displacement
+\[
+  \bxi = P\,\Delta t_n\,\frac{c_0\nabla_h\phi}{\sqrt{e_0/2}},\qquad |\bxi|\le 3P\Delta t_n,
+\]
+in chemistry cells, so that $|\dot\bxi|\approx P$ cells/s at a full-strength crest ($P$ = ``Wave push'',
+$0$--$600$, default $120$). $\phi$ is interpolated bilinearly from the $256^2$ lattice to the
+$512^2$ grid. The chemistry is transported before the waves step, so $\bxi$ uses the previous frame's
+$\phi$. Being oscillatory, the push moves the pattern back and forth as a ring passes; each pass goes
+through the clamped Catmull--Rom interpolation, so large $P$ smears the pattern (coverage on hardcore.wav:
+$70\%$ at $P=150$ vs $69\%$ without, $20\%$ at $P = 600$).
 
 %===============================================================================================
 \section{Audio analysis}\label{sec:audio}
@@ -809,12 +861,22 @@ frame. Taking the maximum instead of the sum keeps fast kick rolls from piling u
 
 \subsection{Reaction pulse, reaction rate and flow pulse}\label{sec:pulse}
 
-The pulse $\Pi$ jumps to $1$ on each kick and decays as $\Pi\ema{\tau_\Pi}0$ with
-$\tau_\Pi = \clamp(1.5\,\tau_{10},\,0.08,\,0.6)\s$: a short click gives a short pulse and a boomy kick a long one. Then
+The pulse $\Pi$ jumps to $1$ on each kick and decays as $\Pi\ema{\tau_\Pi}0$. Let $\Delta$ be the
+median of the last 8 kick intervals in $[0.12, 1.5]\s$ (cleared $2\s$ after the last kick; undefined with
+fewer than two). Then
+\[
+  \tau_\Pi = \begin{cases} \min\bigl(\clamp(1.5\,\tau_{10},\,0.08,\,0.6)\s,\ \Delta/3\bigr), & \text{auto (default)},\\
+  \tau_{\mathrm{fix}}\in[0.04, 0.6]\s, & \text{``Fixed pulse length'' on (default $0.15\s$)}.\end{cases}
+\]
+A short click gives a short pulse and a boomy kick a long one, but in auto mode never longer than
+a third of the kick spacing, so $\Pi$ falls to $e^{-3}\approx5\%$ before the next kick. Before
+(2026-12-11) a boomy kick at $0.3\s$ spacing left $\Pi\approx e^{-0.5}\approx0.6$ when the next one fired, so
+$R$ swung only between about $390$ and $600\s^{-1}$ instead of $60\to600$. Then
 \[
   R(t) = R_{\mathrm{lo}} + (R_{\mathrm{hi}}-R_{\mathrm{lo}})\,\Pi(t),\qquad R_{\mathrm{lo}} = 60\s^{-1},\quad R_{\mathrm{hi}} = 600\s^{-1}
 \]
-($R\equiv R_{\mathrm{lo}}$ when the reaction pulse is off). The flow pulse (on by default) applies the same
+($R\equiv R_{\mathrm{lo}}$ when the reaction pulse is off). $R_{\mathrm{hi}}\in[0,2400]\s^{-1}$ may be below $R_{\mathrm{lo}}$, in which
+case kicks slow the reaction ($R_{\mathrm{hi}}=0$ freezes it at the start of the pulse); with $R_{\mathrm{run}} = 0$ the code sets $s_g = 1$ and takes no steps. The flow pulse (on by default) applies the same
 interpolation to the stir gain, $G = G_{\mathrm{lo}}+(G_{\mathrm{hi}}-G_{\mathrm{lo}})\Pi$, and to the flow speed,
 $\Phi = \Phi_{\mathrm{lo}}+(\Phi_{\mathrm{hi}}-\Phi_{\mathrm{lo}})\Pi$, with defaults $G:3\to3$ and $\Phi:2\to3$.
 
@@ -824,11 +886,13 @@ $R_{\mathrm{run}} = R$), fill limiter off ($\delta_I\equiv0$), zoom $z = 0.5$, c
 \subsection{Wave parameters}\label{sec:wavepar}
 
 \[
-  \alpha\ema{0.3\s}\alpha_{\max}\,\mathcal D,\quad \alpha_{\max} = 2.5;\qquad
-  \gamma = \clamp\bigl(0.25/\tau_{10},\ 0.5,\ 4\bigr)\s^{-1};\qquad m^2 = 16\s^{-2}.
+  \alpha\ema{0.3\s}\alpha_{\max}\,\mathcal D,\quad \alpha_{\max} = 1.5;\qquad
+  \gamma = \min\Bigl(30,\ \max\bigl(\clamp(0.25/\tau_{10},\ 0.5,\ 4),\ 2\ln 5/\Delta'\bigr)\Bigr)\s^{-1};\qquad m^2 = 16\s^{-2},
 \]
+with $\Delta' = \Delta$ in auto mode, $\Delta' = 3\tau_{\mathrm{fix}}$ with a fixed pulse length (no bound when $\Delta$ is undefined).
 Distorted kicks refract strongly. Fast-dying kicks fade fast: when unclamped, the energy e-folding
-time is $1/\gamma = 4\tau_{10}$. There is a single $\alpha$ for the whole field, so overlapping rings
+time is $1/\gamma = 4\tau_{10}$. The spacing bound makes a ring's amplitude $e^{-\gamma\Delta'/2}\le1/5$ when the next kick fires,
+so rings from fast kicks no longer pile up into a reverberant field on the torus. At $\gamma\le30$ and $\Delta t_w\le2.4\,$ms, $\gamma\Delta t_w\le0.07$. There is a single $\alpha$ for the whole field, so overlapping rings
 share the latest kick's refraction.
 
 %===============================================================================================
@@ -870,10 +934,10 @@ the transport scheme (\S\ref{sec:sl}) mattered.
   \item \textbf{Advance the flow.} Compute $A_b$, update $\Pi$ (and $G$, $\Phi$ if the flow pulse is on), add the jog vortices (\S\ref{sec:jog}), then advance by $T_n = \Phi\Delta t_n$ with adaptive AB2/BE substeps.
   \item \textbf{Fill limiter.} Update $\delta_I$ from the last measured $C$.
   \item \textbf{Upload.} Synthesize $(u,v,\omega)$ on $64^2$ and upload; compute $\omega_s$.
-  \item \textbf{Transport chemistry.} Advect $(a,b)$ with displacement $d_n = T_nN_c/2\pi$ (clamped Catmull--Rom, RK2 backtrace).
+  \item \textbf{Transport chemistry.} Advect $(a,b)$ with displacement $d_n = T_nN_c/2\pi$ (clamped Catmull--Rom, RK2 backtrace), plus the wave push $\bxi$ (\S\ref{sec:wpush}).
   \item \textbf{Apply seeds.}
   \item \textbf{Waves.} On a kick, draw a new $\bX_S$ and set $\theta_S = 0$. Update $\alpha$ and $\gamma$. Take $n_w$ symplectic substeps, which read $b$ after steps 7--8. Advect $(\phi,\varpi,e)$.
-  \item \textbf{React.} Take $n_{\mathrm{rd}}$ Gray--Scott steps with local $k(\bX)$ and $s(\bX)$.
+  \item \textbf{React.} Take $n_{\mathrm{rd}}$ Gray--Scott steps with local $k(\bX)$ and $s(\bX)$, then (waves on, $\mu\ne0$) one erase/fill relaxation (\S\ref{sec:wfill}).
   \item \textbf{Measure.} Every 8 frames, measure $C$ (and reseed everything if the mean of $b$ is not finite).
   \item \textbf{Render.} See Appendix~\ref{app:render}.
 \end{enumerate}
@@ -962,13 +1026,27 @@ $\widehat V' = \widehat{\mathcal M}\bigl((\lambda+\widehat K)\widehat m' + \wide
 stabilization constant becomes $A = \lambda\max m + 2\lambda_2\max m\,\pos{\max m-1}$, a bound on $m\,\partial_m(\lambda m + \lambda_2\pos{m-1}^2)$.
 Default $\lambda_2 = 0.005$ (slider $0.001$--$0.03$).
 
+\emph{Kick shockwaves} (off by default, 2026-12-12). The wave field $\varphi$ of \S\ref{sec:wave} runs on the crowd grid
+(both are $256^2$) with the same sources, emission and damping, but with $\alpha = 0$ and no transport by a flow. It pushes the crowd
+along $\nabla\varphi$:
+\[
+  \partial_t m = -\nabla\cdot\bigl(m\,(\bu + \bu_w)\bigr),\qquad
+  \bu_w = \kappa\nabla\varphi,\qquad
+  \kappa = \frac{u_{\mathrm{full}}\,c_0}{\sqrt{e_0/2}},\qquad
+  u_{\mathrm{full}} = \frac{2\pi P}{512\,\tau},
+\]
+so a full-strength crest ($|\nabla\varphi|\approx\sqrt{e_0/2}/c_0$) moves the crowd at $P$ screen/512 per real second, the unit of the
+stirred mode's push (\S\ref{sec:wpush}); dividing by $\tau$ makes it independent of the speed slider. $P\in[0,600]$, default $120$.
+Being part of the drift flux, the push conserves mass exactly. Its face velocity is clamped to $\min(3u_{\mathrm{full}},\,0.2h/\Delta t)$.
+
 \emph{Band competition} (UI: ``Only the strongest bands'', on by default). Only the $K_{\mathrm{top}}$ bands with the largest envelopes keep the depth \eqref{eq:mfgdepth};
 the others are capped at $0.9T$ (present, but subcritical). $K_{\mathrm{top}}\in\{1,2,3\}$, default 2.
 
 \subsection{Discretization}
 $N=256$, $h = 2\pi/N$, cell averages $m_{ij}$. One step of size $\Delta t$:
 \begin{enumerate}[leftmargin=*]
-  \item \emph{Drift.} Face velocities $u_{i+1/2,j} = -(V_{i+1,j}-V_{ij})/h$, clamped to $|u|\le 0.5h/\Delta t$,
+  \item \emph{Drift.} Face velocities $u_{i+1/2,j} = -(V_{i+1,j}-V_{ij})/h$ (plus the shockwave push
+    $\clamp(\kappa(\varphi_{i+1,j}-\varphi_{ij}),\ \pm\min(3u_{\mathrm{full}}, 0.2h/\Delta t))$ when it is on), clamped to $|u|\le 0.5h/\Delta t$,
     upwind fluxes $F = \pos{m_{\mathrm{up}}}u$ (a slightly negative cell exports nothing), and $r = m - \Delta t\,(\delta_xF+\delta_yF)/h$.
   \item \emph{Implicit solve per mode.} With the 5-point symbol
     $\Lambda(\bk) = -\tfrac{4}{h^2}\bigl(\sin^2\tfrac{k_xh}{2}+\sin^2\tfrac{k_yh}{2}\bigr)$ and $A = \lambda\max m$,
@@ -989,7 +1067,8 @@ The step size is
   \Delta t = \min\Bigl(\frac{0.3\,h}{1.3\,u_{\max}},\ \frac{0.2}{\max_b k_b^2\widehat{\mathcal M}(k_b)D_b}\Bigr),
 \]
 where $u_{\max}$ and $\max m$ come from a $8\times8$ block reduction read back every 4 frames. There are at most 16 substeps per
-frame; beyond that the crowd runs slow (time dilation, as in \S\ref{sec:cfl}). The velocity clamp in step 1 only matters
+frame; beyond that the crowd runs slow (time dilation, as in \S\ref{sec:cfl}). The shockwave push raises the substep count to
+$\lceil T u_{\mathrm{full}}/(0.2h)\rceil$ but never past 16, so it cannot cause time dilation; crests stronger than that saturate. The velocity clamp in step 1 only matters
 when the read-back estimate is stale. A non-finite reduction, or $\max m>10^4$, reseeds $m = 1+\mathcal U(-\sqrt3,\sqrt3)\cdot10^{-3}$.
 
 \subsection{Checks}
@@ -1079,11 +1158,13 @@ CGLE & $\tau=0.02$, $D=0.06$ & $\alpha\in[0.6,1.5]$, $1+\alpha\beta\in[-0.45,0.5
 \multicolumn{3}{@{}l}{\emph{Waves}}\\
 $N_w$ & 256 & lattice \\
 $c_0$ & $0.8\cdot256$ cells/s & background speed \\
-$\alpha_{\max},\ \lambda$ & $2.5,\ 0.15$ & refraction by distortion; eddy weight \\
-$\gamma$ & $\clamp(0.25/\tau_{10},0.5,4)$ & damping \\
+$\alpha_{\max},\ \lambda$ & $1.5,\ 0.15$ & refraction by distortion; eddy weight \\
+$\gamma$ & $\clamp(0.25/\tau_{10},0.5,4)$, $\ge 2\ln5/\Delta'$, $\le30$ & damping \\
+$\mu$ & $+12$/s ($-30$ to $30$) & wave erase ($<0$) / fill ($>0$); ripples off \\
+$P$ & $120$ ($0$--$600$ cells/s) & wave push (both modes) \\
 $m^2$ & 16 & Klein--Gordon mass \\
 $A_S,\ r_S$ & $12000,\ 3$ cells & source amplitude, radius \\
-$R_w,\ e_0$ & $600$/s$,\ 40$ & wave$\to$reaction rate ($\beta = R_w/R_{\mathrm{run}}$), energy scale \\
+$R_w,\ e_0$ & $600$/s$,\ 40$ & wave$\to$reaction rate, $-2400$--$3600$ ($\beta = R_w/R_{\mathrm{run}}$), energy scale \\
 wave CFL & $c_{\max}\Delta t_w\le0.5$ & (stability limit $\approx0.707$) \\
 \midrule
 \multicolumn{3}{@{}l}{\emph{Crowd (MFG) mode}}\\
@@ -1107,7 +1188,7 @@ brightness & $1\s$, $(20\s,0.03,0.5,2)$, $2\s$ & $\mathcal B$ \\
 onset & ratio $1.6$, refractory $0.12\s$ & strength $\min(3,r-1)$ \\
 kick & $8\dB$ rise / $100\,$ms, $-8\dB$ vs rest, $-10\dB$ vs $Q_{0.8}$(4\,s), $0.12\s$ & 40--300\,Hz, $\tau=8\,$ms, 128-sample blocks \\
 $\mathcal D$ & $(r_{\mathcal D}+18)/16$ over first $80\,$ms & 30--160 vs 160--1600\,Hz \\
-$\tau_{10}$, $\tau_\Pi$ & $-10\dB$ decay; $\clamp(1.5\tau_{10},0.08,0.6)$ & pulse decay \\
+$\tau_{10}$, $\tau_\Pi$ & $-10\dB$ decay; $\min(\clamp(1.5\tau_{10},0.08,0.6), \Delta/3)$ or fixed $0.15$ & pulse decay \\
 $K$ & $0.5\min(1.5,\kappa_K)$, decay $0.18\s$ & kick boost to shells 0, 1 ($\times1$, $\times0.6$) \
 $g_b$, $N$, $\chi$ & $1$ (range $0$--$3$); $2$ (off by default); $\tau=0.1\s$, bonus $15\%$ & band gains, strongest-bands gate \\
 output delay & $60\,$ms & hides detection latency \\
