@@ -6,8 +6,8 @@
 //
 // Δ is the 5-point Laplacian, s(x) ∈ [0.03, 1] the local reaction clock, (p, q) the two parameters
 // the music drives (Gray–Scott: F, k) and κ the "swing by ω" slider. DL is linear in Δc (CGLE mixes
-// its two components). The GLSL and JS versions of DL and R must agree: tests/rd_test.js checks the
-// JS side against linear theory, and __viz.rdCompare() checks the GPU against RDRef.
+// its two components). The GLSL and JS versions of DL and R must agree (__viz.rdCompare() checks the GPU
+// against RDRef).
 //
 // GLSL each model provides: DL, R, H (display height), COV (pattern indicator for the coverage
 // readout), WM (what slows a shockwave: Gray–Scott uses b as before), SPL (a positive onset splat,
@@ -82,7 +82,7 @@ vec2 SPL(vec2 s, float m, vec2 d){ return vec2(mix(s.x, 0.5, m), max(s.y, 0.25*m
     ss: (p, q) => [BRU.A, q / BRU.A],
     // brightness → s (dark = wide, bright = fine; wavelength ∝ √s); loudness → B / B_c from just below
     // the Turing threshold (quiet: only eddies that the ω swing lifts past B_c pattern) to just past the
-    // Hopf line B_H (loud). With a small swing the drop was one uniform fine texture (as Gray–Scott once was).
+    // Hopf line B_H (loud). A small swing makes loud parts one uniform fine texture.
     // spd 4: at 1 step per reaction step the stirring wins and the chemicals act like a passive scalar.
     MAP: { sDark: 1, sBright: 0.35, rQuiet: 0.95, rLoud: 1.8 },
     audio(br, ld) { const M = this.MAP; return [rdLerp(M.sDark, M.sBright, br), BRU.Bc * rdLerp(M.rQuiet, M.rLoud, ld)]; },
@@ -202,7 +202,7 @@ vec2 SPL(vec2 s, float m, vec2 d){ vec2 e = d/max(length(d), 1e-3), z = mix(vec2
   },
 };
 // Barkley propagation-failure curve (a, b): above b a 1D pulse dies with this discretization
-// (computed by tests/rd_test.js --barkley-fail; regenerate it if ε, τ or D_u change)
+// (computed by bisection on a 1D pulse; recompute it if ε, τ or D_u change)
 const BAR_FAIL = [[0.5, 0.0738], [0.55, 0.0896], [0.6, 0.1058], [0.65, 0.1224], [0.7, 0.1395], [0.75, 0.1568], [0.8, 0.1745],
   [0.85, 0.1924], [0.9, 0.2106], [0.95, 0.229], [1, 0.2477]];
 const barFail = (a) => { const t = rdClamp((a - 0.5) / 0.05, 0, 9.999), i = Math.floor(t); return rdLerp(BAR_FAIL[i][1], BAR_FAIL[i + 1][1], t - i); };

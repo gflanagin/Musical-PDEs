@@ -389,10 +389,10 @@ body.drag::before{content:"Drop to play";position:fixed;inset:12px;border:2px da
 #nogl{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);z-index:30;background:#2a0f12;border:1px solid #803;padding:16px;border-radius:12px;max-width:420px}
 </style>
 <style>
-/* ===================== PANEL STYLE: "Studio" (chosen 2026-12-09) =====================
+/* ===================== PANEL STYLE: "Studio" =====================
    A flat DAW-style device panel layered over the base styles above, via <body data-theme="studio">:
    custom sliders with a filled portion (--p, set by fillRange in main.js), square toggles, segmented
-   meters, grey section title bars, orange accent. (Rack and Console were the other trial styles.) */
+   meters, grey section title bars, orange accent. */
 body[data-theme] #panel,body[data-theme] #bar,body[data-theme] #info .card{backdrop-filter:none;-webkit-backdrop-filter:none}
 body[data-theme] input[type=range]{-webkit-appearance:none;appearance:none;background:transparent;height:26px;cursor:pointer}
 body[data-theme] input[type=range]::-webkit-slider-runnable-track{height:var(--trk-h);border-radius:var(--trk-r);background:linear-gradient(to right,var(--trk-fill) var(--p,0%),var(--trk-bg) var(--p,0%));box-shadow:var(--trk-sh,none)}

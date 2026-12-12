@@ -1,5 +1,5 @@
 // ===========================================================================
-// Kick detector, time domain (replaces the 2048-point FFT detector; tests/fastkick*.py)
+// Kick detector, time domain
 //   y = HP2(40 Hz)·LP2(300 Hz) of the input (kick body; distorted kicks start their pitch sweep near
 //       300 Hz and only fall below 130 Hz ~23 ms later), z = HP2(130 Hz)·LP2(10 kHz) ("the rest").
 //   e_y, e_z = one-pole lowpass (τ = 8 ms) of y², z²;  Lk, Lo = their levels in dB at the end of each
@@ -9,7 +9,7 @@
 //     (2) that rise ≥ the rise of Lo over the same window − 8 dB   (broadband swells, crashes, drops: no),
 //     (3) Lk ≥ (80th percentile of Lk over the last 4 s, sampled at ~60 Hz) − 10 dB, and Lk > −90 dB,
 //     (4) ≥ 0.12 s since the last kick, and ≥ 200 ms since the start (or a reset).
-//   Latency on 15 songs: median 28 ms after the onset (old FFT detector: 56 ms), half the false triggers.
+//   Latency on 15 songs: median 28 ms after the onset.
 //   Strength of a detection: rk = the rise in dB (the page maps it to 1 + (rk − 8)/6, capped at 3).
 // Runs in an AudioWorklet during playback (KICK_WORKLET, built from this file's own source) and directly
 // on the decoded buffer in offline mode.

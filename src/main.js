@@ -41,7 +41,7 @@ const audio = {
       this.analyser.connect(this.delay); this.delay.connect(this.out);
       this.out.connect(this.ctx.destination);
       // kick detector on the audio thread; its detections queue up in feat.kickQ until the next frame.
-      // Without AudioWorklet the old FFT detector (feat.detectKick) runs instead.
+      // Without AudioWorklet the FFT detector (feat.detectKick) runs instead.
       try {
         const url = URL.createObjectURL(new Blob([KICK_WORKLET], { type: 'application/javascript' }));
         await this.ctx.audioWorklet.addModule(url); URL.revokeObjectURL(url);
@@ -148,12 +148,12 @@ const feat = {
   db: null, td: null, prev: null,
   // ---- kick tracker: how distorted each kick is (D) and how fast it dies (tau10) ----
   // ---- kick detector: src/kick.js (AudioWorklet live, KickDetector on the buffer offline) fills kickQ.
-  // Fallback when AudioWorklet is missing, the old FFT detector below (median latency ~56 ms vs ~28 ms).
+  // Fallback when AudioWorklet is missing, the FFT detector below (median latency ~56 ms vs ~28 ms).
   kickQ: [],
   // ---- FFT kick detector (40–130 Hz only). A kick must (1) rise ≥ 7 dB above the minimum of the last
   // 100 ms, (2) rise no less than 8 dB below how much the rest of the spectrum rose (so broadband
   // swells, crashes and drops don't count), (3) be within 10 dB of the song's recent (4 s) 80th-percentile
-  // low-end level. On a ground-truth test: 69/71 kicks found, 9 false triggers (old detector: 67).
+  // low-end level. On a ground-truth test: 69/71 kicks found, 9 false triggers.
   kh: [], kl: [], kickLvl: -100, kickTop: null,
   detectKick(kickP, restP) {
     const t = this.t, Lk = 10 * Math.log10(kickP + 1e-12), Lo = 10 * Math.log10(restP + 1e-12);
@@ -822,8 +822,7 @@ function step(dt) {
   const rRun = rNow + Math.max(0, wBeta);
   sim.sg = rRun > 0 ? rNow / rRun : 1;   // kick reaction may be below idle, even 0 (kicks freeze the reaction)
   // wave → reaction (prm.beta, steps/s at a full-strength crest) enters the shader as a fraction of rRun:
-  // local rate = max(0, rNow + beta·amplitude). beta > 0 speeds it up, never clipped (rRun includes the boost;
-  // it used to be capped at the kick rate, so a fresh ring did nothing while the reaction pulse was high);
+  // local rate = max(0, rNow + beta·amplitude). beta > 0 speeds it up, never clipped (rRun includes the boost);
   // beta < 0 slows it, and a crest with beta ≤ −rNow freezes the reaction there.
   const wFrac = rRun > 0 ? wBeta / rRun : 0;
   sim.rdAcc += rRun * M.spd * dt;            // M.spd: steps per "reaction step" of the sliders (Gray–Scott 1)
@@ -921,7 +920,7 @@ const ui = {
     this.setFK = setFK;
     $('fkMusic').addEventListener('click', () => setFK(true)); $('fkManual').addEventListener('click', () => setFK(false));
     setFK(prm.audioFK);
-    // info dialog: the longer explanations that used to sit in the control labels
+    // info dialog: the longer explanations of the controls
     const info = $('info'); let infoFrom = null;
     const showInfo = (on) => { info.hidden = !on; if (on) { infoFrom = document.activeElement; $('infoClose').focus(); } else if (infoFrom) infoFrom.focus(); };
     $('infoBtn').addEventListener('click', () => showInfo(true)); $('infoClose').addEventListener('click', () => showInfo(false));

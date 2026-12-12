@@ -1,6 +1,9 @@
-testaudio/*.wav
-testaudio/songs/
+# your own audio
+demo.mp3
+testaudio/
+*.raw
+
+# local notes, tests and test output (not published)
+private/
 shots/
 __pycache__/
-*.raw
-demo.mp3

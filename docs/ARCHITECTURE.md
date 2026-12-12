@@ -1,0 +1,98 @@
+# Architecture
+
+This document covers how the code is organized. For the equations, discretizations and constants,
+see [model.tex](model.tex).
+
+## Files
+
+```
+src/template.html  page markup and CSS, with /*FLUID*/ and /*MAIN*/ placeholders
+src/fluid.js       FFT, FFT2D, SpectralFluid: 2D vorticity Navier–Stokes with audio-band shell forcing
+src/rd.js          reaction kinetics (Gray–Scott, Brusselator, Barkley, complex Ginzburg–Landau):
+                   GLSL + JS per model, float64 CPU reference RDRef, linearization rdLinear
+src/mfg.js         aggregation–diffusion mode: parameters, CPU reference MFGRef, GPU solver
+src/kick.js        time-domain kick detector (also runs as an AudioWorklet)
+src/midi.js        MIDI logic with no DOM: parsing, control classification, mapping, pickup,
+                   the deck performance engine (MidiPerform)
+src/main.js        audio analysis, parameter mapping, WebGL passes, UI, offline mode, window.__viz
+src/midiui.js      Web MIDI ports, MIDI panel, guided setup, learn mode
+src/vj.js          VJ overlay and pop-out window
+build.py           inlines everything into index.html
+index.html         the built page (generated: do not edit)
+```
+
+`build.py` strips each module's `module.exports` line and pastes the modules into the template.
+The pure modules (`fluid`, `mfg`, `rd`, `midi`, `kick`) go in as globals. `main.js` is one block
+scope, and `midiui.js` and `vj.js` are inserted inside it, so they share its names without putting
+them on `window`. The pure modules also load in Node through `module.exports`.
+
+## One frame (stirred mode)
+
+`step(dt)` in `main.js` runs once per animation frame:
+
+1. **Audio analysis.** FFT spectrum, six band envelopes (sub … air), loudness, brightness (spectral
+   centroid), onsets, and kicks from the detector queue. Each kick gets descriptors: distortion,
+   decay time, pitch and strength.
+2. **Parameters.** Brightness and loudness set the kinetics' two parameters (for Gray–Scott, F and
+   k along the saddle-node curve k = √F/2 − F). Kicks drive the reaction pulse and the flow pulse.
+3. **Fluid (CPU, 64²).** A pseudo-spectral vorticity equation with 2/3 dealiasing. AB2 handles the
+   nonlinear and forcing terms; backward Euler handles viscosity and drag. Band b forces the
+   wavenumber shell |k| ≈ 2, 3, 5, 7, 10, 14. Substeps follow a spectral CFL condition, at most 16 per
+   frame. When more would be needed, the fluid runs slower than real time for that frame ("time
+   dilation") instead of going unstable.
+4. **Upload.** Velocity and vorticity go to the GPU as a 64² texture.
+5. **Transport (GPU, 512²).** Semi-Lagrangian advection of the chemicals with an RK2 backtrace and
+   Catmull–Rom interpolation clamped to the local 2×2 min/max. Bilinear interpolation would add
+   numerical diffusion about as large as the chemicals' own and wash out the patterns.
+6. **Shockwaves (GPU, 256², optional).** A damped Klein–Gordon equation, stepped with symplectic
+   Euler and carried by the flow. The pattern and the vorticity set the local wave speed. Kicks
+   launch sources, and the damping follows the kick spacing so rings don't pile up.
+7. **Reaction (GPU, 512²).** Explicit steps of the chosen kinetics. Each frame takes a variable
+   number of steps, capped at 64. A local reaction clock lets the waves speed the reaction up or
+   slow it down. The kill rate (or the model's equivalent) varies with the local vorticity, so the
+   pattern takes the shape of the eddies.
+8. **Measure and render.** Pattern coverage is measured every 8 frames; it feeds the optional fill
+   limiter and reseeds a dead canvas. NaN guards in the shaders and a reseed on non-finite means
+   keep the simulation running. The draw pass shades the chemical as a lit height field with the
+   chosen colormap.
+
+In aggregation mode the fluid, chemistry and waves for the stirred mode are not stepped. `mfgStep()`
+advances the density instead. Each step is an upwind finite-volume drift followed by a Fourier-space
+implicit solve on the GPU, and mass is conserved exactly.
+
+## Audio
+
+- **File playback**: the file is decoded with Web Audio and played through a 60 ms delay, which hides
+  the detector and analysis latency. The bands come from an `AnalyserNode`.
+- **Kick detector** (`src/kick.js`): band-limited energy envelopes (40–300 Hz against 130 Hz–10 kHz),
+  evaluated every 128 samples in an AudioWorklet. A kick is a fast rise in the low band that the rest
+  of the spectrum doesn't share. The median latency is about 28 ms. Without AudioWorklet support, an
+  FFT-based detector in `main.js` is used instead.
+
+## MIDI and VJ mode
+
+- MIDI writes to panel controls by id and fires the same `input` / `change` / `click` events as the
+  mouse. The simulation never sees MIDI directly, so the UI, `prm`, and the readouts stay consistent.
+- `midiClassify` works out what kind of control was moved: button, absolute knob, one of several
+  relative encodings, a 14-bit pair, or an endless jog position. The mapping is learned from the
+  hardware, so there are no per-model tables.
+- `MidiPerform` implements the deck layouts: Music / Visualizer deck modes, pages, hold-to-tune
+  toggles, pads, and the crossfader morph between presets. The VJ overlay renders `MidiPerform.view()`,
+  and its mouse actions call the same methods the controller does.
+- Jog wheels add a relaxing Gaussian vortex to the fluid (`SpectralFluid.addVortex`).
+
+## Persistent state
+
+Everything is stored in `localStorage`:
+
+| Key            | Contents                                   |
+|----------------|--------------------------------------------|
+| `stp.panel.v2` | which panel sections are open              |
+| `stp.presets.v1` | the 16 preset slots                      |
+| `stp.midi.v1`  | MIDI bindings and roles                    |
+| `stp.vj.v1`    | VJ mode on/off and the pads option         |
+
+The defaults live in `P0` in `main.js`. They must match the `value` / `checked` attributes in the
+template. `ui.init` also reads the checkboxes back into `prm`, because browsers can restore form
+state on reload.
+

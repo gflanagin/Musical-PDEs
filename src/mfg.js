@@ -8,7 +8,7 @@
 //   (0 for a silent band, threshold at a_on, (1 + ε_max) T at a full envelope)
 // Linear theory: σ(k) = −|k|² M̂(k)(T + K̂(k)), so band b clusters iff D_b > T, spacing 2π/k_b,
 // and every band forms at the same rate for the same envelope (that is what M̂ is for).
-// One step (IMEX, validated in tests/mfg_proto.py):
+// One step (IMEX):
 //   r = m + dt ∇·(m ∇V)                      upwind finite-volume flux (face CFL clamped to 0.5:
 //                                            a safety net for stale u_max estimates; dt uses 0.3)
 //   m̂' = (r̂ − dt A M̂ Λ m̂) / (1 − dt (ν + A) M̂ Λ),  A = λ max m,  Λ = 5-point Laplacian symbol
