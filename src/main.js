@@ -230,7 +230,7 @@ const feat = {
     const an = audio.analyser, n = 1024, sr = offline.on ? offline.buf.sampleRate : audio.ctx.sampleRate;
     if (!this.db || this.db.length !== n) { this.db = new Float32Array(n); this.prev = new Float32Array(n); }
     if (offline.on) offline.spectrum(this.db); else an.getFloatFrequencyData(this.db);
-    const hz = sr / 2048;
+    const hz = this.hz = sr / 2048;
     let flux = 0, bflux = 0, num = 0, den = 0, tot = 0;
     const E = new Float64Array(this.nb), cnt = new Float64Array(this.nb);
     let bassP = 0, hmP = 0, bassF = 0, kickP = 0, restP = 0, lowP = 0;   // 30–160 Hz (kick body) and 160–1600 Hz (where a distorted kick's harmonics land)
@@ -308,7 +308,7 @@ vec4 F(ivec2 q){ ivec2 n=NS(); return texelFetch(uState,(q%n+n)%n,0); }
 `;
 // one reaction–diffusion step of the current kinetics M (src/rd.js supplies DL, R, HS, …)
 const fsRD = (M) => HEAD + M.hs + M.glsl + `
-uniform float uP, uQ, uKap, uWs, uVoff, uSg, uBeta, uE0; uniform vec2 uSS, uLo, uHi; uniform sampler2D uVel, uWave;
+uniform float uP, uQ, uKap, uWs, uVoff, uSg, uBeta, uE0, uImgK, uQoff, uInv; uniform vec2 uSS, uLo, uHi; uniform sampler2D uVel, uWave, uImg;
 void main(){
   ivec2 p = ivec2(gl_FragCoord.xy);
   vec2 c = F(p).xy;
@@ -317,6 +317,9 @@ void main(){
   // other down, so different regions sit in different regimes and the pattern takes on the flow's structure
   float w = texture(uVel, gl_FragCoord.xy/vec2(NS()) + uVoff).z;
   float ql = uQ + uKap*tanh(w*uWs);
+  // image as a regime map: outside the image (mask m → 0) q moves toward the model's no-pattern value qOff,
+  // inside it keeps the music's value, so the pattern lives only in the image and grows back there after kicks
+  if (uImgK > 0.0) { float m = texture(uImg, gl_FragCoord.xy/vec2(NS())).r; if (uInv > 0.5) m = 1.0 - m; ql = mix(ql, uQoff, uImgK*(1.0 - m)); }
   // local reaction clock: global beat-pulse level plus a boost (or a slow-down) wherever a shockwave carries energy
   float sl = uSg;
   if (uBeta > 0.0) {
@@ -333,8 +336,12 @@ void main(){
 // wave cell) and the cap on the displacement (3 full-strength crests), 0 = off. φ is
 // interpolated bilinearly from the 256² wave lattice so the displacement has no 2×2 steps.
 const FS_ADV = HEAD + `
-uniform sampler2D uVel, uWave; uniform float uDisp, uVoff; uniform vec2 uPush;
-vec2 vel(vec2 pc){ return texture(uVel, pc/vec2(NS()) + uVoff).xy; }
+uniform sampler2D uVel, uWave, uImg; uniform float uDisp, uVoff, uHold, uInv; uniform vec2 uPush;
+// with an image, the chemicals inside it move with the flow slowed by (1 − hold·m): the image is a sticky region
+// the flow drags at, not one it sweeps through (the flow itself is unchanged; the kicks' push is not slowed)
+vec2 vel(vec2 pc){ vec2 u = texture(uVel, pc/vec2(NS()) + uVoff).xy;
+  if (uHold > 0.0) { float m = texture(uImg, pc/vec2(NS())).r; if (uInv > 0.5) m = 1.0 - m; u *= 1.0 - uHold*m; }
+  return u; }
 float phW(ivec2 q){ ivec2 n=textureSize(uWave,0); return texelFetch(uWave, (q%n+n)%n, 0).x; }
 float phB(vec2 x){ vec2 y = x - 0.5, f = fract(y); ivec2 i = ivec2(floor(y));
   return mix(mix(phW(i), phW(i+ivec2(1,0)), f.x), mix(phW(i+ivec2(0,1)), phW(i+ivec2(1,1)), f.x), f.y); }
@@ -359,6 +366,35 @@ void main(){
   vec2 p = gl_FragCoord.xy;
   vec2 pm = p - 0.5*uDisp*vel(p);       // midpoint (RK2) backtrace
   o = cr(p - uDisp*vel(pm) - push(p));
+}`;
+// the image as a source: seed sites on a jittered lattice about one pattern wavelength apart (≈ 12 cells). Each
+// frame a site inside the image fires with probability uP (= 1 − e^{−rate·dt}) if the pattern there is gone
+// (the model's COV at the site is 0), dropping the model's onset seed SPL in a disc of radius 5. The flow and the
+// kicks carry pattern out of the image, where it dies (regime map), and the image keeps re-igniting it: Gray–Scott's
+// blank state is stable, so without a source an emptied letter stays empty. uAll = 1 fires every site inside the
+// image whatever is there ("Seed from image"): a field of spots in the image's shape, not a solid block (a solid
+// block decays in Gray–Scott's sparse-spot regime).
+const fsImgSeed = (M) => HEAD + M.hs + M.glsl + `
+uniform sampler2D uImg; uniform float uInv, uP, uAll; uniform uint uFrame;
+uint hsh(uvec3 v){ v = v*1664525u + 1013904223u; v.x += v.y*v.z; v.y += v.z*v.x; v.z += v.x*v.y; v ^= v >> 16u;
+  v.x += v.y*v.z; v.y += v.z*v.x; v.z += v.x*v.y; return v.x; }
+float h01(uvec3 v){ return float(hsh(v) >> 8u)/16777216.0; }
+void main(){
+  ivec2 p = ivec2(gl_FragCoord.xy); vec4 s = F(p); vec2 n = vec2(NS());
+  int K = int(n.x/12.0 + 0.5); float S = n.x/float(K);           // K sites per side, so the lattice tiles the torus
+  ivec2 c0 = ivec2(floor(gl_FragCoord.xy/S));
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    ivec2 c = ((c0 + ivec2(i, j)) % K + K) % K; uvec3 hc = uvec3(uvec2(c), 0u);
+    vec2 ctr = (vec2(c) + 0.5 + 0.6*(vec2(h01(hc + uvec3(0,0,1u)), h01(hc + uvec3(0,0,2u))) - 0.5))*S;
+    float m = texture(uImg, ctr/n).r; if (uInv > 0.5) m = 1.0 - m;
+    m = smoothstep(0.4, 0.8, m);
+    if (m <= 0.0 || h01(uvec3(uvec2(c), uFrame + 7u)) >= uP*m) continue;
+    if (uAll < 0.5 && COV(F(ivec2(ctr)).xy) > 0.5) continue;
+    vec2 d = (fract((gl_FragCoord.xy - ctr)/n + 0.5) - 0.5)*n;
+    float w = 1.0 - smoothstep(2.75, 5.0, length(d));
+    if (w > 0.0) s.xy = SPL(s.xy, w, d);
+  }
+  o = s;
 }`;
 // onset seeds: SPL (per model) inside each disc; a negative strength relaxes toward the steady state
 const fsSplat = (M) => HEAD + M.hs + M.glsl + `
@@ -455,7 +491,7 @@ vec3 cmap(float t){
   return mix(uCm[i], uCm[i+1], x - float(i)); }`;
 // display height H (per model), c = smoothstep(HS.x, HS.y, H), relief from ∇H × HS.z
 const fsDraw = (M) => HEAD + M.hs + M.glsl + `
-uniform sampler2D uVel, uWave; uniform vec2 uRes; uniform float uZoom, uHue, uFlash, uVoff, uWaveVis, uE0; uniform int uView;
+uniform sampler2D uVel, uWave, uTrail; uniform vec2 uRes; uniform float uZoom, uHue, uFlash, uVoff, uWaveVis, uE0, uTrOn; uniform int uView;
 vec4 bil(vec2 pc){ vec2 q=pc-0.5, fl=floor(q), f=q-fl; ivec2 i=ivec2(fl);
   return mix(mix(F(i),F(i+ivec2(1,0)),f.x), mix(F(i+ivec2(0,1)),F(i+ivec2(1,1)),f.x), f.y); }
 vec3 pal(float t){ return 0.5 + 0.5*cos(6.28318*(vec3(1.0,1.0,1.0)*t + vec3(0.0,0.12,0.25) + uHue)); }
@@ -472,23 +508,162 @@ void main(){
   float w = texture(uVel, fract(uv) + uVoff).z;
   vec3 flow = mix(vec3(0.10,0.55,0.95), vec3(0.98,0.35,0.30), 0.5+0.5*tanh(0.35*w)) * min(1.0, abs(tanh(0.35*w))*1.4);
   vec3 bg = vec3(0.025,0.03,0.05);
-  if(uView>=1) bg += 0.22*flow;
+  if(uView==1 || uView==2) bg += 0.22*flow;
   vec3 chem = cmap(c) * (0.35 + 0.85*dif) + 0.35*spec*c;
   vec3 col = mix(bg, chem, smoothstep(0.0, 0.35, c));
   if(uView==2) col = bg*0.4 + 0.9*flow + 0.10*c;
   if (uWaveVis > 0.0) { float ring = min(1.0, sqrt(max(texelFetch(uWave, ivec2(fract(uv)*vec2(textureSize(uWave,0))), 0).z, 0.0)/uE0));
     if (!isnan(ring)) col += uWaveVis*0.28*vec3(0.55,0.85,1.0)*ring*ring; }
+  // flow tracers (screen-space trail buffer): screen blend over the chemicals; "Tracers only" shows them alone
+  if (uTrOn > 0.0) { vec3 tr = 1.0 - exp(-max(texelFetch(uTrail, ivec2(gl_FragCoord.xy), 0).rgb, 0.0));
+    col = uView == 3 ? bg*0.6 + tr : 1.0 - (1.0 - col)*(1.0 - tr); }
+  else if (uView == 3) col = bg*0.6;
   if (any(isnan(col))) col = vec3(0.0);
   col *= 1.0 + uFlash*0.35;
   vec2 v = gl_FragCoord.xy/uRes - 0.5; col *= 1.0 - 0.35*dot(v,v);
   o = vec4(pow(col, vec3(0.9)), 1.0);
 }`;
 
-function prog(fs) {
+// ---- particles: flow tracers (stirred mode) and sand (Chladni mode) --------------------------------------
+// state texture (x, y, age, lifetime), one texel per particle; random numbers from a hash of the texel and a seed
+const PART_GLSL = `
+uvec2 pcg2(uvec2 v){ v = v*1664525u + 1013904223u; v.x += v.y*1664525u; v.y += v.x*1664525u; v ^= v >> 16u;
+  v.x += v.y*1664525u; v.y += v.x*1664525u; v ^= v >> 16u; return v; }
+vec2 rnd2(uint salt){ return vec2(pcg2(uvec2(gl_FragCoord.xy) ^ uvec2(salt*747796405u, floatBitsToUint(uSeed) + salt))) / 4294967296.0; }
+vec4 vF(ivec2 q){ ivec2 n = textureSize(uVel,0); return texelFetch(uVel, (q%n+n)%n, 0); }
+// fluid velocity at x ∈ [0,1)² (the chemistry tile), Catmull–Rom through the 64² nodes (node i sits at i/64, as
+// in the chemistry's bilinear lookup); unclamped: the field is smooth (|k| ≤ 21 after dealiasing)
+vec2 vel(vec2 x){
+  vec2 g = x*vec2(textureSize(uVel,0)), fl = floor(g), f = g - fl; ivec2 i0 = ivec2(fl);
+  vec4 wx = vec4(f.x*(-0.5+f.x*(1.0-0.5*f.x)), 1.0+f.x*f.x*(-2.5+1.5*f.x), f.x*(0.5+f.x*(2.0-1.5*f.x)), f.x*f.x*(-0.5+0.5*f.x));
+  vec4 wy = vec4(f.y*(-0.5+f.y*(1.0-0.5*f.y)), 1.0+f.y*f.y*(-2.5+1.5*f.y), f.y*(0.5+f.y*(2.0-1.5*f.y)), f.y*f.y*(-0.5+0.5*f.y));
+  vec2 r = vec2(0.0);
+  for (int j=0;j<4;j++) for (int i=0;i<4;i++) r += wx[i]*wy[j]*vF(i0+ivec2(i-1,j-1)).xy;
+  return r;
+}`;
+// tracers: dx/dt = u(x) + u_w(x), the chemistry's own transport (RK2 midpoint, uSub substeps, uH = T/2π tile
+// units per unit velocity), plus the wave push (same displacement as the chemistry's backtrace, in tile units).
+// After its lifetime (2–6 s) a tracer reappears at a uniform random point, which keeps the cloud uniform.
+const FS_TRK = HEAD + `
+uniform sampler2D uVel, uWave; uniform float uH, uDt, uSeed, uNG; uniform vec2 uPush; uniform int uSub;
+${PART_GLSL}
+float phW(ivec2 q){ ivec2 n=textureSize(uWave,0); return texelFetch(uWave, (q%n+n)%n, 0).x; }
+float phB(vec2 x){ vec2 y = x - 0.5, f = fract(y); ivec2 i = ivec2(floor(y));
+  return mix(mix(phW(i), phW(i+ivec2(1,0)), f.x), mix(phW(i+ivec2(0,1)), phW(i+ivec2(1,1)), f.x), f.y); }
+vec2 push(vec2 uv){
+  if (uPush.x == 0.0) return vec2(0.0);
+  vec2 x = uv*vec2(textureSize(uWave,0));
+  vec2 g = 0.5*vec2(phB(x+vec2(1,0)) - phB(x-vec2(1,0)), phB(x+vec2(0,1)) - phB(x-vec2(0,1)));
+  vec2 d = uPush.x*g; float L = length(d);
+  if (isnan(L) || isinf(L)) return vec2(0.0);
+  return (L > uPush.y ? d*(uPush.y/L) : d)/uNG;
+}
+void main(){
+  vec4 s = F(ivec2(gl_FragCoord.xy)); vec2 x = s.xy;
+  float h = uH/float(uSub);
+  for (int k=0;k<8;k++){ if (k >= uSub) break; vec2 xm = x + 0.5*h*vel(fract(x)); x += h*vel(fract(xm)); }
+  x += push(fract(x));
+  float age = s.z + uDt, life = s.w;
+  if (age > life || any(isnan(x)) || any(isinf(x)) || life <= 0.0) { x = rnd2(1u); age = 0.0; life = mix(2.0, 6.0, rnd2(2u).x); }
+  o = vec4(fract(x), age, life);
+}`;
+// sand on the plate torus [0,2)² (four mirrored plates): Euler–Maruyama for dX = −χ∇A² dt + √(2κ(A² + ε)) dW
+// (Itô), uSub substeps; the drift is capped at 0.005 plate per substep. Optional stirring by the fluid
+// (uStir = gain·T/π: fluid [0,2π)² ↔ plate torus [0,2)²). Grains never respawn.
+const FS_SAND = HEAD + `
+uniform sampler2D uVel, uFld; uniform float uDt, uKap, uChi, uEps, uSeed, uStir; uniform int uSub;
+${PART_GLSL}
+void main(){
+  vec4 s = F(ivec2(gl_FragCoord.xy)); vec2 x = s.xy;
+  float h = uDt/float(uSub);
+  for (int k=0;k<32;k++){ if (k >= uSub) break;
+    vec3 f = texture(uFld, x*0.5).xyz;
+    vec2 dr = -uChi*f.yz*h; float L = length(dr); if (L > 0.005) dr *= 0.005/L;
+    vec2 u = rnd2(uint(3 + 2*k)); vec2 xi = sqrt(-2.0*log(max(u.x, 1e-7)))*vec2(cos(6.2831853*u.y), sin(6.2831853*u.y));
+    x += dr + sqrt(2.0*uKap*(max(f.x, 0.0) + uEps)*h)*xi;
+  }
+  if (uStir != 0.0) x += uStir*vel(fract(x*0.5));
+  if (any(isnan(x)) || any(isinf(x))) x = 2.0*rnd2(1u);
+  o = vec4(mod(x, 2.0), s.z + uDt, s.w);
+}`;
+// pour the sand: uniform on the torus, or (uImgOn) by rejection sampling of the image mask, one copy per plate
+const FS_SANDSEED = HEAD + `
+uniform sampler2D uImg; uniform float uSeed, uImgOn, uInv;
+uvec2 pcg2(uvec2 v){ v = v*1664525u + 1013904223u; v.x += v.y*1664525u; v.y += v.x*1664525u; v ^= v >> 16u;
+  v.x += v.y*1664525u; v.y += v.x*1664525u; v ^= v >> 16u; return v; }
+vec2 rnd2(uint salt){ return vec2(pcg2(uvec2(gl_FragCoord.xy) ^ uvec2(salt*747796405u, floatBitsToUint(uSeed) + salt))) / 4294967296.0; }
+void main(){
+  vec2 x = 2.0*rnd2(1u);
+  if (uImgOn > 0.0) for (int k=0;k<32;k++){ vec2 y = 2.0*rnd2(uint(5 + k)); float m = texture(uImg, fract(y)).r; if (uInv > 0.5) m = 1.0 - m;
+    if (rnd2(uint(60 + k)).x < m) { x = y; break; } }
+  o = vec4(x, 0.0, 1e9);
+}`;
+// the plate's vibration A²(x) and its gradient on [0,2)² (texel i at x = (i + 0.5)·2/res), summed over the modes
+// [n, m, coef, slot] from ClaPlate.modes() (src/chladni.js): A² = Σ_slots (Σ coef·cos(nπx)cos(mπy))²
+const FS_CLAF = `#version 300 es
+precision highp float; precision highp int; out vec4 o;
+uniform vec4 uM[${CLA.maxModes}]; uniform int uN; uniform float uRes;
+void main(){
+  const float PI = 3.14159265359; vec2 x = gl_FragCoord.xy*(2.0/uRes);
+  float A2 = 0.0, gx = 0.0, gy = 0.0, S = 0.0, Sx = 0.0, Sy = 0.0; int cur = -1;
+  for (int i=0;i<${CLA.maxModes};i++){ if (i >= uN) break;
+    vec4 m = uM[i]; int sl = int(m.w + 0.5);
+    if (sl != cur) { A2 += S*S; gx += 2.0*S*Sx; gy += 2.0*S*Sy; S = 0.0; Sx = 0.0; Sy = 0.0; cur = sl; }
+    float ax = PI*m.x*x.x, ay = PI*m.y*x.y, cx = cos(ax), sx = sin(ax), cy = cos(ay), sy = sin(ay);
+    S += m.z*cx*cy; Sx -= m.z*PI*m.x*sx*cy; Sy -= m.z*PI*m.y*cx*sy;
+  }
+  A2 += S*S; gx += 2.0*S*Sx; gy += 2.0*S*Sy;
+  o = vec4(A2, gx, gy, 1.0);
+}`;
+// Chladni picture: dark plate (optionally tinted by A²), sand density from the trail buffer through the colormap
+const FS_CLAD = `#version 300 es
+precision highp float; precision highp sampler2D; precision highp int; out vec4 o;
+uniform sampler2D uFld, uTrail; uniform vec2 uRes; uniform float uZoom, uHue, uFlash, uVib;
+vec3 pal(float t){ return 0.5 + 0.5*cos(6.28318*(vec3(1.0,1.0,1.0)*t + vec3(0.0,0.12,0.25) + uHue)); }
+${CMAP_GLSL}
+void main(){
+  vec2 uv = (gl_FragCoord.xy - 0.5*uRes)/min(uRes.x,uRes.y)/uZoom + 0.5;   // plate units, plate = [0,1]²
+  vec3 bg = vec3(0.028, 0.03, 0.04);
+  if (uVib > 0.0) { float a = texture(uFld, uv*0.5).x; if (!isnan(a)) bg += uVib*0.12*cmap(clamp(0.3*a, 0.0, 1.0))*(1.0 - exp(-0.7*max(a, 0.0))); }
+  float d = max(texelFetch(uTrail, ivec2(gl_FragCoord.xy), 0).r, 0.0), t = 1.0 - exp(-d);
+  vec3 col = mix(bg, cmap(0.2 + 0.8*t), t);
+  if (any(isnan(col))) col = vec3(0.0);
+  col *= 1.0 + uFlash*0.25;
+  vec2 v = gl_FragCoord.xy/uRes - 0.5; col *= 1.0 - 0.35*dot(v,v);
+  o = vec4(pow(col, vec3(0.9)), 1.0);
+}`;
+// particles drawn into the trail buffer: points (and, with uLine, a segment from last frame's position), one
+// copy per visible tile of period uPer; additive. Colour: white, or the colormap by speed / by vorticity
+const VS_PT = `#version 300 es
+precision highp float; precision highp sampler2D; precision highp int;
+uniform sampler2D uP0, uP1, uVel; uniform vec2 uRes, uT0; uniform float uZoom, uPer, uWs, uUs, uA, uPt, uHue; uniform int uW, uTN, uCol, uLine;
+out vec3 vC;
+vec3 pal(float t){ return 0.5 + 0.5*cos(6.28318*(vec3(1.0,1.0,1.0)*t + vec3(0.0,0.12,0.25) + uHue)); }
+${CMAP_GLSL}
+void main(){
+  int id = uLine == 1 ? gl_VertexID >> 1 : gl_VertexID; ivec2 q = ivec2(id % uW, id / uW);
+  vec4 b = texelFetch(uP1, q, 0); vec2 p = b.xy;
+  if (uLine == 1 && (gl_VertexID & 1) == 0) { vec4 a = texelFetch(uP0, q, 0); vec2 d = a.xy - b.xy;
+    d -= uPer*floor(d/uPer + 0.5);                                     // wrapped across the tile edge: unwrap it
+    if (b.z >= a.z) p = b.xy + d; }                                    // respawned (age reset): a point, not a streak
+  vec2 t = uT0 + vec2(float(gl_InstanceID % uTN), float(gl_InstanceID / uTN));
+  vec2 fr = (p + t*uPer - 0.5)*uZoom*min(uRes.x, uRes.y) + 0.5*uRes;
+  gl_Position = vec4(fr/uRes*2.0 - 1.0, 0.0, 1.0); gl_PointSize = uPt;
+  vec3 c = vec3(1.0);
+  if (uCol > 0) { vec4 v = texture(uVel, b.xy + 0.5/vec2(textureSize(uVel,0)));
+    c = cmap(uCol == 1 ? 1.0 - exp(-length(v.xy)*uUs) : 0.5 + 0.5*tanh(v.z*uWs)); }
+  vC = c*uA;
+}`;
+const FS_PT = `#version 300 es
+precision mediump float; in vec3 vC; out vec4 o; void main(){ o = vec4(vC, 1.0); }`;
+const FS_ZERO = `#version 300 es
+precision mediump float; out vec4 o; void main(){ o = vec4(0.0); }`;
+
+function prog(fs, vs = VS) {
   const mk = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
     if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
   const p = gl.createProgram();
-  gl.attachShader(p, mk(gl.VERTEX_SHADER, VS)); gl.attachShader(p, mk(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(p);
+  gl.attachShader(p, mk(gl.VERTEX_SHADER, vs)); gl.attachShader(p, mk(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(p);
   if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
   const u = {}; const cnt = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
   for (let i = 0; i < cnt; i++) { const info = gl.getActiveUniform(p, i); const name = info.name.replace(/\[0\]$/, ''); u[name] = gl.getUniformLocation(p, info.name); }
@@ -504,6 +679,13 @@ function tex(w, h, ifmt, type, filter, data) {
 
 let P, state, velTex, vao, mfg = null;
 const chem = { s: null, cur: 0, n: NGS }, wave = { s: null, cur: 0, n: NW };
+// particles (tracers or sand): ping-pong state textures, side² particles; kind 'trk' | 'sand'; per = torus period
+const parts = { s: null, cur: 0, n: 0, kind: '', per: 1, fresh: false };
+const trail = { t: null, f: null, w: 0, h: 0 };            // screen-size RGBA16F buffer the particles are drawn into
+const imgS = { tex: null, has: false, name: '' };          // the image mask (R8, NGS², row 0 = bottom)
+const claF = { t: null, f: null, n: 512 };                 // plate vibration field (A², ∇A²) on [0,2)²
+const plate = new ClaPlate();
+const claModes = new Float32Array(4 * CLA.maxModes);
 const red = { t: null, f: null, buf: new Float32Array((NGS / 8) ** 2 * 4) };
 // GPU resources are (re)built here; also called after the browser restores a lost WebGL context
 function initGL() {
@@ -511,7 +693,12 @@ function initGL() {
   glOK = true;
   try {
     chem.cur = 0; wave.cur = 0;
-    P = { adv: prog(FS_ADV), wred: prog(FS_WRED), k: {} };
+    P = { adv: prog(FS_ADV), wred: prog(FS_WRED), k: {}, trk: prog(FS_TRK), sand: prog(FS_SAND), sseed: prog(FS_SANDSEED),
+      claf: prog(FS_CLAF), clad: prog(FS_CLAD), pt: prog(FS_PT, VS_PT), zero: prog(FS_ZERO) };
+    parts.s = null; parts.n = 0; trail.t = null; trail.w = 0;
+    imgS.tex = gl.createTexture(); imgUpload(imgS.mask || null);
+    claF.t = tex(claF.n, claF.n, gl.RGBA16F, gl.HALF_FLOAT, gl.LINEAR); claF.f = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, claF.f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, claF.t, 0);
     KP('gs');   // other kinetics compile on first use (this runs before prm exists)
     red.t = tex(NGS / 8, NGS / 8, gl.RGBA32F, gl.FLOAT, gl.NEAREST); red.f = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, red.f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, red.t, 0);
@@ -533,10 +720,11 @@ canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); glOK = 
 canvas.addEventListener('webglcontextrestored', () => { initGL(); WAVE.e0 = 40; reseedAll(); });
 // the programs that depend on the kinetics, compiled on first use and cached per model
 function KP(id = prm.kin) {
-  if (!P.k[id]) { const M = RD[id]; P.k[id] = { rd: prog(fsRD(M)), splat: prog(fsSplat(M)), draw: prog(fsDraw(M)), red: prog(fsRed(M)), wave: prog(fsWave(M)), wfill: prog(fsWFill(M)) }; }
+  if (!P.k[id]) { const M = RD[id]; P.k[id] = { rd: prog(fsRD(M)), splat: prog(fsSplat(M)), draw: prog(fsDraw(M)), red: prog(fsRed(M)), wave: prog(fsWave(M)), wfill: prog(fsWFill(M)), iseed: prog(fsImgSeed(M)) }; }
   return P.k[id];
 }
-function rdUniforms(u, M, p, q, kap, ws, sg, beta, ss) {
+function rdUniforms(u, M, p, q, kap, ws, sg, beta, ss, imgK = 0) {
+  gl.uniform1f(u.uImgK, imgK); gl.uniform1f(u.uQoff, M.imgOff); gl.uniform1f(u.uInv, prm && prm.imgInv ? 1 : 0);
   gl.uniform1f(u.uP, p); gl.uniform1f(u.uQ, q); gl.uniform1f(u.uKap, kap); gl.uniform1f(u.uWs, ws); gl.uniform1f(u.uSg, sg);
   gl.uniform1f(u.uBeta, beta); gl.uniform1f(u.uE0, WAVE.e0); gl.uniform2f(u.uSS, ss[0], ss[1]);
   gl.uniform2f(u.uLo, M.lo[0], M.lo[1]); gl.uniform2f(u.uHi, M.hi[0], M.hi[1]);
@@ -549,6 +737,9 @@ function pass(pr, setup, field = chem, toScreen = false) {
   if (pr.u.uVel) bindTex(1, velTex, pr.u.uVel);
   if (pr.u.uWave) bindTex(2, wave.s[wave.cur].t, pr.u.uWave);
   if (pr.u.uChem) bindTex(3, chem.s[chem.cur].t, pr.u.uChem);
+  if (pr.u.uImg) bindTex(4, imgS.tex, pr.u.uImg);
+  if (pr.u.uTrail) bindTex(5, trail.t, pr.u.uTrail);
+  if (pr.u.uFld) bindTex(6, claF.t, pr.u.uFld);
   if (pr.u.uVoff) gl.uniform1f(pr.u.uVoff, 0.5 / NFL);
   setup && setup(pr.u);
   if (toScreen) { gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, canvas.width, canvas.height); }
@@ -560,6 +751,143 @@ function clearWave() {
   if (!glOK) return;
   const z = new Float32Array(NW * NW * 4);
   for (const w of wave.s) { gl.bindTexture(gl.TEXTURE_2D, w.t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, NW, NW, 0, gl.RGBA, gl.FLOAT, z); }
+}
+
+// ---- particles ----
+// (re)allocate side² particles of a kind: tracers start uniform on the tile with random ages and lifetimes;
+// sand is poured by FS_SANDSEED (uniform, or from the image)
+function partAlloc(side, kind) {
+  for (const p of parts.s || []) { gl.deleteTexture(p.t); gl.deleteFramebuffer(p.f); }
+  const d = new Float32Array(side * side * 4);
+  for (let i = 0; i < side * side; i++) { d[4 * i] = Math.random(); d[4 * i + 1] = Math.random(); const life = 2 + 4 * Math.random(); d[4 * i + 2] = life * Math.random(); d[4 * i + 3] = life; }
+  parts.s = [0, 1].map(() => { const t = tex(side, side, gl.RGBA32F, gl.FLOAT, gl.NEAREST, d); const f = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0); return { t, f }; });
+  parts.n = side; parts.cur = 0; parts.kind = kind; parts.per = kind === 'sand' ? 2 : 1; parts.fresh = true;
+  if (kind === 'sand') pourSand(false);
+}
+function pourSand(fromImage) {
+  // with no music, a logo of sand rests for 3 s before the idle plate shakes it (it ramps in over the 4th);
+  // music shakes it at once
+  sim.claRest = fromImage && imgS.has ? 4 : 0;
+  pass(P.sseed, (u) => { gl.uniform1f(u.uSeed, Math.random() * 1e4); gl.uniform1f(u.uImgOn, fromImage && imgS.has ? 1 : 0); gl.uniform1f(u.uInv, prm.imgInv ? 1 : 0); }, parts);
+  // both buffers equal: no streaks on the first frame
+  gl.bindFramebuffer(gl.READ_FRAMEBUFFER, parts.s[parts.cur].f); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, parts.s[1 - parts.cur].f);
+  gl.blitFramebuffer(0, 0, parts.n, parts.n, 0, 0, parts.n, parts.n, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  parts.fresh = true;
+}
+// the trail buffer fades by e^{−dt/τ} each frame (τ = 0: cleared), then the particles are added to it
+function trailFade(dt, tau) {
+  const W = canvas.width, H = canvas.height;
+  if (!trail.t || trail.w !== W || trail.h !== H) {
+    if (trail.t) { gl.deleteTexture(trail.t); gl.deleteFramebuffer(trail.f); }
+    trail.t = tex(W, H, gl.RGBA16F, gl.HALF_FLOAT, gl.NEAREST); trail.f = gl.createFramebuffer(); trail.w = W; trail.h = H;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, trail.f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, trail.t, 0);
+    gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, trail.f); gl.viewport(0, 0, W, H);
+  if (!(tau > 0) || parts.fresh) { gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); return; }
+  gl.useProgram(P.zero.p); gl.bindVertexArray(vao);
+  gl.enable(gl.BLEND); gl.blendColor(0, 0, 0, Math.exp(-dt / tau)); gl.blendFunc(gl.ZERO, gl.CONSTANT_ALPHA);
+  gl.drawArrays(gl.TRIANGLES, 0, 3); gl.disable(gl.BLEND);
+}
+// draw the particles into the trail buffer, one copy per tile of period per that the view shows
+function partDraw(o) {
+  const W = canvas.width, H = canvas.height, mn = Math.min(W, H), per = parts.per;
+  const x0 = 0.5 - 0.5 * W / mn / o.zoom, x1 = 0.5 + 0.5 * W / mn / o.zoom, y0 = 0.5 - 0.5 * H / mn / o.zoom, y1 = 0.5 + 0.5 * H / mn / o.zoom;
+  const i0 = Math.floor(x0 / per), j0 = Math.floor(y0 / per), nx = Math.floor(x1 / per) - i0 + 1, ny = Math.floor(y1 / per) - j0 + 1;
+  const pr = P.pt; gl.useProgram(pr.p); gl.bindVertexArray(vao);
+  bindTex(0, parts.s[1 - parts.cur].t, pr.u.uP0); bindTex(1, parts.s[parts.cur].t, pr.u.uP1); bindTex(2, velTex, pr.u.uVel);
+  const u = pr.u;
+  gl.uniform2f(u.uRes, W, H); gl.uniform2f(u.uT0, i0, j0); gl.uniform1f(u.uZoom, o.zoom); gl.uniform1f(u.uPer, per);
+  gl.uniform1f(u.uWs, 1 / (1.5 * (fluid.wrms || 1) + 1e-3)); gl.uniform1f(u.uUs, 1 / (1.5 * (fluid.urms || 1) + 1e-3));
+  gl.uniform1f(u.uA, o.a); gl.uniform1f(u.uPt, o.pt || 1); gl.uniform1f(u.uHue, o.hue || 0);
+  gl.uniform1i(u.uW, parts.n); gl.uniform1i(u.uTN, nx); gl.uniform1i(u.uCol, o.col || 0);
+  gl.uniform3fv(u.uCm, sim.cm.a); gl.uniform1i(u.uCmN, sim.cm.n);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, trail.f); gl.viewport(0, 0, W, H);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+  const N = parts.n * parts.n;
+  if (o.line && !parts.fresh) { gl.uniform1i(u.uLine, 1); gl.drawArraysInstanced(gl.LINES, 0, 2 * N, nx * ny); }
+  gl.uniform1i(u.uLine, 0); gl.drawArraysInstanced(gl.POINTS, 0, N, nx * ny);
+  gl.disable(gl.BLEND); parts.fresh = false;
+}
+// flow tracers for this frame: T = fluid time advanced.
+// Brightness is normalized so a uniform cloud has about the same overall light whatever the count, zoom and trail:
+// a pixel is crossed ≈ ρ·v·τ times per trail length (ρ tracers per px², v px per frame, τ in frames), so each
+// tracer adds trA·1.5/(ρ (1 + v τ)), and the trail sum stays O(trA)
+function tracerStep(dt, T) {
+  const side = prm.trN;
+  if (parts.kind !== 'trk' || parts.n !== side) partAlloc(side, 'trk');
+  const H = T / (2 * Math.PI), umax = fluid.umax || 3 * (fluid.urms || 0);
+  const nsub = clamp(Math.ceil(Math.abs(H) * umax * NFL), 1, 8);
+  const pushK = prm.trPush && prm.waves && prm.wpush ? prm.wpush * dt * prm.wspeed * NW / Math.sqrt(WAVE.e0 / 2) : 0;
+  pass(P.trk, (u) => { gl.uniform1f(u.uH, H); gl.uniform1f(u.uDt, dt); gl.uniform1f(u.uSeed, Math.random() * 1e4); gl.uniform1f(u.uNG, NGS);
+    gl.uniform2f(u.uPush, pushK, 3 * prm.wpush * dt); gl.uniform1i(u.uSub, nsub); }, parts);
+  trailFade(dt, prm.trTau);
+  const tilePx = prm.zoom * Math.min(canvas.width, canvas.height), rho = side * side / (tilePx * tilePx);
+  const vPx = (fluid.urms || 0.5) * Math.abs(H) * tilePx, tauF = prm.trTau / Math.max(dt, 1e-3);
+  partDraw({ zoom: prm.zoom, a: prm.trA * 1.5 / (rho * (1 + vPx * tauF)), col: prm.trCol, line: true, hue: sim.hue });
+}
+
+// ---- image (logo) input: a mask m ∈ [0,1] on the chemistry tile ----
+// fit inside the tile with a 10% margin; alpha if the image has transparency, else luminance, inverted when the
+// border is lighter than the middle (dark logo on white); stretched to [0,1]; Gaussian blur σ = 3 px so the
+// regime boundary is a few cells wide. Returned with row 0 at the top (canvas order).
+function imgMask(src) {
+  const n = NGS, cv = document.createElement('canvas'); cv.width = cv.height = n;
+  const cx = cv.getContext('2d', { willReadFrequently: true });
+  const sc = 0.8 * n / Math.max(src.width, src.height), w = Math.max(1, Math.round(src.width * sc)), h = Math.max(1, Math.round(src.height * sc));
+  const ox = (n - w) >> 1, oy = (n - h) >> 1;
+  cx.clearRect(0, 0, n, n); cx.drawImage(src, ox, oy, w, h);
+  const d = cx.getImageData(0, 0, n, n).data, m = new Float32Array(n * n);
+  let transp = 0, ring = 0, nring = 0, mid = 0, nmid = 0;
+  for (let y = oy; y < oy + h; y++) for (let x = ox; x < ox + w; x++) if (d[4 * (y * n + x) + 3] < 250) transp++;
+  const useA = transp > 0.02 * w * h;
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const i = y * n + x, a = d[4 * i + 3] / 255, lum = (0.2126 * d[4 * i] + 0.7152 * d[4 * i + 1] + 0.0722 * d[4 * i + 2]) / 255;
+    const inR = x >= ox && x < ox + w && y >= oy && y < oy + h;
+    m[i] = useA ? (inR ? a : 0) : inR ? lum : -1;
+    if (!useA && inR) { const edge = x < ox + 2 || x >= ox + w - 2 || y < oy + 2 || y >= oy + h - 2; if (edge) { ring += lum; nring++; } else { mid += lum; nmid++; } }
+  }
+  if (!useA) {
+    const bgL = nring ? ring / nring : 1, inv = bgL > (nmid ? mid / nmid : 0.5);
+    for (let i = 0; i < n * n; i++) { const v = m[i] < 0 ? bgL : m[i]; m[i] = inv ? 1 - v : v; }
+  }
+  let lo = Infinity, hi = -Infinity; for (const v of m) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+  for (let i = 0; i < n * n; i++) m[i] = hi > lo ? (m[i] - lo) / (hi - lo) : 0;
+  // separable periodic Gaussian blur, σ = 3 px
+  const r = 9, k = Array.from({ length: 2 * r + 1 }, (_, j) => Math.exp(-((j - r) ** 2) / 18)), ks = k.reduce((a, b) => a + b);
+  const tmp = new Float32Array(n * n);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { let s = 0; for (let j = -r; j <= r; j++) s += k[j + r] * m[y * n + ((x + j + n) % n)]; tmp[y * n + x] = s / ks; }
+  const out = new Uint8Array(n * n);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { let s = 0; for (let j = -r; j <= r; j++) s += k[j + r] * tmp[((y + j + n) % n) * n + x]; out[y * n + x] = Math.round(255 * clamp(s / ks, 0, 1)); }
+  return out;
+}
+// upload the mask (canvas order: flipped so row 0 is the bottom, like the chemistry); null = blank (all 1)
+function imgUpload(mask) {
+  if (!gl || !imgS.tex) return;
+  const n = mask ? NGS : 1, d = new Uint8Array(n * n);
+  if (mask) for (let y = 0; y < n; y++) d.set(mask.subarray((n - 1 - y) * n, (n - y) * n), y * n); else d[0] = 255;
+  gl.bindTexture(gl.TEXTURE_2D, imgS.tex); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, n, n, 0, gl.RED, gl.UNSIGNED_BYTE, d); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+}
+// the chemistry from the image: the onset seed inside, the steady state outside
+// p = firing probability per site (1 = every site), all = fire whether or not the site still has pattern
+function imgSeed(p = 1, all = true) {
+  if (!glOK || !imgS.has) return;
+  sim.imgFrame = ((sim.imgFrame || 0) + 1) >>> 0;
+  pass(KP().iseed, (u) => { gl.uniform1f(u.uInv, prm.imgInv ? 1 : 0); gl.uniform1f(u.uP, p); gl.uniform1f(u.uAll, all ? 1 : 0); gl.uniform1ui(u.uFrame, sim.imgFrame); });
+}
+
+// ---- Chladni plate: field pass ----
+function claField() {
+  const L = plate.list || [];
+  claModes.fill(0); L.forEach((m, i) => claModes.set(m, 4 * i));
+  const pr = P.claf; gl.useProgram(pr.p); gl.bindVertexArray(vao);
+  gl.uniform4fv(pr.u.uM, claModes); gl.uniform1i(pr.u.uN, L.length); gl.uniform1f(pr.u.uRes, claF.n);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, claF.f); gl.viewport(0, 0, claF.n, claF.n); gl.drawArrays(gl.TRIANGLES, 0, 3);
 }
 
 // pattern health: spatial mean and std of b (patterns ≈ 0.1, uniform field < ~0.015)
@@ -596,6 +924,7 @@ function reseed() {
   const [p, q] = chooseFK(false), d = RD[prm.kin].seed(NGS, p, q, Math.random);
   for (const s of state) { gl.bindTexture(gl.TEXTURE_2D, s.t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, NGS, NGS, 0, gl.RGBA, gl.FLOAT, d); }
   clearWave();
+  if (prm.img && imgS.has && prm.mode === 'gs') imgSeed();   // a reseed (R, a new song) redraws the image too
 }
 
 // ---------------------------------------------------------------------------
@@ -603,7 +932,9 @@ function reseed() {
 // ---------------------------------------------------------------------------
 const fluid = new SpectralFluid({ n: NFL, shells: SHELLS });
 const velData = new Float32Array(NFL * NFL * 4);
-const P0 = { stir: 3.0, flow: 2.0, rLo: 60, rHi: 600, pulse: true, flowPulse: true, stirHi: 3.0, flowHi: 3.0, waves: false, showWaves: false, beta: 600, wfill: 12, wrip: false, wpush: 120, pfix: false, ptau: 0.15, mode: 'gs', mtau: 7, meps: 0.5, mon: 0.5, mcomp: true, mtopk: 2, mcap: false, mlam2: 0.005, mstretch: 1, mangle: 0, mpulse: true, mwaves: false, mwshow: false, mwpush: 120, mwspeed: 0.8, mzoom: 0.5, mview: 0, cmap: 0, btop: false, btopk: 2, gain: [1, 1, 1, 1, 1, 1], alphaMax: 1.5, wspeed: 0.8, kap: 0.0025, zoom: 0.5, view: 0, audioFK: true, splats: true, guard: false, kin: 'gs', swirl: 1, drive: 0 };
+const P0 = { stir: 3.0, flow: 2.0, rLo: 60, rHi: 600, pulse: true, flowPulse: true, stirHi: 3.0, flowHi: 3.0, waves: false, showWaves: false, beta: 600, wfill: 12, wrip: false, wpush: 120, pfix: false, ptau: 0.15, mode: 'gs', mtau: 7, meps: 0.5, mon: 0.5, mcomp: true, mtopk: 2, mcap: false, mlam2: 0.005, mpulse: true, mwaves: false, mwshow: false, mwpush: 120, mwspeed: 0.8, mzoom: 0.5, mview: 0, cmap: 0, btop: false, btopk: 2, gain: [1, 1, 1, 1, 1, 1], alphaMax: 1.5, wspeed: 0.8, kap: 0.0025, zoom: 0.5, view: 0, audioFK: true, splats: true, guard: false, kin: 'gs', swirl: 1, drive: 0,
+  trk: false, trN: 256, trTau: 0.4, trA: 0.35, trCol: 0, trPush: true, img: false, imgK: 1, imgR: 2, imgH: 0.8, imgInv: false,
+  cN: 1, cfs: 1, cgam: 12, ckap: 1, cchi: 1, cknock: 4, cstir: 0, cjump: true, cvib: false, cgr: 512, csb: 0.35, ctrail: 0.08, czoom: 1 };
 // per-kinetics manual (p, q) and ω swing; Gray–Scott: (F, k) = (0.0367, 0.0649), κ = 0.0025
 const freshMan = () => Object.fromEntries(RD_IDS.map((id) => [id, RD[id].man.slice()]));
 const freshKap = () => Object.fromEntries(RD_IDS.map((id) => [id, RD[id].swing[3]]));
@@ -616,8 +947,22 @@ const prm = { ...P0, gain: P0.gain.slice(), man: freshMan(), kapM: freshKap() };
 const sim = { cm: cmapData(0), bGate: [1, 1, 1, 1, 1, 1], F: prm.man.gs[0], k: prm.man.gs[1], trail: [], kickEnv: 0, quiet: 0, splats: [], bMean: 0, bStd: 0.1, cover: 0.2, frame: 0, lastScramble: -1, tokens: 4, rdAcc: 0, t: 0, pulse: 0, srcPhase: 0, src: [0.5, 0.5], alpha: 0, gam: 3, sg: 0.2, mD: [0, 0, 0, 0, 0, 0], padKick: 0, kclock: 0, kLast: -9, kIoi: [], ioi: 0, ptau: 0.27, swirl: [0, 0], jogV: [0, 0], jogPk: [150, 150] };
 
 function addSplats(count, rmin, rmax, sign = 1) {
-  for (let i = 0; i < count && sim.splats.length < 8; i++)
-    sim.splats.push([Math.random(), Math.random(), rmin + Math.random() * (rmax - rmin), sign]);
+  for (let i = 0; i < count && sim.splats.length < 8; i++) {
+    const [x, y] = imgPick();
+    sim.splats.push([x, y, rmin + Math.random() * (rmax - rmin), sign]);
+  }
+}
+// a random point of the grid (uv); with an image on, one inside it, so seeds land where pattern can live
+// (Gray–Scott's blank state is stable: a letter the flow has emptied only fills again from a seed)
+function imgPick() {
+  const on = prm.img && imgS.has && imgS.mask && prm.imgK > 0;
+  for (let t = 0; t < (on ? 40 : 1); t++) {
+    const x = Math.random(), y = Math.random();
+    if (!on) return [x, y];
+    const n = Math.round(Math.sqrt(imgS.mask.length)), m = imgS.mask[(n - 1 - Math.floor(y * n)) * n + Math.floor(x * n)] / 255;
+    if ((prm.imgInv ? 1 - m : m) > 0.6) return [x, y];
+  }
+  return [Math.random(), Math.random()];
 }
 
 // Fill limiter (mild). Only acts when b covers more than COVER.ceil of the canvas: then k is
@@ -690,7 +1035,7 @@ function mfgStep(dt, live, kick) {
   kickPulse(kick, dt);
   sim.t += dt;
   if (!glOK || !mfg) return;
-  Object.assign(MFG.opt, { stretch: prm.mstretch, angle: prm.mangle * Math.PI / 180, lam2: prm.mcap ? prm.mlam2 : 0, topK: prm.mcomp ? prm.mtopk : 6 });
+  Object.assign(MFG.opt, { stretch: 1, angle: 0, lam2: prm.mcap ? prm.mlam2 : 0, topK: prm.mcomp ? prm.mtopk : 6 });
   mfgDepths(live ? feat.env : MFG_IDLE, prm.meps, sim.mD, prm.mon, MFG.opt.topK);
   const tau = drv('mtau') * (prm.mpulse ? lerp(1, 1.5, sim.pulse) : 1);
   // kick shockwaves: the same wave field as the stirred mode (no flow carries it, nothing refracts it); the
@@ -732,13 +1077,17 @@ function jogSwirl(dt) {
     fluid.addVortex(x0, y0, (target - here) * (1 - Math.exp(-dt / SWIRL.tau)), SWIRL.sigma);
   }
 }
-function reseedAll() { reseed(); fluid.reset(); if (mfg && glOK) mfg.reseed(); }
+function reseedAll() { reseed(); fluid.reset(); if (mfg && glOK) mfg.reseed(); if (glOK && parts.kind === 'sand') pourSand(false); }
+const MODE_SUB = {
+  mfg: 'A density that clusters at the scales of the loudest bands: each band adds an attractive well of its own size.',
+  cla: 'A square plate driven by the music: each frequency rings its own mode shape, and sand gathers on the lines that stay still.',
+};
 function setMode(m) {
-  prm.mode = m; document.body.classList.toggle('mfg', m === 'mfg');
-  $('sub').textContent = m === 'mfg'
-    ? 'A density that clusters at the scales of the loudest bands: each band adds an attractive well of its own size.'
-    : RD[prm.kin].sub;
-  (m === 'mfg' ? $('mMeters') : $('gsMeters')).appendChild($('meters'));   // crowd mode: meters sit under its strongest-bands option
+  if (!['gs', 'mfg', 'cla'].includes(m)) m = 'gs';
+  prm.mode = m; document.body.classList.toggle('mfg', m === 'mfg'); document.body.classList.toggle('cla', m === 'cla');
+  $('mode-sel').value = m;
+  $('sub').textContent = MODE_SUB[m] || RD[prm.kin].sub;
+  ({ mfg: $('mMeters'), cla: $('cMeters') }[m] || $('gsMeters')).appendChild($('meters'));   // the band meters sit in each mode's panel
   if (m === 'mfg' && !mfg) $('sub').textContent = 'Aggregation–diffusion could not start on this GPU (details in the browser console).';
 }
 
@@ -749,6 +1098,72 @@ function chooseFK(live) {
   return prm.man[prm.kin].slice();
 }
 
+// ---- fluid (stirred mode, and the Chladni mode's "stir the sand") ----
+// band b forces shell b with amplitude g_b · gate_b · env_b^1.5 (g_b = per-band gain slider). With
+// "only the strongest bands" on, gate_b → 1 for the top-N bands ranked by g_b · env_b^1.5 and → 0 for
+// the rest (τ = 0.1 s; a band that is on gets a 15% ranking bonus so near-ties don't flicker).
+// The kick boost to shells 0–1 is scaled by those shells' gains but never gated. Kicks scramble the phases
+// of shells 0–1. Uploads the velocity to the GPU; returns the fluid time T advanced this frame.
+function flowStep(dt, live, kick) {
+  if (kick) {
+    if (sim.t - sim.lastScramble > 0.35) { fluid.kickBand(0); fluid.kickBand(1); sim.lastScramble = sim.t; }
+    sim.kickEnv = Math.max(sim.kickEnv, 0.5 * Math.min(1.5, kick));   // max, not sum: fast kicks don't pile up
+  }
+  sim.kickEnv = ema(sim.kickEnv, 0, dt, 0.18);
+  const raw = new Array(6), amps = new Array(6);
+  for (let b = 0; b < 6; b++) raw[b] = prm.gain[b] * (live ? Math.pow(feat.env[b], 1.5) : IDLE_AMPS[b]);
+  const order = [0, 1, 2, 3, 4, 5].sort((i, j) => raw[j] * (sim.bGate[j] > 0.5 ? 1.15 : 1) - raw[i] * (sim.bGate[i] > 0.5 ? 1.15 : 1));
+  for (let r = 0; r < 6; r++) { const b = order[r]; sim.bGate[b] = ema(sim.bGate[b], !prm.btop || r < prm.btopk ? 1 : 0, dt, 0.1); }
+  for (let b = 0; b < 6; b++) amps[b] = sim.bGate[b] * raw[b];
+  amps[0] += prm.gain[0] * sim.kickEnv; amps[1] += 0.6 * prm.gain[1] * sim.kickEnv;
+  // flow pulse: stir gain and flow speed go from their idle values toward their kick values on each kick
+  const stirNow = prm.flowPulse ? lerp(drv('stir'), drv('stirHi'), sim.pulse) : drv('stir');
+  const flowNow = prm.flowPulse ? lerp(drv('flow'), drv('flowHi'), sim.pulse) : drv('flow');
+  sim.stirNow = stirNow; sim.flowNow = flowNow;
+  const T = dt * flowNow;
+  jogSwirl(dt);
+  if (T > 0) fluid.advance(T, amps, stirNow * guard.stir);
+  fluid.synthesize();
+  for (let i = 0; i < NFL * NFL; i++) { velData[4 * i] = fluid.u[i]; velData[4 * i + 1] = fluid.v[i]; velData[4 * i + 2] = fluid.w[i]; }
+  if (glOK) { gl.bindTexture(gl.TEXTURE_2D, velTex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, NFL, NFL, gl.RGBA, gl.FLOAT, velData); }
+  return T;
+}
+
+// ---- Chladni plate mode: the spectrum picks the ringing shells, kicks knock the plate (and may move the drive
+// point), the sand bounces down to the nodal lines. Sand time is real time.
+const claP = new Float64Array(1024);
+function claStep(dt, live, kick) {
+  kickPulse(kick, dt);
+  sim.t += dt;
+  // a kick redraws a figure that has stood a while (a shell change or an earlier jump restarts the clock)
+  if (kick && prm.cjump && plate.held >= CLA.jumpAfter) { plate.x0 = [Math.random(), Math.random()]; plate.held = 0; }
+  let spec = null;
+  if (live && feat.db) { for (let i = 0; i < claP.length; i++) { const d = feat.db[i]; claP[i] = Number.isFinite(d) ? Math.pow(10, d / 10) : 0; } spec = claP; }
+  plate.update(spec, feat.hz || 21.5, dt, prm.cN, prm.cgam, prm.cfs);
+  const T = prm.cstir > 0 ? flowStep(dt, live, kick) : 0;
+  if (!glOK) return;
+  claField();
+  if (parts.kind !== 'sand' || parts.n !== prm.cgr) partAlloc(prm.cgr, 'sand');
+  // music level sets how hard the plate rings (how fast the sand moves); a kick knocks it: κ × (1 + knock·pulse)
+  const lvl = live ? 0.4 + 0.6 * feat.loudMed : 0.6;
+  if (live) sim.claRest = 0; else if (sim.claRest > 0) sim.claRest = Math.max(0, sim.claRest - dt);
+  const rest = clamp(1 - (sim.claRest || 0), 0, 1);
+  const k0 = CLA.k0 * CLA.sRef / plate.sBar() * prm.ckap * lvl * rest;
+  const kap = k0 * (1 + prm.cknock * sim.pulse), chi = k0 * prm.cchi;
+  const nsub = clamp(Math.ceil(2 * kap * (plate.A2max + CLA.eps) * dt / 0.004 ** 2), 1, 32);
+  sim.claSub = nsub; sim.claLvl = lvl;
+  pass(P.sand, (u) => { gl.uniform1f(u.uDt, dt); gl.uniform1f(u.uKap, kap); gl.uniform1f(u.uChi, chi); gl.uniform1f(u.uEps, CLA.eps);
+    gl.uniform1f(u.uSeed, Math.random() * 1e4); gl.uniform1f(u.uStir, prm.cstir * T / Math.PI); gl.uniform1i(u.uSub, nsub); }, parts);
+  sim.hue = 0.52 + 0.35 * feat.brightSlow + 0.08 * feat.loudSlow;
+  trailFade(dt, prm.ctrail);
+  partDraw({ zoom: prm.czoom, a: prm.csb, line: false, pt: 1 });
+  gl.useProgram(P.clad.p); gl.bindVertexArray(vao);
+  const u = P.clad.u; bindTex(5, trail.t, u.uTrail); bindTex(6, claF.t, u.uFld);
+  gl.uniform2f(u.uRes, canvas.width, canvas.height); gl.uniform1f(u.uZoom, prm.czoom); gl.uniform1f(u.uHue, sim.hue);
+  gl.uniform1f(u.uFlash, feat.flash); gl.uniform1f(u.uVib, prm.cvib ? 1 : 0); gl.uniform3fv(u.uCm, sim.cm.a); gl.uniform1i(u.uCmN, sim.cm.n);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, canvas.width, canvas.height); gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+
 function step(dt) {
   if (sim.hold) return;   // __viz.rdCompare owns the chemistry texture
   const live = audio.playing || offline.on;
@@ -756,6 +1171,7 @@ function step(dt) {
   // a kick from the music, or one triggered by hand (MIDI pad, src/midiui.js; strength sim.padKick)
   const kick = live && feat.kick ? feat.kick : sim.padKick; sim.padKick = 0;
   if (prm.mode === 'mfg') return mfgStep(dt, live, kick);
+  if (prm.mode === 'cla') return claStep(dt, live, kick);
 
   // ---- choose (p, q) = (F, k) for Gray–Scott ----
   const M = RD[prm.kin], K = KP();
@@ -766,54 +1182,31 @@ function step(dt) {
   sim.t += dt;
   sim.tokens = Math.min(4, sim.tokens + 4 * dt);           // at most ~4 onset seeds per second
   if (live && prm.splats && feat.onset && sim.tokens >= 1) { const c = Math.min(Math.floor(sim.tokens), 1 + Math.round(feat.onset)); addSplats(c, 4, 9); sim.tokens -= c; }
-  if (kick) {
-    if (sim.t - sim.lastScramble > 0.35) { fluid.kickBand(0); fluid.kickBand(1); sim.lastScramble = sim.t; }
-    sim.kickEnv = Math.max(sim.kickEnv, 0.5 * Math.min(1.5, kick));   // max, not sum: fast kicks don't pile up
-  }
-  sim.kickEnv = ema(sim.kickEnv, 0, dt, 0.18);
   sim.quiet = feat.onset ? 0 : sim.quiet + dt;
   if (sim.quiet > 2.0) { addSplats(1, 5, 9); sim.quiet = 0; }
 
   // ---- fluid ----
-  // band b forces shell b with amplitude g_b · gate_b · env_b^1.5 (g_b = per-band gain slider). With
-  // "only the strongest bands" on, gate_b → 1 for the top-N bands ranked by g_b · env_b^1.5 and → 0 for
-  // the rest (τ = 0.1 s; a band that is on gets a 15% ranking bonus so near-ties don't flicker).
-  // The kick boost to shells 0–1 is scaled by those shells' gains but never gated.
-  const raw = new Array(6), amps = new Array(6);
-  for (let b = 0; b < 6; b++) raw[b] = prm.gain[b] * (live ? Math.pow(feat.env[b], 1.5) : IDLE_AMPS[b]);
-  const order = [0, 1, 2, 3, 4, 5].sort((i, j) => raw[j] * (sim.bGate[j] > 0.5 ? 1.15 : 1) - raw[i] * (sim.bGate[i] > 0.5 ? 1.15 : 1));
-  for (let r = 0; r < 6; r++) { const b = order[r]; sim.bGate[b] = ema(sim.bGate[b], !prm.btop || r < prm.btopk ? 1 : 0, dt, 0.1); }
-  for (let b = 0; b < 6; b++) amps[b] = sim.bGate[b] * raw[b];
-  amps[0] += prm.gain[0] * sim.kickEnv; amps[1] += 0.6 * prm.gain[1] * sim.kickEnv;
   kickPulse(kick, dt);
-  // flow pulse: stir gain and flow speed go from their idle values toward their kick values on each kick
-  const stirNow = prm.flowPulse ? lerp(drv('stir'), drv('stirHi'), sim.pulse) : drv('stir');
-  const flowNow = prm.flowPulse ? lerp(drv('flow'), drv('flowHi'), sim.pulse) : drv('flow');
-  sim.stirNow = stirNow; sim.flowNow = flowNow;
-  const T = dt * flowNow;
-  jogSwirl(dt);
-  if (T > 0) fluid.advance(T, amps, stirNow * guard.stir);
+  const T = flowStep(dt, live, kick);
   if (prm.guard && prm.kin === 'gs') guardStep(dt); else { guard.stir = 1; guard.dI = 0; guard.state = 'off'; }
-  fluid.synthesize();
-  for (let i = 0; i < NFL * NFL; i++) { velData[4 * i] = fluid.u[i]; velData[4 * i + 1] = fluid.v[i]; velData[4 * i + 2] = fluid.w[i]; }
-
   if (!glOK) return;
-  gl.bindTexture(gl.TEXTURE_2D, velTex);
-  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, NFL, NFL, gl.RGBA, gl.FLOAT, velData);
 
   // ---- chemistry: advect once per frame, then react–diffuse ----
   const disp = T * NGS / (2 * Math.PI);    // grid cells per unit fluid velocity this frame
   // wave push uses last frame's wave (the waves step after this); Lm in the shader caps it at 3 full crests
   const pushK = prm.waves && prm.wpush ? prm.wpush * dt * prm.wspeed * NW / Math.sqrt(WAVE.e0 / 2) : 0;
-  if (disp > 0 || pushK) pass(P.adv, (u) => { gl.uniform1f(u.uDisp, disp); gl.uniform2f(u.uPush, pushK, 3 * prm.wpush * dt); });
+  const hold = prm.img && imgS.has ? prm.imgH : 0;
+  if (disp > 0 || pushK) pass(P.adv, (u) => { gl.uniform1f(u.uDisp, disp); gl.uniform2f(u.uPush, pushK, 3 * prm.wpush * dt); gl.uniform1f(u.uHold, hold); gl.uniform1f(u.uInv, prm.imgInv ? 1 : 0); });
   if (sim.splats.length) {
     const flat = new Float32Array(32); sim.splats.forEach((s, i) => flat.set(s, 4 * i));
     const ss = M.ss(F, k);
     pass(K.splat, (u) => { gl.uniform4fv(u.uS, flat); gl.uniform1i(u.uCount, sim.splats.length); gl.uniform2f(u.uSS, ss[0], ss[1]); });
     sim.splats = [];
   }
+  // the image re-ignites its empty sites at prm.imgR per second
+  if (prm.img && imgS.has && prm.imgR > 0) imgSeed(1 - Math.exp(-prm.imgR * dt), false);
   waveStep(dt, live, prm.waves, prm.alphaMax, prm.wspeed, K);
-  if (disp > 0 && prm.waves) pass(P.adv, (u) => { gl.uniform1f(u.uDisp, T * NW / (2 * Math.PI)); gl.uniform2f(u.uPush, 0, 0); }, wave);   // carried by the flow
+  if (disp > 0 && prm.waves) pass(P.adv, (u) => { gl.uniform1f(u.uDisp, T * NW / (2 * Math.PI)); gl.uniform2f(u.uPush, 0, 0); gl.uniform1f(u.uHold, 0); }, wave);   // carried by the flow
 
   // ---- reaction clock: idle rate, pulsed toward the kick rate on each kick (decay follows the kick) ----
   // full-size steps unless shockwaves need per-pixel speed-ups (then run at the kick rate and scale steps down)
@@ -828,7 +1221,8 @@ function step(dt) {
   sim.rdAcc += rRun * M.spd * dt;            // M.spd: steps per "reaction step" of the sliders (Gray–Scott 1)
   const nrd = Math.min(64, Math.floor(sim.rdAcc)); sim.rdAcc -= nrd; if (sim.rdAcc > 4) sim.rdAcc = 0;
   const ws = 1 / (1.5 * (fluid.wrms || 1) + 1e-3), ssv = M.ss(F, k);
-  for (let i = 0; i < nrd; i++) pass(K.rd, (u) => { rdUniforms(u, M, F, k, prm.kapM[prm.kin], ws, sim.sg, wFrac, ssv); });
+  const imgK = prm.img && imgS.has ? prm.imgK : 0;
+  for (let i = 0; i < nrd; i++) pass(K.rd, (u) => { rdUniforms(u, M, F, k, prm.kapM[prm.kin], ws, sim.sg, wFrac, ssv, imgK); });
   // wave → fill (prm.wfill, 1/s at a full-strength crest; < 0 erases, > 0 fills)
   // ripple mode: φ_ref = crest amplitude of a full-strength (e = e0) wave at the source frequency Ω = 2π f_K/8,
   // since a travelling wave has e ≈ 2Ω²φ² at its crests
@@ -839,9 +1233,11 @@ function step(dt) {
 
   if (++sim.frame % 8 === 0) measure();
 
-  const hue = 0.52 + 0.35 * feat.brightSlow + 0.08 * feat.loudSlow;
+  const hue = sim.hue = 0.52 + 0.35 * feat.brightSlow + 0.08 * feat.loudSlow;
+  const trk = prm.trk || prm.view === 3;
+  if (trk) tracerStep(dt, T);
   pass(K.draw, (u) => {
-    gl.uniform2f(u.uRes, canvas.width, canvas.height); gl.uniform1f(u.uZoom, prm.zoom);
+    gl.uniform2f(u.uRes, canvas.width, canvas.height); gl.uniform1f(u.uZoom, prm.zoom); gl.uniform1f(u.uTrOn, trk ? 1 : 0);
     gl.uniform1f(u.uHue, hue); gl.uniform1f(u.uFlash, feat.flash); gl.uniform1i(u.uView, prm.view);
     gl.uniform1f(u.uWaveVis, prm.waves && prm.showWaves ? 1 : 0); gl.uniform1f(u.uE0, WAVE.e0);
     gl.uniform3fv(u.uCm, sim.cm.a); gl.uniform1i(u.uCmN, sim.cm.n);
@@ -868,6 +1264,8 @@ const ui = {
       btn.addEventListener('click', () => { const open = s.classList.contains('closed'); set(open); secOpen[id] = open;
         try { localStorage.setItem('stp.panel.v2', JSON.stringify(secOpen)); } catch (e) {} });
     });
+    // zoom sliders are log₂ of the zoom (−4…2: 1/16× to 4×)
+    const zfmt = (v) => (v < 0.1 ? v.toFixed(3) : v.toFixed(2)) + '×';
     const bind = (id, key, fmt, parse = parseFloat) => {
       const el = $(id), out = $(id + 'v');
       const set = () => { prm[key] = parse(el.value); if (out) out.textContent = fmt(prm[key]); };
@@ -884,7 +1282,7 @@ const ui = {
     bind('wfill', 'wfill', (v) => (v ? (v < 0 ? '−' : '+') + Math.abs(v) + '/s' : 'off'));   // − erases, + fills
     bind('wpush', 'wpush', (v) => (v ? v + '/s' : 'off'), (s) => parseInt(s, 10));
     bind('ptau', 'ptau', (v) => v.toFixed(2) + 's'); bind('alphaMax', 'alphaMax', (v) => v.toFixed(2)); bind('wspeed', 'wspeed', (v) => v.toFixed(2));
-    for (const id of ['pulse', 'waves', 'showWaves', 'pfix', 'wrip']) $(id).addEventListener('change', (e) => (prm[id] = e.target.checked)); bind('zoom', 'zoom', (v) => v.toFixed(2) + '×');
+    for (const id of ['pulse', 'waves', 'showWaves', 'pfix', 'wrip']) $(id).addEventListener('change', (e) => (prm[id] = e.target.checked)); bind('zoom', 'zoom', zfmt, (s) => 2 ** parseFloat(s));
     for (let i = 0; i < 6; i++) { const el = $('g' + i), out = $('g' + i + 'v');
       const set = () => { prm.gain[i] = parseFloat(el.value); out.textContent = prm.gain[i].toFixed(2) + '×'; };
       el.addEventListener('input', set); set(); }
@@ -899,12 +1297,34 @@ const ui = {
     $('kin-sel').innerHTML = RD_IDS.map((id) => `<option value="${id}">${RD[id].name}</option>`).join('');
     bind('mtau', 'mtau', (v) => v.toFixed(1) + '/s'); bind('meps', 'meps', (v) => v.toFixed(2)); bind('mon', 'mon', (v) => v.toFixed(2));
     bind('mtopk', 'mtopk', (v) => String(v), (s) => parseInt(s, 10)); bind('mlam2', 'mlam2', (v) => v.toFixed(3));
-    bind('mstretch', 'mstretch', (v) => v.toFixed(2) + '×'); bind('mangle', 'mangle', (v) => v.toFixed(0) + '°');
-    for (const id of ['mcomp', 'mcap']) { $(id).addEventListener('change', (e) => (prm[id] = e.target.checked)); prm[id] = $(id).checked; } bind('mzoom', 'mzoom', (v) => v.toFixed(2) + '×');
+    for (const id of ['mcomp', 'mcap']) { $(id).addEventListener('change', (e) => (prm[id] = e.target.checked)); prm[id] = $(id).checked; } bind('mzoom', 'mzoom', zfmt, (s) => 2 ** parseFloat(s));
     $('mpulse').addEventListener('change', (e) => (prm.mpulse = e.target.checked)); prm.mpulse = $('mpulse').checked;
     for (const id of ['mwaves', 'mwshow']) { $(id).addEventListener('change', (e) => (prm[id] = e.target.checked)); prm[id] = $(id).checked; }
     bind('mwpush', 'mwpush', (v) => (v ? v + '/s' : 'off'), (s) => parseInt(s, 10)); bind('mwspeed', 'mwspeed', (v) => v.toFixed(2));
     $('mview').addEventListener('change', (e) => (prm.mview = +e.target.value)); prm.mview = +$('mview').value;
+    // flow tracers (View section of the stirred mode)
+    bind('trTau', 'trTau', (v) => (v ? v.toFixed(2) + 's' : 'off')); bind('trA', 'trA', (v) => v.toFixed(2));
+    for (const id of ['trN', 'trCol']) { $(id).addEventListener('change', (e) => (prm[id] = +e.target.value)); prm[id] = +$(id).value; }
+    // image (logo): Image… in the bar or the panel loads one; the option row turns its regime map on and off
+    bind('imgK', 'imgK', (v) => v.toFixed(2));
+    bind('imgH', 'imgH', (v) => v.toFixed(2));
+    bind('imgR', 'imgR', (v) => (v > 0 ? v.toFixed(1) + '/s' : 'off'));
+    // with no image loaded, a click asks for one; a preset or MIDI turning it on is ignored
+    $('img').addEventListener('change', (e) => { prm.img = e.target.checked; if (prm.img && !imgS.has) { if (e.isTrusted) $('imgFile').click(); else imgSync(); } });
+    $('imgFile').addEventListener('cancel', imgSync);
+    $('imgInv').addEventListener('change', (e) => { prm.imgInv = e.target.checked; imgSave(); });
+    for (const id of ['pickImg', 'imgLoad']) $(id).addEventListener('click', () => $('imgFile').click());
+    $('imgFile').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) loadImage(f); else imgSync(); });
+    $('imgSeed').addEventListener('click', () => (prm.mode === 'cla' ? glOK && imgS.has && pourSand(true) : imgSeed()));
+    $('imgClear').addEventListener('click', imgClear);
+    // Chladni plate
+    bind('cN', 'cN', (v) => String(v), (x) => parseInt(x, 10)); bind('cfs', 'cfs', (v) => v.toFixed(2) + '×'); bind('cgam', 'cgam', (v) => v.toFixed(0) + ' Hz');
+    bind('ckap', 'ckap', (v) => v.toFixed(2)); bind('cchi', 'cchi', (v) => v.toFixed(2)); bind('cknock', 'cknock', (v) => v.toFixed(2));
+    bind('cstir', 'cstir', (v) => (v ? v.toFixed(2) : 'off')); bind('csb', 'csb', (v) => v.toFixed(2)); bind('ctrail', 'ctrail', (v) => (v ? v.toFixed(2) + 's' : 'off'));
+    bind('czoom', 'czoom', zfmt, (s) => 2 ** parseFloat(s));
+    $('cgr').addEventListener('change', (e) => (prm.cgr = +e.target.value)); prm.cgr = +$('cgr').value;
+    $('cScatter').addEventListener('click', () => glOK && parts.kind === 'sand' && pourSand(false));
+    $('cSandImg').addEventListener('click', () => { if (!imgS.has) { $('imgFile').click(); return; } if (glOK && parts.kind === 'sand') pourSand(true); });
     // colormap: one setting shared by both modes, shown in each mode's view section
     const cmSel = document.querySelectorAll('.cmap-sel');
     const setCmap = (i) => { prm.cmap = i; sim.cm = cmapData(i); cmSel.forEach((s) => (s.value = String(i))); };
@@ -929,7 +1349,9 @@ const ui = {
     $('splats').addEventListener('change', (e) => (prm.splats = e.target.checked));
     $('guard').addEventListener('change', (e) => (prm.guard = e.target.checked));
     // read toggles back from the DOM (browsers may restore form state on reload)
-    for (const [id, key] of [['pulse', 'pulse'], ['flowPulse', 'flowPulse'], ['waves', 'waves'], ['showWaves', 'showWaves'], ['pfix', 'pfix'], ['wrip', 'wrip'], ['splats', 'splats'], ['guard', 'guard'], ['btop', 'btop']]) prm[key] = $(id).checked;
+    for (const id of ['trk', 'trPush', 'cjump', 'cvib']) $(id).addEventListener('change', (e) => (prm[id] = e.target.checked));
+    for (const [id, key] of [['pulse', 'pulse'], ['flowPulse', 'flowPulse'], ['waves', 'waves'], ['showWaves', 'showWaves'], ['pfix', 'pfix'], ['wrip', 'wrip'], ['splats', 'splats'], ['guard', 'guard'], ['btop', 'btop'],
+      ['trk', 'trk'], ['trPush', 'trPush'], ['img', 'img'], ['imgInv', 'imgInv'], ['cjump', 'cjump'], ['cvib', 'cvib']]) prm[key] = $(id).checked;
     prm.view = +$('view-sel').value;
     $('file').addEventListener('change', (e) => e.target.files[0] && loadFile(e.target.files[0]));
     $('demo').addEventListener('click', loadDemo);
@@ -937,6 +1359,8 @@ const ui = {
     $('play').addEventListener('click', togglePlay);
     $('reseed').addEventListener('click', reseedAll);
     $('hide').addEventListener('click', () => toggleUI());
+    $('fullBtn').addEventListener('click', toggleFull);
+    addEventListener('fullscreenchange', () => ($('fullBtn').textContent = document.fullscreenElement ? 'Exit full screen' : 'Full screen'));
     $('seek').addEventListener('input', (e) => { if (!audio.buffer) return; const t = +e.target.value * audio.duration; audio.playing ? audio.play(t) : (audio.offset = t); });
     $('presets').addEventListener('click', (e) => {
       const b = e.target.closest('.preset'); if (!b) return;
@@ -950,11 +1374,13 @@ const ui = {
       if (!info.hidden) { if (e.key === 'Escape') showInfo(false); return; }
       if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
       else if (e.key === 'h' || e.key === 'H') toggleUI();
+      else if ((e.key === 'f' || e.key === 'F') && !e.ctrlKey && !e.metaKey && !e.altKey) toggleFull();
       else if (e.key === 'r' || e.key === 'R') reseedAll();
     });
     addEventListener('dragover', (e) => { e.preventDefault(); document.body.classList.add('drag'); });
     addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('drag'); });
-    addEventListener('drop', (e) => { e.preventDefault(); document.body.classList.remove('drag'); const f = e.dataTransfer.files[0]; if (f) loadFile(f); });
+    addEventListener('drop', (e) => { e.preventDefault(); document.body.classList.remove('drag'); const f = e.dataTransfer.files[0];
+      if (f) (/^image\//.test(f.type) ? loadImage(f) : loadFile(f)); });
     document.querySelectorAll('input[type=range]').forEach(fillRange);
     addEventListener('input', (e) => { if (e.target.type === 'range') fillRange(e.target); });
     readMapColors();
@@ -971,6 +1397,18 @@ const ui = {
   update(fps) {
     if (++this.frame % 3) return;
     for (let b = 0; b < 6; b++) this.meters[b].style.height = (100 * feat.env[b]).toFixed(0) + '%';
+    if (prm.mode === 'cla') {
+      for (let b = 0; b < 6; b++) { const mm = this.meters[b].closest('.m'); mm.classList.remove('act', 'off'); }
+      const nw = plate.norm().sort((a, b) => b[1] - a[1]), top = nw.length ? plate.shells[nw[0][0]] : null;
+      $('cS').textContent = nw.map(([i]) => plate.shells[i].s).slice(0, 3).join(' · ') || '–';
+      $('cF').textContent = top ? (top.f * prm.cfs).toFixed(0) + ' Hz' : '–';
+      $('cM').textContent = top ? top.modes.map(([n, m]) => n + ',' + m).slice(0, 4).join(' ') : '–';
+      $('cX').textContent = plate.x0.map((v) => v.toFixed(2)).join(', ');
+      $('cSub').textContent = sim.claSub || '–'; $('cL').textContent = (sim.claLvl || 0).toFixed(2);
+      $('fps').textContent = fps.toFixed(0) + ' fps'; $('dot').style.opacity = feat.flash > 0.05 ? 1 : 0.25;
+      if (audio.buffer) { $('seek').value = audio.time / audio.duration; fillRange($('seek')); $('time').textContent = fmtT(audio.time) + ' / ' + fmtT(audio.duration); }
+      return;
+    }
     if (prm.mode === 'mfg') {
       let on = 0; for (let b = 0; b < 6; b++) { const a = sim.mD[b] > MFG.T; on += a; const mm = this.meters[b].closest('.m'); mm.classList.toggle('act', a); mm.classList.remove('off'); }
       if (mfg) { const s = mfg.st;
@@ -998,6 +1436,11 @@ const ui = {
 };
 const fmtT = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 function toggleUI(force) { document.body.classList.toggle('bare', force); }
+// browser full screen for the whole page (the panels stay; H hides them)
+function toggleFull() {
+  if (document.fullscreenElement) document.exitFullscreen?.();
+  else document.documentElement.requestFullscreen?.().catch(() => {});
+}
 
 // parameter map of the current kinetics (x = q, y = p): its threshold curves, labels and the live point
 // (Gray–Scott: the (k, F) plane with the saddle-node curve and the Pearson/Munafo regimes)
@@ -1065,6 +1508,51 @@ function setKin(id, first) {
   if (!first) { reseed(); ui.sync(); }
 }
 
+// ---- image (logo) files: the processed mask is kept in localStorage (stp.img.v1) as a grey PNG ----
+const LSI = 'stp.img.v1';
+async function loadImage(file) {
+  try {
+    const bmp = await createImageBitmap(file);
+    setImage(imgMask(bmp), file.name, true);
+    $('status').textContent = '';
+    if (prm.mode === 'cla') { if (glOK && parts.kind === 'sand') pourSand(true); return; }
+    if (!prm.img) { $('img').checked = true; prm.img = true; }
+    imgSeed();
+  } catch (e) { console.error(e); $('status').textContent = 'Could not read that image. Try a PNG, JPEG, GIF, WebP or SVG.'; imgSync(); }
+}
+function setImage(mask, name, save) { imgS.mask = mask; imgS.has = true; imgS.name = name; imgUpload(mask); if (save) imgSave(); imgSync(); }
+function imgSave() {
+  try {
+    if (!imgS.has) { localStorage.removeItem(LSI); return; }
+    const n = NGS, cv = document.createElement('canvas'); cv.width = cv.height = n;
+    const cx = cv.getContext('2d'), id = cx.createImageData(n, n);
+    for (let i = 0; i < n * n; i++) { const v = imgS.mask[i]; id.data[4 * i] = id.data[4 * i + 1] = id.data[4 * i + 2] = v; id.data[4 * i + 3] = 255; }
+    cx.putImageData(id, 0, 0);
+    localStorage.setItem(LSI, JSON.stringify({ png: cv.toDataURL('image/png'), name: imgS.name, inv: prm.imgInv }));
+  } catch (e) { console.warn('image not saved', e); }
+}
+function imgRestore() {
+  let st = null; try { st = JSON.parse(localStorage.getItem(LSI)); } catch (e) {}
+  if (!st || !st.png) { imgSync(); return; }
+  const im = new Image();
+  im.onload = () => {
+    const n = NGS, cv = document.createElement('canvas'); cv.width = cv.height = n;
+    const cx = cv.getContext('2d', { willReadFrequently: true }); cx.drawImage(im, 0, 0, n, n);
+    const d = cx.getImageData(0, 0, n, n).data, mask = new Uint8Array(n * n);
+    for (let i = 0; i < n * n; i++) mask[i] = d[4 * i];
+    prm.imgInv = !!st.inv; $('imgInv').checked = prm.imgInv;
+    setImage(mask, st.name || 'image', false);
+  };
+  im.src = st.png;
+}
+function imgClear() { imgS.has = false; imgS.mask = null; imgS.name = ''; imgUpload(null); imgSave(); imgSync(); }
+function imgSync() {
+  $('imgName').textContent = imgS.has ? imgS.name : 'No image loaded.';
+  if (!imgS.has) { $('img').checked = false; prm.img = false; }
+  $('imgSeed').disabled = $('imgClear').disabled = !imgS.has;
+  $('cSandImg').textContent = imgS.has ? 'Sand from image' : 'Sand from image…';
+}
+
 async function loadFile(file) {
   try {
     await audio.init(); $('status').textContent = 'Decoding…';
@@ -1104,7 +1592,7 @@ async function loadDemo() {
 }
 function start() {
   $('status').textContent = '';
-  reseedAll(); feat.resetStats(); feat.bMin = 1; feat.bMax = 0; feat.brightMed = 0.3;
+  reseedAll(); feat.resetStats(); feat.bMin = 1; feat.bMax = 0; feat.brightMed = 0.3; plate.reset();
   audio.kickNode?.port.postMessage('reset'); feat.kickQ.length = 0;
   audio.play(0); ui.sync();
 }
@@ -1119,14 +1607,14 @@ function resize() {
 }
 addEventListener('resize', resize); resize();
 
-ui.init(); reseed();
+ui.init(); reseed(); imgRestore();
 let last = performance.now(), fpsS = 60, cpuMs = 0;
 function loop(now) {
   let dt = Math.min(0.05, Math.max(0, (now - last) / 1000)); last = now;
   if (offline.on) { dt = 1 / 60; offline.t += dt; if (offline.t > offline.buf.duration) offline.on = false; }
   if (dt > 0) fpsS = ema(fpsS, 1 / dt, dt, 0.5);
   const t0 = performance.now();
-  try { if (!gl.isContextLost()) step(dt); } catch (e) { console.error(e); }
+  try { if (!gl.isContextLost()) { step(dt); lens.apply(dt); } } catch (e) { console.error(e); }   // src/lens.js: view-only last pass
   rec.frame();   // src/rec.js: one video frame of the picture while recording
   cpuMs = ema(cpuMs, performance.now() - t0, 0.1, 1);
   ui.update(fpsS);
@@ -1134,8 +1622,16 @@ function loop(now) {
 }
 requestAnimationFrame(loop);
 window.__viz = { feat, sim, fluid, audio, prm, loadDemo, MAP, offline, guard, COVER, WAVE, MFG, mfgDepths, setMode, setKin, RD, get mfg() { return mfg; },
+  plate, CLA, imgS, setImage, imgMask, pourSand, parts,
+  // particle state (x, y, age, life) as a Float32Array side²·4 (tests)
+  readParts() { gl.bindFramebuffer(gl.FRAMEBUFFER, parts.s[parts.cur].f); const b = new Float32Array(parts.n * parts.n * 4); gl.readPixels(0, 0, parts.n, parts.n, gl.RGBA, gl.FLOAT, b); return b; },
+  // the plate field (A², ∂xA², ∂yA²) at texel centres, side claF.n (tests)
+  readField() { gl.bindFramebuffer(gl.FRAMEBUFFER, claF.f); const b = new Float32Array(claF.n * claF.n * 4); gl.readPixels(0, 0, claF.n, claF.n, gl.RGBA, gl.FLOAT, b); return b; },
+  // velocity texture contents as uploaded (tests: CPU tracer reference)
+  get velData() { return velData; },
+  readChem() { gl.bindFramebuffer(gl.FRAMEBUFFER, chem.s[chem.cur].f); const b = new Float32Array(NGS * NGS * 4); gl.readPixels(0, 0, NGS, NGS, gl.RGBA, gl.FLOAT, b); return b; },
   // run n frames of dt without requestAnimationFrame (a hidden browser pane stops rAF entirely)
-  advance(n = 60, dt = 1 / 60) { for (let i = 0; i < n; i++) { if (offline.on) { offline.t += dt; if (offline.t > offline.buf.duration) offline.on = false; } step(dt); } ui.update(60); return sim.t; },
+  advance(n = 60, dt = 1 / 60) { for (let i = 0; i < n; i++) { if (offline.on) { offline.t += dt; if (offline.t > offline.buf.duration) offline.on = false; } step(dt); lens.apply(dt); } ui.update(60); return sim.t; },
   // GPU reaction step vs the float64 CPU reference (RDRef) from the model's seed: max |Δ(u, v)| after
   // `steps` steps at (p, q) (default: the manual values), no flow, no ω swing, full reaction clock
   rdCompare(id = prm.kin, steps = 20, p, q) {

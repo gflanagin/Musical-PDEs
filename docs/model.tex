@@ -925,12 +925,79 @@ the transport scheme (\S\ref{sec:sl}) mattered.
   \item \textbf{Waves.} On a kick, draw a new $\bX_S$ and set $\theta_S = 0$. Update $\alpha$ and $\gamma$. Take $n_w$ symplectic substeps, which read $b$ after steps 7--8. Advect $(\phi,\varpi,e)$.
   \item \textbf{React.} Take $n_{\mathrm{rd}}$ Gray--Scott steps with local $k(\bX)$ and $s(\bX)$, then (waves on, $\mu\ne0$) one erase/fill relaxation (\S\ref{sec:wfill}).
   \item \textbf{Measure.} Every 8 frames, measure $C$ (and reseed everything if the mean of $b$ is not finite).
-  \item \textbf{Render.} See Appendix~\ref{app:render}.
+  \item \textbf{Render.} See Appendix~\ref{app:render}. The optional lens resamples the finished picture last.
 \end{enumerate}
 
 Within one frame this is a Lie splitting: flow, then transport, then sources, then waves, then
 reaction. The frame length is $\le50\,$ms, which is short compared with every audio envelope time
 constant except the fastest attacks.
+
+%===============================================================================================
+\section{Image map and flow tracers}\label{sec:imgtr}
+%===============================================================================================
+
+\subsection{Image as a regime map}\label{sec:img}
+An image is turned once into a mask $M:\{0,\dots,511\}^2\to[0,1]$: fitted to $80\%$ of the lattice and
+centred, alpha channel if more than $2\%$ of the image is transparent, otherwise luminance (inverted when
+the border is lighter than the interior, so the figure, not the background, is inside), stretched to
+$[0,1]$, and blurred by a periodic Gaussian of width $\sigma = 3$ cells. Each model's second parameter
+(Gray--Scott $k$; Brusselator $B$; Barkley $b$; CGLE $\beta$) is then replaced cell by cell by
+\begin{equation}\label{eq:imgmap}
+  q'(\bX,t) = q(\bX,t) + \lambda\,\bigl(1-M(\bX)\bigr)\,\bigl(q_{\mathrm{off}} - q(\bX,t)\bigr),
+\end{equation}
+after the vorticity term \eqref{eq:kloc}, with strength $\lambda\in[0,1]$ (1 by default) and
+$M\mapsto 1-M$ under ``Invert''. The value $q_{\mathrm{off}}$ is one where the model has no pattern:
+\begin{center}\small
+\begin{tabular}{@{}lll@{}}
+\toprule
+model & $q_{\mathrm{off}}$ & why \\
+\midrule
+Gray--Scott & $k = 0.1$ & far beyond every pattern region; a spot dies in $\approx20$ steps \\
+Brusselator & $B = 2$ & below the Turing threshold $B_c\approx2.91$ \\
+Barkley & $b = 0.3$ & past propagation failure for every $a\le1$ \\
+CGLE & $\beta = 0.5$ & Benjamin--Feir stable: smooth phase waves (the model has no dead state) \\
+\bottomrule
+\end{tabular}
+\end{center}
+The map alone does not keep an image readable. The chemistry is carried by the flow (a Lagrangian
+quantity) while the mask is fixed in space (Eulerian): at the default stirring the flow empties a region
+of size $L$ at a rate $|\bU|/L\sim1$--$2\s^{-1}$, while Gray--Scott's blank state $(1,0)$ is stable, so an
+emptied region stays empty. Two terms fix this. First, inside the image the chemistry is transported by a
+slowed velocity,
+\begin{equation}\label{eq:imghold}
+  \bU_{\mathrm{img}}(\bX) = \bigl(1 - h\,M(\bX)\bigr)\,\bU(\bX),
+\end{equation}
+with hold $h = 0.8$; the flow itself is unchanged and the kicks' push is not slowed. Second, the image is a
+source: seed sites $\bc_j$ on a jittered lattice of spacing $\approx12$ cells (one pattern wavelength)
+fire, each frame and independently, with probability $1 - e^{-r\Delta t}\,$ weighted by
+$\sstep(0.4,0.8,M(\bc_j))$, provided the site has no pattern (the model's coverage indicator is $0$ there),
+and set the model's onset seed in a disc of radius $5$ cells around $\bc_j$. The refill rate is
+$r = 2\s^{-1}$. Pattern dragged or pushed out of the image dies there, and the image re-ignites itself.
+``Seed from image'', and every reseed while an image is on, fires all sites at once. Onset seeds
+(\S\ref{sec:seeds}) are drawn by rejection from $\{M>0.6\}$.
+
+\subsection{Flow tracers}\label{sec:tracers}
+$N_p = 256^2$ particles (also $128^2$, $512^2$) with positions $\bx_i$ in tile units ($[0,1)^2$) follow
+\[
+  \dot\bx_i = \tfrac{1}{2\pi}\,\Phi\,\bu^h(\bx_i) + \bR(\bx_i),
+\]
+with $\bu^h$ the Catmull--Rom interpolant of the uploaded $64^2$ velocity (the same one the chemistry
+uses) and $\bR$ the wave push of \S\ref{sec:wpush}, divided by the chemistry lattice size. Each frame
+takes $n = \clamp(\lceil 64\,|T_n|\,u_{\max}/2\pi\rceil,1,8)$ RK2 midpoint substeps, so no particle crosses
+more than one velocity cell per substep. Each particle lives $\mathcal U[2,6]\s$ and then reappears
+uniformly at random. The flow is incompressible, so a uniform cloud stays uniform up to interpolation
+error.
+
+A particle is drawn as the segment from its previous to its current position, unwrapped across the tile
+edge, in each visible tile, additively, into a screen-size half-float trail buffer that is multiplied by
+$e^{-\Delta t/\tau_{\mathrm{tr}}}$ every frame ($\tau_{\mathrm{tr}} = 0.4\s$ by default). The weight per
+particle is
+\[
+  w = \frac{1.5\,a}{\rho\,(1 + v\,\tau_{\mathrm{tr}}/\Delta t)},
+\]
+with $\rho$ particles per pixel and $v$ the typical speed in pixels per frame. A pixel is crossed
+about $\rho\,(1+v\tau_{\mathrm{tr}}/\Delta t)$ times per trail length, so the trail sum is $O(a)$ for
+every count, zoom, trail length and flow speed. The composite over the chemistry is a screen blend.
 
 %===============================================================================================
 \section{Crowd mode: a myopic mean-field game}\label{sec:mfg}
@@ -1063,6 +1130,86 @@ block maxima ($1\s$ log-EMA). Shading and palette are as in Appendix~\ref{app:re
 coverage $\sstep(0.08,0.45,c)$. The optional second view tints the background by $\tanh(-4V)$.
 
 %===============================================================================================
+\section{Chladni plate mode}\label{sec:cla}
+%===============================================================================================
+
+A third mode replaces everything by a vibrating square plate with sand on it.
+
+\subsection{Plate}
+On $[0,1]^2$ with free edges, approximated by Neumann cosine modes,
+\[
+  \rho\,u_{tt} = -D\,\Delta^2 u - \gamma\,u_t + f(t)\,\delta(\bx-\bx_0),\qquad
+  \varphi_{nm}(\bx) = \cos(n\pi x)\cos(m\pi y),\quad \omega_{nm}\propto n^2+m^2 .
+\]
+Modes with the same $s = n^2+m^2$ are degenerate and form a \emph{shell}; $s$ runs over the sums of two
+squares up to $s_{\max} = 400$. Shell $s$ rings at $f_s = f_{\mathrm{lo}}\,s/s_{\mathrm{lo}}$
+($40\Hz$ at $s=4$, $4\kHz$ at $s=400$), so an octave up divides the wavelength by $\sqrt2$.
+For a stationary drive with power spectrum $S$ and light damping, cross terms between shells average out
+over a period but cross terms within a shell do not, and the time-averaged squared amplitude is
+\begin{equation}\label{eq:cla}
+  A^2(\bx) = \sum_s W_s\,c_s\Bigl(\sum_{n^2+m^2=s}\varphi_{nm}(\bx_0)\,\varphi_{nm}(\bx)\Bigr)^{2},
+  \qquad c_s^{-1} = \sum_{n^2+m^2=s}\varphi_{nm}(\bx_0)^2\,\overline{\varphi_{nm}^2},
+\end{equation}
+where $c_s$ normalizes each shell's shape to plate mean $1$ and $\sum W_s = 1$, so the plate mean of
+$A^2$ is $1$. A shell whose modes all vanish at $\bx_0$ is not driven. The drive point $\bx_0$ is
+random; with ``Kicks move the drive point'' a kick draws a new one once the current figure has stood
+$1.5\s$.
+
+\subsection{Shell weights from the music}
+From the linear power spectrum $P_b$ (FFT bins of width $\Delta f$), with a Lorentzian resonance of half
+width $\gamma$ and a pink tilt,
+\[
+  w_s = \sum_b P_b\,\Bigl(\frac{f_b}{1\kHz}\Bigr)\frac{\gamma^2}{(f_b - p f_s)^2+\gamma^2},
+\]
+with pitch scale $p$ (1 by default) and $\gamma = 12\Hz$. Music excites hundreds of shells at once and
+their sum would be a blur, so only the $N$ strongest drive the plate ($N=1$ by default). To keep a steady
+bass from always winning, shells are ranked by a whitened score: with $\bar w_s$ the EMA of $w_s$
+($0.12\s$), $r_s$ its slower EMA ($\min(8, 1+t)\s$) and $g$ the mean of $r$ over shells,
+\[
+  z_s = \frac{\bar w_s}{r_s + 0.2\,g},
+\]
+with a bonus factor $1.3$ for shells already on, and a shell stays on at least $0.6\s$. The kept shells'
+weights relax toward $z_s/\sum z$ ($0.15\s$); a shell that drops out fades and is removed below $0.01$.
+At most $8$ shells and $128$ modes are kept. With no music the plate rings a fixed idle shell ($s = 25$).
+
+\subsection{Sand}
+Each grain follows the It\^o SDE
+\begin{equation}\label{eq:sand}
+  d\bX = -\chi\,\nabla A^2\,dt + \sqrt{2\kappa\,(A^2+\varepsilon)}\;d\mathbf W,
+\end{equation}
+bouncing hard where the plate moves and barely at all on the nodal lines $A = 0$. Its Fokker--Planck
+equation $\rho_t = \nabla\cdot(\chi\rho\nabla A^2) + \Delta(\kappa(A^2+\varepsilon)\rho)$ has the stationary
+density
+\[
+  \rho_\infty \propto (A^2+\varepsilon)^{-(1+\chi/\kappa)},
+\]
+so the sand piles up on the nodal lines; $\varepsilon = 0.01$ sets their width and $\chi/\kappa$
+(``Settle'') their sharpness. Settling time scales as wavelength$^2/\kappa \propto 1/(\kappa s)$, so
+\[
+  \kappa = \kappa_0\,\frac{s_{\mathrm{ref}}}{\bar s}\;b\,\ell\,(1 + K\Pi),\qquad
+  \chi = \kappa_0\,\frac{s_{\mathrm{ref}}}{\bar s}\;b\,\ell\,c,\qquad
+  \frac1{\bar s} = \sum_s\frac{W_s}{s},
+\]
+with $\kappa_0 = 0.01$ (plate$^2$/s), $s_{\mathrm{ref}} = 25$, Bounce $b$, Settle $c$, loudness level
+$\ell = 0.4 + 0.6\,\mathcal L$ ($0.6$ with no music) and kick knock $K = 4$ times the reaction pulse
+$\Pi$ (\S\ref{sec:pulse}). From uniform sand, $85\%$ of the grains are within a tenth of a wavelength of
+a nodal line after $0.25\s$ and $95\%$ after $0.5\s$, at every $s$. After ``Sand from image'' with no
+music, $\kappa$ and $\chi$ are held at $0$ for $3\s$ and ramp in over the next second.
+
+Because the modes are even, $A^2$ is $2$-periodic; grains live on the torus $[0,2)^2$ (four mirrored
+plates) and never respawn. \eqref{eq:cla} and its gradient are summed over the kept modes into a
+$512^2$ field on $[0,2)^2$ that the grains sample bilinearly. \eqref{eq:sand} is stepped by
+Euler--Maruyama with $n = \clamp(\lceil 2\kappa(A^2_{\max}+\varepsilon)\Delta t/0.004^2\rceil,1,32)$
+substeps, the drift step capped at $0.005$. With ``Stir the sand'', the grains are also displaced by the
+flow of \S\ref{sec:fluid} at $\bx/2$, scaled by the gain.
+
+\subsection{Rendering}
+Grains ($512^2$ by default) are drawn as additive points into the trail buffer of \S\ref{sec:tracers}
+(fade time $0.08\s$), the sand density $d$ is shown as $\mathrm{cmap}(0.2+0.8\,(1-e^{-d}))$ over a dark
+background, and ``Show vibration'' adds a faint $\mathrm{cmap}$ of $A^2$ underneath. Zoom $1$ fits one
+plate to the screen's height.
+
+%===============================================================================================
 \section{Implementation remarks}
 %===============================================================================================
 
@@ -1092,6 +1239,20 @@ Inferno, Plasma, Turbo from 10 evenly spaced matplotlib samples; Ice; Grayscale)
 piecewise-linear interpolant through their sRGB stops, evaluated at $0.1+0.9\chi$, and ignore $h$. The vorticity tints the background red or blue through $\tanh(0.35\,\omega)$. When ``Show wavefronts'' is on (off by default), wavefronts
 add $0.28\,(0.55,0.85,1)\,\min(1,\sqrt{e/e_0})^2$. Onsets flash the frame by up to $35\%$. The
 final steps are a vignette and an output gamma of $0.9$.
+
+\paragraph{Lens (optional, all modes).} A last pass resamples the finished picture $I$: the output pixel at
+$\mathbf p$ (centred, in units of half the short screen edge; $r_c$ the corner radius) shows
+$I(\mathbf q)$ with
+\[
+  \mathbf p_1 = \mathbf p\,\bigl(|\mathbf p|/r_c\bigr)^{e-1},\quad e = 2^{\beta + \kappa P(t)},\qquad
+  \mathbf p_2 = R\bigl(\tau e^{-|\mathbf p_1|^2}\bigr)\mathbf p_1,\qquad
+  \mathbf q = R(\theta_0 + \Omega t)\,S(\mathbf p_2),
+\]
+where $\beta\in[-1,1]$ is pinch/bulge, $\kappa\in[-1,1]$ the kick pinch/bulge ($P$ the kick pulse of
+\S\ref{sec:pulse}), $\tau$ the twist, $\theta_0$ and $\Omega$ the rotation and spin, and $S$ the mirror fold:
+$x\mapsto-|x|$, $y\mapsto|y|$, both, or, for a kaleidoscope of $N$ slices, the polar angle
+$\phi\mapsto\bigl|\,(\phi \bmod 2\pi/N) - \pi/N\,\bigr| - \pi/(2N)$ at fixed radius (dihedral symmetry $D_N$).
+Each effect has its own switch; switched off, its parameter is $0$ ($S$ the identity). Points off the screen are read mirrored.
 
 %===============================================================================================
 \section{Constants}
@@ -1150,6 +1311,22 @@ $\lambda_2$ & $0.005$ (option, off) & peak cap \
 $K_{\mathrm{top}}$, losers & $2$ (option, on); $0.9T$ & band competition \\
 $\tau$ & $7$/s ($\times1.5$ at full kick pulse) & sim time per second \\
 CFL, clamp, growth cap & $0.3,\ 0.5,\ 0.2$ & substeps $\le16$ \\
+\midrule
+\multicolumn{3}{@{}l}{\emph{Image map and tracers}}\\
+$\lambda$, $\sigma$, fit & $1$, $3$ cells, $80\%$ & image strength, mask blur, image size \\
+$q_{\mathrm{off}}$ & $0.1,\ 2,\ 0.3,\ 0.5$ & no-pattern value (GS $k$, Bru.\ $B$, Bar.\ $b$, CGLE $\beta$) \\
+$h$, $r$, sites & $0.8$, $2\s^{-1}$, $\approx12$ cells, radius $5$ & image hold, refill rate, seed lattice \\
+$N_p$, life & $256^2$, $\mathcal U[2,6]\s$ & tracers \\
+$\tau_{\mathrm{tr}}$, $a$ & $0.4\s$, $0.35$ & trail fade, brightness \\
+\midrule
+\multicolumn{3}{@{}l}{\emph{Chladni plate}}\\
+$f_{\mathrm{lo}}/s_{\mathrm{lo}}$, $s_{\max}$ & $40\Hz/4$, $400$ & $f_s = 10\Hz\cdot s$ \\
+$\gamma$, tilt, $N$ & $12\Hz$, $f/1\kHz$, $1$ & resonance width, pink tilt, shells at once \\
+EMAs, floor & $0.12\s$; $\min(8,1+t)\s$; $0.2$ & whitening of the shell scores \\
+bonus, hold & $1.3$, $0.6\s$ & shell selection \\
+$\kappa_0$, $s_{\mathrm{ref}}$, $\varepsilon$ & $0.01$, $25$, $0.01$ & bounce, reference shell, line width \\
+$K$, jump & $4$, after $1.5\s$ & kick knock; drive-point jump \\
+substeps & noise step $\le0.004$, $\le32$; drift $\le0.005$ & sand \\
 \midrule
 \multicolumn{3}{@{}l}{\emph{Audio}}\\
 FFT & 2048, Blackman & per frame, no smoothing \\

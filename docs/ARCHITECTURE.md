@@ -11,6 +11,8 @@ src/fluid.js       FFT, FFT2D, SpectralFluid: 2D vorticity Navier–Stokes with 
 src/rd.js          reaction kinetics (Gray–Scott, Brusselator, Barkley, complex Ginzburg–Landau):
                    GLSL + JS per model, float64 CPU reference RDRef, linearization rdLinear
 src/mfg.js         aggregation–diffusion mode: parameters, CPU reference MFGRef, GPU solver
+src/chladni.js     Chladni plate mode: shells, shell weights from the spectrum, shell selection
+                   (ClaPlate), the mode list for the GPU and a CPU evaluation of A² and ∇A²
 src/kick.js        time-domain kick detector (also runs as an AudioWorklet)
 src/midi.js        MIDI logic with no DOM: parsing, control classification, mapping, pickup,
                    the deck performance engine (MidiPerform)
@@ -18,13 +20,14 @@ src/main.js        audio analysis, parameter mapping, WebGL passes, UI, offline 
 src/midiui.js      Web MIDI ports, MIDI panel, guided setup, learn mode
 src/vj.js          VJ overlay and pop-out window
 src/rec.js         video recording (live take): canvas crop + audio tap → MediaRecorder
+src/lens.js        view lens: mirrors, kaleidoscope, rotate/spin, twist, bulge as a last screen pass
 build.py           inlines everything into index.html
 index.html         the built page (generated: do not edit)
 ```
 
 `build.py` strips each module's `module.exports` line and pastes the modules into the template.
-The pure modules (`fluid`, `mfg`, `rd`, `midi`, `kick`) go in as globals. `main.js` is one block
-scope, and `midiui.js`, `vj.js` and `rec.js` are inserted inside it, so they share its names without putting
+The pure modules (`fluid`, `mfg`, `chladni`, `rd`, `midi`, `kick`) go in as globals. `main.js` is one block
+scope, and `midiui.js`, `vj.js`, `rec.js` and `lens.js` are inserted inside it, so they share its names without putting
 them on `window`. The pure modules also load in Node through `module.exports`.
 
 ## One frame (stirred mode)
@@ -52,14 +55,34 @@ them on `window`. The pure modules also load in Node through `module.exports`.
    number of steps, capped at 64. A local reaction clock lets the waves speed the reaction up or
    slow it down. The kill rate (or the model's equivalent) varies with the local vorticity, so the
    pattern takes the shape of the eddies.
-8. **Measure and render.** Pattern coverage is measured every 8 frames; it feeds the optional fill
+8. **Measure.** Pattern coverage is measured every 8 frames; it feeds the optional fill
    limiter and reseeds a dead canvas. NaN guards in the shaders and a reseed on non-finite means
-   keep the simulation running. The draw pass shades the chemical as a lit height field with the
-   chosen colormap.
+   keep the simulation running.
+9. **Tracers (GPU, optional).** Particles in an RGBA32F texture (position, age, lifetime) take RK2
+   midpoint steps through the Catmull–Rom-interpolated velocity texture, plus the wave push, and
+   respawn at random when their lifetime ends. They are drawn as line segments from last frame's
+   position into a screen-size trail buffer that fades by blending.
+10. **Render.** The draw pass shades the chemical as a lit height field with the chosen colormap,
+   and composites the trail buffer on top.
+
+With an image loaded, the reaction pass also reads an R8 mask texture and moves the kinetics' second
+parameter toward the model's "no pattern" value `imgOff` (in `rd.js`) outside the image, the
+advection pass scales the velocity by 1 − hold·mask, and a source pass (`fsImgSeed`) re-seeds empty
+sites of a jittered lattice inside the image at the Refill rate. The mask is
+made once on load: fit to 80% of the grid, alpha or luminance (inverted if the background is the
+lighter side), stretched to [0, 1] and blurred (periodic Gaussian, σ = 3 cells).
 
 In aggregation mode the fluid, chemistry and waves for the stirred mode are not stepped. `mfgStep()`
 advances the density instead. Each step is an upwind finite-volume drift followed by a Fourier-space
 implicit solve on the GPU, and mass is conserved exactly.
+
+In Chladni plate mode `claStep()` runs instead. The audio spectrum goes to `plate.update()`, which
+picks the strongest shells and returns their modes. One GPU pass sums the modes into a 512² RGBA16F
+field texture holding A² and ∇A² on the torus [0, 2)² (four mirrored plates, linear filtering). The
+sand is another particle texture: Euler–Maruyama steps of the sand SDE, with substeps so the noise
+step stays below 0.004 plate units at the antinodes (at most 32). Grains are drawn as points into the
+trail buffer, and the draw pass maps the sand density through the colormap. The fluid is stepped only
+when **Stir the sand** is on.
 
 ## Audio
 
@@ -81,6 +104,16 @@ implicit solve on the GPU, and mass is conserved exactly.
   toggles, pads, and the crossfader morph between presets. The VJ overlay renders `MidiPerform.view()`,
   and its mouse actions call the same methods the controller does.
 - Jog wheels add a relaxing Gaussian vortex to the fluid (`SpectralFluid.addVortex`).
+
+## Lens
+
+`src/lens.js` is a view-only last pass, in every mode. After `step()` draws the frame, the frame loop
+calls `lens.apply(dt)` (before `rec.frame()`, so recordings include it). When the lens is on and not the
+identity, it blits the canvas into a screen-size RGBA8 texture (linear filtering, mirrored-repeat
+wrap) and redraws the screen through a map of points: bulge (a radial power law), twist (a rotation
+that fades as e^(−r²)), mirror fold (halves, quadrants, or N dihedral kaleidoscope slices), then
+rotation. The controls are one set of DOM elements, moved into the active mode's view section.
+Nothing in the simulation reads the lens.
 
 ## Recording
 
@@ -111,6 +144,7 @@ Everything is stored in `localStorage`:
 | `stp.midi.v1`  | MIDI bindings and roles                    |
 | `stp.vj.v1`    | VJ mode on/off and the pads option         |
 | `stp.rec.v1`   | recording frame and "start the song" option |
+| `stp.img.v1`   | the loaded image's mask (grayscale PNG), its name and Invert |
 
 The defaults live in `P0` in `main.js`. They must match the `value` / `checked` attributes in the
 template. `ui.init` also reads the checkboxes back into `prm`, because browsers can restore form

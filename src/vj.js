@@ -19,14 +19,17 @@ const vj = (() => {
   const NAME = { stir: 'Stir gain', flow: 'Flow speed', rLo: 'Idle reaction', mtau: 'Speed', mon: 'Threshold', meps: 'Pull',
     zoom: 'Zoom', mzoom: 'Zoom', 'cmap-sel': 'Colors', 'mcmap-sel': 'Colors', 'view-sel': 'Show', mview: 'Show',
     kap: 'k swing by ω', swirl: 'Jog swirl', drive: 'Drive', stirHi: 'Kick stir', flowHi: 'Kick flow', rHi: 'Kick reaction',
+    ckap: 'Bounce', cchi: 'Settle', cgam: 'Res. width', cknock: 'Kick knock', cstir: 'Stir sand', cfs: 'Pitch scale', cN: 'Shells', czoom: 'Zoom', 'ccmap-sel': 'Colors', csb: 'Sand bright.', imgK: 'Image', 
     beta: 'Reaction change', wfill: 'Erase ↔ fill', wpush: 'Wave push', ptau: 'Pulse length', alphaMax: 'α max', wspeed: 'Wave speed', btopk: 'Bands at once', mlam2: 'Cap strength', mtopk: 'Bands at once', mwpush: 'Wave push', mwspeed: 'Wave speed',
+    lnMir: 'Mirror', lnN: 'Slices', lnRot: 'Rotate', lnSpin: 'Spin', lnTw: 'Twist', lnBul: 'Bulge', lnKick: 'Kick bulge',
     'pair:0': 'Sub + bass', 'pair:1': 'Low-mid + mid', 'pair:2': 'Pres. + air' };
   BAND_NAMES.forEach((n, i) => (NAME['g' + i] = n[0].toUpperCase() + n.slice(1)));
   const TOG = { flowPulse: 'Flow pulse', pulse: 'React. pulse', waves: 'Shockwaves', guard: 'Fill limiter', btop: 'Top bands',
     mpulse: 'Kick pulse', mwaves: 'Shockwaves', mcap: 'Peak cap', mcomp: 'Top bands', showWaves: 'Wavefronts', splats: 'Onset seeds',
-    fkToggle: 'F, k by music', reseed: 'Reseed', 'cmap-sel': 'Next colors' };
-  const MAIN = { gs: ['stir', 'flow', 'rLo'], mfg: ['mtau', 'mon', 'meps'] };
-  const TOGS = { gs: ['flowPulse', 'pulse', 'waves', 'guard', 'btop'], mfg: ['mpulse', 'mwaves', 'mcap', 'mcomp'] };
+    fkToggle: 'F, k by music', reseed: 'Reseed', 'cmap-sel': 'Next colors', cjump: 'Kick moves x₀', cvib: 'Vibration', img: 'Image', lnMirOn: 'Mirror', lnRotOn: 'Rotate', lnSpinOn: 'Spin', lnTwOn: 'Twist', lnBulOn: 'Bulge', lnKickOn: 'Kick bulge', lnMir: 'Next mirror' };
+  const MAIN = { gs: ['stir', 'flow', 'rLo'], mfg: ['mtau', 'mon', 'meps'], cla: ['ckap', 'cchi', 'cgam'] };
+  const TOGS = { gs: ['flowPulse', 'pulse', 'waves', 'guard', 'btop'], mfg: ['mpulse', 'mwaves', 'mcap', 'mcomp'], cla: ['cjump', 'cvib'] };
+  const TITLE = { mfg: 'Aggregation–diffusion', cla: 'Chladni plate' }, CMAPSEL = { gs: 'cmap-sel', mfg: 'mcmap-sel', cla: 'ccmap-sel' };
 
   function val(t) {
     if (t.startsWith('pair:')) { const i = +t[5]; return prm.gain[2 * i].toFixed(2) + ' · ' + prm.gain[2 * i + 1].toFixed(2); }
@@ -70,16 +73,16 @@ const vj = (() => {
     return h + '</div>';
   }
   function render() {
-    const gs = prm.mode !== 'mfg', perf = midi.perf;
-    top.textContent = (gs ? 'Stirred RD · ' + RD[prm.kin].name : 'Aggregation–diffusion') + ' · ' + $('fps').textContent;
+    const md = MAIN[prm.mode] ? prm.mode : 'gs', gs = md === 'gs', perf = midi.perf;
+    top.textContent = (gs ? 'Stirred RD · ' + RD[prm.kin].name : TITLE[md]) + ' · ' + $('fps').textContent;
     let h = `<div class="ln"><span class="dot" style="opacity:${feat.flash > 0.05 ? 1 : 0.2}"></span>` +
       (audio.buffer ? `<span class="b pl" data-a="play" title="Play / pause (Space)">${audio.playing ? '❚❚' : '▶'}</span><span class="tr">${esc(audio.name)}</span><span class="dim">${esc($('time').textContent)}</span>`
         : '<span class="dim">No song loaded</span>') + '</div>';
     const live = perf && (midi.connected || perf.vis('A') || perf.vis('B'));   // decks can be set from the panel too
     const views = live ? ['A', 'B'].map((d) => perf.view(d)) : [];
     if (!views.some((v) => v.vis)) {            // no deck on the visualizer: the main knobs and switches
-      h += '<div class="dk">' + MAIN[gs ? 'gs' : 'mfg'].map((t) => row('', { target: t, caught: true })).join('') +
-        '<div class="tg">' + TOGS[gs ? 'gs' : 'mfg'].map((t) => `<span class="b${togOn(t) ? ' on' : ''}" data-a="chk" data-t="${t}">${TOG[t]}</span>`).join('') + '</div></div>';
+      h += '<div class="dk">' + MAIN[md].map((t) => row('', { target: t, caught: true })).join('') +
+        '<div class="tg">' + TOGS[md].map((t) => `<span class="b${togOn(t) ? ' on' : ''}" data-a="chk" data-t="${t}">${TOG[t]}</span>`).join('') + '</div></div>';
     }
     if (st.pads && !views.some((v) => v.vis && v.pads.length)) {   // no deck pads on screen: all 16 slots + Save
       h += '<div class="dk"><div class="pads' + (arm ? ' arm' : '') + '" title="Click: recall · Shift+click or hold 1 s: save">' +
@@ -87,7 +90,7 @@ const vj = (() => {
         `</div><div class="tg"><span class="b${arm ? ' on' : ''}" data-a="arm">${arm ? 'Cancel' : 'Save current settings…'}</span>` +
         (arm ? '<span class="hint">click a slot to save into</span>' : '') + '</div></div>';
     }
-    const info = [gs ? 'F, k ' + (prm.audioFK ? 'by music' : 'manual') : null, val(gs ? 'cmap-sel' : 'mcmap-sel'), prm.drive > 0 ? 'drive ' + prm.drive.toFixed(2) : null];
+    const info = [gs ? 'F, k ' + (prm.audioFK ? 'by music' : 'manual') : null, val(CMAPSEL[md]), prm.drive > 0 ? 'drive ' + prm.drive.toFixed(2) : null];
     h += `<div class="ln dim">${esc(info.filter(Boolean).join(' · '))}</div>`;
     if (live) {
       if (!Object.keys(perf.roles).length) h += '<div class="ln dim">MIDI connected · no guided setup yet</div>';

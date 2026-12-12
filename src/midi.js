@@ -180,9 +180,11 @@ function midiPickup(st, v, cur) {
 // two-deck layout (deck A: flow and view, deck B: bands; crossfader morphs between the two decks' last
 // presets). Targets are panel control ids; 'pair:i' = bands 2i, 2i+1 scaled together; 'swirlA/B',
 // 'touchA/B' = jogs; 'drive' = the drive slider; 'fkToggle' = (F, k) set by music ⇄ manually.
-// Each entry: [stirred-mode targets, aggregation-mode targets] for the EQ hi / mid / lo knobs.
-const PERF_MAIN = { name: 'Main', gs: { hi: 'stir', mid: 'flow', lo: 'rLo' }, mfg: { hi: 'mtau', mid: 'mon', lo: 'meps' } };
-const PERF_VIEW = { name: 'View', gs: { hi: 'zoom', mid: 'cmap-sel', lo: 'view-sel' }, mfg: { hi: 'mzoom', mid: 'mcmap-sel', lo: 'mview' } };
+// Each entry: targets for the EQ hi / mid / lo knobs per mode (gs: stirred, mfg: aggregation, cla: Chladni plate).
+const PERF_MAIN = { name: 'Main', gs: { hi: 'stir', mid: 'flow', lo: 'rLo' }, mfg: { hi: 'mtau', mid: 'mon', lo: 'meps' }, cla: { hi: 'ckap', mid: 'cchi', lo: 'cgam' } };
+const PERF_VIEW = { name: 'View', gs: { hi: 'zoom', mid: 'cmap-sel', lo: 'view-sel' }, mfg: { hi: 'mzoom', mid: 'mcmap-sel', lo: 'mview' }, cla: { hi: 'czoom', mid: 'ccmap-sel', lo: 'csb' } };
+const PERF_TUNE = { gs: 'tune', mfg: 'mtune', cla: 'ctune' };   // which hold-to-tune set a toggle uses in each mode
+const PERF_ZOOM = { gs: 'zoom', mfg: 'mzoom', cla: 'czoom' };
 const PERF_BANDS = [
   { name: 'Bands: pairs', gs: { hi: 'pair:2', mid: 'pair:1', lo: 'pair:0' } },
   { name: 'Bands: low 3', gs: { hi: 'g2', mid: 'g1', lo: 'g0' } },
@@ -194,8 +196,8 @@ const PERF = {
   B2: PERF_BANDS,
   // toggle buttons 1–5: tap = on/off; hold + turn the EQ knobs = tune that option
   TOG: [
-    { gs: 'flowPulse', tune: { hi: 'stirHi', mid: 'flowHi' }, mfg: 'mpulse' },
-    { gs: 'pulse', tune: { hi: 'rHi' }, mfg: 'mwaves', mtune: { hi: 'mwpush', lo: 'mwspeed' } },
+    { gs: 'flowPulse', tune: { hi: 'stirHi', mid: 'flowHi' }, mfg: 'mpulse', cla: 'cjump', ctune: { hi: 'cknock', mid: 'cstir', lo: 'cfs' } },
+    { gs: 'pulse', tune: { hi: 'rHi' }, mfg: 'mwaves', mtune: { hi: 'mwpush', lo: 'mwspeed' }, cla: 'cvib' },
     { gs: 'waves', tune: { hi: 'beta', mid: 'alphaMax', lo: 'wspeed' }, mfg: 'mcap', mtune: { hi: 'mlam2' } },
     { gs: 'guard' },
     { gs: 'btop', tune: { hi: 'btopk' }, mfg: 'mcomp', mtune: { hi: 'mtopk' } },
@@ -205,7 +207,7 @@ const PERF = {
 };
 
 class MidiPerform {
-  // io: get, set, nudge, press, release (as for MidiMap) + mode() → 'gs' | 'mfg', now() → s, hud(text),
+  // io: get, set, nudge, press, release (as for MidiMap) + mode() → 'gs' | 'mfg' | 'cla', now() → s, hud(text),
   // save(slot), recall(slot, glide), morph(slotA, slotB, x, glide), has(slot), changed()
   constructor(roles, io, present = new Set()) {
     this.roles = roles || {}; this.io = io; this.present = present; this.pickup = true;
@@ -231,7 +233,7 @@ class MidiPerform {
   // touched since the last page switch / hold, so where it sits is unknown). Relative encoders and the
   // drive fader have no pickup. Unmapped roles are left out.
   view(d) {
-    const gs = this.io.mode() !== 'mfg', R = (r) => this.roles[d + '.' + r];
+    const md = PERF_TUNE[this.io.mode()] ? this.io.mode() : 'gs', gs = md === 'gs', R = (r) => this.roles[d + '.' + r];
     const v = { deck: d, vis: this.vis(d), mapped: Object.keys(this.roles).some((k) => k[0] === d) };
     if (!v.vis) return v;
     const L = this.layout(d), P = this.pages(d), h = this.hold[d];
@@ -246,15 +248,15 @@ class MidiPerform {
       if (o.caught && st.sent !== null && cur !== null && Math.abs(cur - st.sent) > 0.02) o.caught = false;
       return o;
     };
-    const T = h ? PERF.TOG[h.i] : null, tune = T ? (gs ? T.tune : T.mtune) || {} : null, pg = (gs ? P[this.pg[d]].gs : P[this.pg[d]].mfg) || {};
+    const T = h ? PERF.TOG[h.i] : null, tune = T ? T[PERF_TUNE[md]] || {} : null, pg = P[this.pg[d]][md] || {};
     v.layout = L; v.pages = P.map((p) => p.name); v.page = this.pg[d]; v.hold = h ? h.i : null;
     v.knobs = [['eqHi', 'hi'], ['eqMid', 'mid'], ['eqLo', 'lo']].map(([r, s]) => knob(r, (tune || pg)[s], h ? '#' + h.i : '')).filter(Boolean);
     v.extra = [knob('trim', L !== 'B2' && gs ? 'kap' : null), knob('filter', L !== 'B2' ? 'swirl' : null),
-      knob('pitch', L === 'B2' ? (gs ? 'zoom' : 'mzoom') : 'drive')].filter((k) => k && k.target);
+      knob('pitch', L === 'B2' ? PERF_ZOOM[md] : 'drive')].filter((k) => k && k.target);
     v.toggles = [1, 2, 3, 4, 5].filter((i) => R('t' + i)).map((i) => {
       if (L === 'B2') return { i: i - 1, target: PERF.TOG_B2[i - 1], tune: false };
-      const X = PERF.TOG[i - 1], t = gs ? X.gs : X.mfg;
-      return { i: i - 1, target: t || null, tune: !!(gs ? X.tune : X.mtune) };
+      const X = PERF.TOG[i - 1], t = X[md];
+      return { i: i - 1, target: t || null, tune: !!X[PERF_TUNE[md]] };
     });
     v.pads = [1, 2, 3, 4, 5, 6, 7, 8].filter((i) => R('p' + i)).map((i) => (L === 'B2' ? 8 : 0) + i - 1);
     return v;
@@ -278,7 +280,7 @@ class MidiPerform {
     if (midiPickup(st, dec.v, this.pickup ? this.io.get(t) : null)) st.sent = this.io.set(t, dec.v);
   }
   act(role, dec) {
-    const io = this.io, d = role[0], r = role.slice(2), gs = io.mode() !== 'mfg';
+    const io = this.io, d = role[0], r = role.slice(2), md = PERF_TUNE[io.mode()] ? io.mode() : 'gs', gs = md === 'gs';
     if (r === 'jog') { if (dec.d !== undefined) { if (dec.d) io.nudge('swirl' + d, dec.d); } else io.set('swirl' + d, dec.v); return; }   // swirls on Music decks too
     if (r === 'touch') { if (dec.press) io.press('touch' + d); if (dec.release) io.release('touch' + d); return; }
     if (r === 'mode') { if (dec.press) this.setMode(d, !this.vis(d)); return; }
@@ -292,14 +294,14 @@ class MidiPerform {
     if (r === 'eqHi' || r === 'eqMid' || r === 'eqLo') {
       const slot = r.slice(2).toLowerCase(), h = this.hold[d];
       let t;
-      if (h) { const T = PERF.TOG[h.i], tune = gs ? T.tune : T.mtune; t = tune && tune[slot]; if (t) h.moved = true; }
-      else { const P = this.pages(d)[this.pg[d]]; t = (gs ? P.gs : P.mfg || {})[slot]; }
+      if (h) { const T = PERF.TOG[h.i], tune = T[PERF_TUNE[md]]; t = tune && tune[slot]; if (t) h.moved = true; }
+      else { const P = this.pages(d)[this.pg[d]]; t = (P[md] || {})[slot]; }
       this.cont(role + (h ? '#' + h.i : ''), t, dec); return;
     }
     if (r === 'trim') { if (L !== 'B2' && gs) this.cont(role, 'kap', dec); return; }
     if (r === 'filter') { if (L !== 'B2') this.cont(role, 'swirl', dec); return; }
     if (r === 'pitch') {
-      if (L === 'B2') { this.cont(role, gs ? 'zoom' : 'mzoom', dec); return; }
+      if (L === 'B2') { this.cont(role, PERF_ZOOM[md], dec); return; }
       // drive: 0 at the pitch fader's centre detent, 1 at either end (2% dead zone)
       if (dec.v !== undefined) io.set('drive', Math.max(0, Math.abs(dec.v - 0.5) * 2 - 0.02) / 0.98);
       return;
@@ -329,7 +331,7 @@ class MidiPerform {
   }
   tap(d, i) {                                                   // toggle button i (0..4) tapped
     if (!this.vis(d)) return;
-    const gs = this.io.mode() !== 'mfg', T = PERF.TOG[i], t = this.layout(d) === 'B2' ? PERF.TOG_B2[i] : gs ? T.gs : T.mfg;
+    const md = PERF_TUNE[this.io.mode()] ? this.io.mode() : 'gs', T = PERF.TOG[i], t = this.layout(d) === 'B2' ? PERF.TOG_B2[i] : T[md];
     if (t) { this.io.press(t); this.io.changed(); }
   }
   pad(d, n, save) {                                             // pad n (0..7): recall, or save its preset

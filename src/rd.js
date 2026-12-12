@@ -34,6 +34,7 @@ const RD = {
     name: 'Gray–Scott', P: ['F', 'k'], lbl: ['F (feed)', 'k (kill)'],
     range: [[0.005, 0.09, 0.0005], [0.035, 0.07, 0.0001]], man: [0.0367, 0.0649], fmt: 4,
     swing: [0, 0.006, 0.0001, 0.0025], spd: 1, lo: [0, 0], hi: [1, 1],
+    imgOff: 0.1,     // image map: outside the image k → 0.1, far above every pattern region (u = 1 stable; a spot dies in ~20 steps)
     DL: (Lu, Lv) => [0.2097 * Lu, 0.105 * Lv],
     R: (u, v, p, q) => { const uvv = u * v * v; return [-uvv + p * (1 - u), uvv - (p + q) * v]; },
     ss: () => [1, 0],
@@ -77,6 +78,7 @@ vec2 SPL(vec2 s, float m, vec2 d){ return vec2(mix(s.x, 0.5, m), max(s.y, 0.25*m
     name: 'Brusselator', P: ['s', 'B'], lbl: ['s (length²)', 'B'],
     range: [[0.3, 1, 0.01], [2, 7, 0.01]], man: [0.7, 3.6], fmt: 2,
     swing: [0, 1.5, 0.01, 0.7], spd: 4, lo: [0, 0], hi: [30, 30],
+    imgOff: 2,       // image map: outside the image B → 2, below the Turing threshold B_c ≈ 2.91
     DL: (Lu, Lv, p) => [p * BRU.Du * Lu, p * BRU.Dv * Lv],
     R: (u, v, p, q) => { const uuv = u * u * v; return [BRU.G * (BRU.A - (q + 1) * u + uuv), BRU.G * (q * u - uuv)]; },
     ss: (p, q) => [BRU.A, q / BRU.A],
@@ -114,6 +116,7 @@ vec2 SPL(vec2 s, float m, vec2 d){ return vec2(s.x + 1.5*A*m, s.y); }`,
     name: 'Barkley (excitable)', P: ['a', 'b'], lbl: ['a', 'b (threshold)'],
     range: [[0.5, 1, 0.01], [0, 0.25, 0.001]], man: [0.75, 0.02], fmt: 3,
     swing: [0, 0.04, 0.001, 0.01], spd: 3, lo: [0, 0], hi: [1, 1.5],
+    imgOff: 0.3,     // image map: outside the image b → 0.3, past propagation failure for every a ≤ 1 (no waves)
     DL: (Lu) => [BAR.Du * Lu, 0],
     R: (u, v, p, q) => [BAR.tau / BAR.eps * u * (1 - u) * (u - (v + q) / p), BAR.tau * (u - v)],
     ss: () => [0, 0],
@@ -159,6 +162,7 @@ vec2 SPL(vec2 s, float m, vec2 d){ return vec2(max(s.x, m), s.y); }`,
     name: 'Complex Ginzburg–Landau', P: ['α', 'β'], lbl: ['α (dispersion)', 'β (nonlinear)'],
     range: [[0.2, 1.6, 0.01], [-3, 0.5, 0.01]], man: [1, -0.6], fmt: 2,
     swing: [0, 0.5, 0.01, 0.12], spd: 3, lo: [-2, -2], hi: [2, 2],
+    imgOff: 0.5,     // image map: outside the image β → 0.5, Benjamin–Feir stable (smooth phase waves; CGLE has no dead state)
     DL: (Lu, Lv, p) => [CGL.D * (Lu - p * Lv), CGL.D * (Lv + p * Lu)],
     R: (u, v, p, q) => { const r2 = u * u + v * v; return [CGL.tau * (u - r2 * (u - q * v)), CGL.tau * (v - r2 * (v + q * u))]; },
     ss: () => [0, 0],
@@ -208,11 +212,11 @@ const BAR_FAIL = [[0.5, 0.0738], [0.55, 0.0896], [0.6, 0.1058], [0.65, 0.1224], 
 const barFail = (a) => { const t = rdClamp((a - 0.5) / 0.05, 0, 9.999), i = Math.floor(t); return rdLerp(BAR_FAIL[i][1], BAR_FAIL[i + 1][1], t - i); };
 const RD_IDS = ['gs', 'bru', 'bar', 'cgl'];
 
-// float64 reference of one shader step (no flow, no swing, uniform clock s)
+// float64 reference of one shader step (no flow, no swing, uniform clock s); qmap (optional): q per cell
 class RDRef {
   constructor(n, id) { this.n = n; this.M = RD[id]; this.u = new Float64Array(n * n); this.v = new Float64Array(n * n); }
   setField(d) { for (let i = 0; i < this.n * this.n; i++) { this.u[i] = d[4 * i]; this.v[i] = d[4 * i + 1]; } }
-  step(p, q, s = 1) {
+  step(p, q, s = 1, qmap = null) {
     const { n, M, u, v } = this, u2 = new Float64Array(n * n), v2 = new Float64Array(n * n);
     for (let y = 0; y < n; y++) {
       const yn = ((y + 1) % n) * n, ys = ((y - 1 + n) % n) * n, y0 = y * n;
@@ -220,9 +224,9 @@ class RDRef {
         const xe = (x + 1) % n, xw = (x - 1 + n) % n, i = y0 + x;
         const Lu = u[y0 + xe] + u[y0 + xw] + u[yn + x] + u[ys + x] - 4 * u[i];
         const Lv = v[y0 + xe] + v[y0 + xw] + v[yn + x] + v[ys + x] - 4 * v[i];
-        const dl = M.DL(Lu, Lv, p, q), r = M.R(u[i], v[i], p, q);
+        const qi = qmap ? qmap[i] : q, dl = M.DL(Lu, Lv, p, qi), r = M.R(u[i], v[i], p, qi);
         let a = u[i] + s * (dl[0] + r[0]), b = v[i] + s * (dl[1] + r[1]);
-        if (!Number.isFinite(a) || !Number.isFinite(b)) [a, b] = M.ss(p, q);
+        if (!Number.isFinite(a) || !Number.isFinite(b)) [a, b] = M.ss(p, qi);
         u2[i] = rdClamp(a, M.lo[0], M.hi[0]); v2[i] = rdClamp(b, M.lo[1], M.hi[1]);
       }
     }

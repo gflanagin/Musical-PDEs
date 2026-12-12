@@ -5,7 +5,13 @@ reaction–diffusion), frequency bands from a song stir a 2D Navier–Stokes flo
 vortex size (bass large, treble small), and the flow carries two reacting chemicals. Each kick sends
 out a shockwave from a damped wave equation, and the shockwave changes the reaction where it passes. In
 the second mode (Aggregation–diffusion), a density pulsates between organized geometric patterns as
-it lowers a non-local interaction energy whose length scales are set by the loudest bands.
+it lowers a non-local interaction energy whose length scales are set by the loudest bands. In the
+third (Chladni plate), the music rings a vibrating square plate and sand settles on its nodal lines;
+higher notes draw finer figures.
+
+You can also load an image or logo: the pattern then grows only inside it, the flow tears it apart
+and it grows back. Optional flow tracers show the streamlines that carry the chemicals, and an optional
+lens (mirrors, kaleidoscope, twist, bulge) reshapes the picture in every mode.
 
 Everything runs live in the browser, in a single HTML file. The fluid runs on the CPU
 (pseudo-spectral, 64²). The chemistry (512²) and the shockwaves (256²) run on the GPU with WebGL 2.
@@ -13,7 +19,7 @@ Everything runs live in the browser, in a single HTML file. The fluid runs on th
 ## Run it
 
 Open `index.html` in a recent desktop Chrome, Edge, Firefox or Safari. Then drop an audio file on
-the page, or press **Demo**. You need WebGL 2 with `EXT_color_buffer_float`.
+the page, or press **Demo**. Drop an image (or use **Image…**) to grow the pattern in its shape. You need WebGL 2 with `EXT_color_buffer_float`.
 
 To use a MIDI controller, serve the page instead of opening the file:
 
@@ -21,7 +27,7 @@ To use a MIDI controller, serve the page instead of opening the file:
 python3 -m http.server 8765    # then open http://localhost:8765
 ```
 
-Keys: **Space** play/pause · **H** hide panels · **R** reseed · **V** VJ mode · **E** record a
+Keys: **Space** play/pause · **H** hide panels · **F** full screen · **R** reseed · **V** VJ mode · **E** record a
 video. The **Info** button explains every control.
 
 ## Documentation

@@ -7,6 +7,8 @@
    bottom bar to pick one, or **Demo** to play a demo track. The demo is synthesized unless a
    `demo.mp3` sits next to `index.html` and the page is served over http.
 3. Change the settings in the side panel. The **Info** button explains every control.
+4. Optionally, drop an image (png, jpg, svg…) on the page or use **Image…** in the bottom bar. See
+   [Image](#image) below.
 
 The audio is decoded and analysed in your browser. Playback is delayed by 60 ms, so the visuals line
 up with the kicks instead of trailing them.
@@ -15,7 +17,8 @@ up with the kicks instead of trailing them.
 |-------|---------------------------------|
 | Space | play / pause                    |
 | H     | hide or show the panels         |
-| R     | reseed the pattern              |
+| F     | full screen on / off            |
+| R     | reseed the pattern (scatter the sand) |
 | V     | VJ mode on / off                |
 | E     | start / stop recording          |
 | Esc   | close the Info dialog           |
@@ -44,16 +47,77 @@ Two chemicals react while the flow carries them.
   wavefronts** to draw the rings themselves.
 - **Audio bands**: live meters and a gain multiplier for each band. **Only the strongest bands** lets
   only the N loudest bands stir the flow.
-- **View**: show the chemicals, the chemicals over the vorticity, or the vorticity alone. You can
-  also pick a colormap and a zoom (how many tiles of the periodic domain fit on screen).
+- **View**: show the chemicals, the chemicals over the vorticity, the vorticity alone, or the
+  tracers alone. You can also pick a colormap and a zoom (how many tiles of the periodic domain fit
+  on screen; the slider is on a log₂ scale, from 1/16× to 4×).
+- **Flow tracers** (under View, off by default): particles carried by the same flow as the chemicals,
+  and by the wave push, drawn with fading trails. They show the streamlines and the mixing. Each
+  lives 2–6 s and then reappears somewhere random. You can set the count, trail length, brightness
+  and color (white, by speed, or by vorticity).
+- **Lens** (under View; in every mode, under that mode's view section): effects that reshape the
+  finished picture without touching the simulation, each a switch with its slider on the same line,
+  all off by default. The mode's **Zoom** sits at the top of this group.
+  **Mirror**: left ↔ right, top ↔ bottom, four-way, or a kaleidoscope with 2–16 **Slices**.
+  **Rotate** by a fixed angle and **Spin** in degrees per second (under the mirrors, if on).
+  **Twist** swirls the centre (fading toward the edges). **Pinch ↔ bulge** shrinks or magnifies
+  the centre, and **Kick pinch ↔ bulge** does it on each kick. Points that fall off the screen show
+  it mirrored, so the edges never go black. Recordings include the lens.
+
+#### Image
+
+Load an image with **Image…**, by dropping it on the page, or with **Load image…** in the Image
+section (under the reaction's settings). The image is used as a map of the reaction: outside it, the
+reaction is moved to a setting where no pattern can live, so the pattern grows only inside it.
+Inside, the image slows the flow that carries the chemicals and keeps re-seeding the spots the flow
+has emptied. The flow drags pattern out at the edges and the kicks tear it, the torn pieces die
+outside, and the image fills again. Onset seeds also land inside the image while it is on.
+
+- Images with transparency use their alpha. Otherwise the darker or lighter part, whichever is not
+  the background, counts as inside; **Invert** swaps them. The image fills 80% of one tile, so at the
+  default zoom it repeats 2×2.
+- **Strength** 1 means no pattern at all outside. Lower values let some through.
+- **Hold**: how much the image slows the flow inside it (0.8 by default; 1 = the chemicals inside
+  stay put). Lower values let the flow smear the image more.
+- **Refill**: how often each emptied spot of the image is re-seeded (2 per second by default; 0 =
+  leave it to the reaction alone, which in Gray–Scott often means it stays empty).
+- **Seed from image** fills the image with fresh pattern at once. Reseeding (R, or starting a
+  song) does this too.
+- How full the image looks still follows the music. In quiet passages Gray–Scott sits where spots
+  die, so the image is faint until the music gets louder. Ginzburg–Landau has no blank state:
+  outside the image it turns to smooth phase waves.
+- The image is kept in this browser until you press **Clear**.
 
 ### Aggregation–diffusion
 
 A density field clusters at the scales of the loudest bands: bass makes large groups and treble makes
 small ones. **Speed**, **Threshold** and **Pull** set how fast it evolves, when a band starts forming
 clusters, and how strongly. Optional extras: kick pulse, kick shockwaves that sweep the density
-along, a peak cap, and a stretched distance that elongates
-the clusters along an angle.
+along, and a peak cap.
+
+### Chladni plate
+
+A square plate is driven by the music at one point, like a plate on a speaker, and sand on it bounces
+where the plate moves and comes to rest on the lines that stay still. Each resonance of the plate
+(a set of modes with the same n² + m²) rings at its own frequency, proportional to n² + m², so higher
+notes give finer figures: an octave up shrinks the figure by √2.
+
+- **Shells at once**: how many of the strongest resonances drive the plate. 1 gives one crisp
+  figure. Resonances are ranked by how far they sit above their own recent level, so the plate follows
+  what changes in the music rather than the bass that is always there. A figure stays at least 0.6 s.
+- **Pitch scale** moves every resonance in frequency. **Resonance width** is how far off its
+  frequency a sound still rings a mode.
+- **Bounce** is how hard the sand jumps (louder music bounces it more). **Settle** is how strongly it
+  slides toward the still lines; higher gives sharper lines.
+- **Kick knock**: a kick knocks the plate, and the sand jumps harder for the kick's length.
+  **Kicks move the drive point**: a kick redraws a figure that has stood for 1.5 s by driving the
+  plate from a new point.
+- **Stir the sand** (off by default): the stirred mode's flow also drags the sand.
+- **Scatter sand** spreads the sand evenly (also R). **Sand from image** pours it in the shape of the
+  loaded image; the music then shakes it into a figure. With no music playing, it rests for 3 s first.
+- **Sand** (top of Plate and sand): the number of grains (65 k – 1 M), their brightness and a short
+  trail. **Show vibration** (bottom) adds a faint picture of the plate's motion.
+- **View**: the colormap, the zoom and the lens. At zoom 1 one plate fills the screen's height; the
+  neighbours are its mirror images.
 
 ## Presets
 
@@ -80,6 +144,9 @@ and press **Connect**.
   its maximum. Pads recall presets with a tap and save them with a 1 s hold.
 - **Both decks on Visualizer**: deck A has Main / View and presets 1–8. Deck B has the band pages and
   presets 9–16. The crossfader morphs between the two decks' presets.
+- **Chladni plate mode**: Main is Bounce / Settle / Resonance width and View is Zoom / Colors / Sand
+  brightness. Toggle 1 is **Kicks move the drive point** (hold it to tune Kick knock, Stir the sand
+  and Pitch scale) and toggle 2 is **Show vibration**.
 - **Pickup**: after a page change, a knob does nothing until it passes the current value. This stops
   settings from jumping.
 - **Learn** binds any extra control to any panel control. **Export** saves the whole mapping and the

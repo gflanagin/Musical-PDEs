@@ -137,8 +137,8 @@ const midi = (() => {
   // numeric sliders and checkboxes by id; (F, k) manual values, the ω swing and music/manual are kept per
   // kinetics, so they are stored with the kinetics and only applied under the same one
   const P_NUM = ['stir', 'flow', 'rLo', 'rHi', 'stirHi', 'flowHi', 'beta', 'wfill', 'wpush', 'ptau', 'alphaMax', 'wspeed', 'btopk', 'g0', 'g1', 'g2', 'g3', 'g4', 'g5',
-    'swirl', 'mtau', 'mon', 'meps', 'mtopk', 'mlam2', 'mstretch', 'mangle', 'mwpush', 'mwspeed'];
-  const P_BOOL = ['pulse', 'flowPulse', 'pfix', 'waves', 'wrip', 'btop', 'splats', 'guard', 'mpulse', 'mcap', 'mcomp', 'mwaves', 'mwshow'];
+    'swirl', 'mtau', 'mon', 'meps', 'mtopk', 'mlam2', 'mwpush', 'mwspeed', 'imgK', 'imgR', 'imgH', 'cN', 'cfs', 'cgam', 'ckap', 'cchi', 'cknock', 'cstir'];
+  const P_BOOL = ['pulse', 'flowPulse', 'pfix', 'waves', 'wrip', 'btop', 'splats', 'guard', 'mpulse', 'mcap', 'mcomp', 'mwaves', 'mwshow', 'img', 'cjump'];
   const GLIDE = 0.5;   // s
   let presets = []; try { presets = JSON.parse(localStorage.getItem(LSP)) || []; } catch (e) {}
   const savePresets = () => { try { localStorage.setItem(LSP, JSON.stringify(presets)); } catch (e) {} };
@@ -247,7 +247,7 @@ const midi = (() => {
       if (on !== null) ledOut(b.key, on);
     }
     if (!perf) return;
-    const gs = prm.mode !== 'mfg';
+    const md = ['gs', 'mfg', 'cla'].includes(prm.mode) ? prm.mode : 'gs';
     for (const [role, c] of Object.entries(map.roles || {})) {
       if (c.kind !== 'btn') continue;
       const d = role[0], r = role.slice(2), vis = perf.vis(d), L = perf.layout(d);
@@ -255,7 +255,7 @@ const midi = (() => {
       if (r === 'mode') on = vis;
       else if (/^t[1-5]$/.test(r)) {
         if (!vis) continue;
-        const T = L === 'B2' ? PERF.TOG_B2[+r[1] - 1] : (gs ? PERF.TOG[+r[1] - 1].gs : PERF.TOG[+r[1] - 1].mfg);
+        const T = L === 'B2' ? PERF.TOG_B2[+r[1] - 1] : PERF.TOG[+r[1] - 1][md];
         const e = T && $(T); on = !!(e && e.type === 'checkbox' && e.checked);
       } else if (/^p[1-8]$/.test(r)) { if (!vis) continue; on = !!presets[(L === 'B2' ? 8 : 0) + (+r[1] - 1)]; }
       if (on !== null) ledOut(c.key, on);
