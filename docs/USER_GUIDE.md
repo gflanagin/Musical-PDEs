@@ -2,7 +2,7 @@
 
 ## Getting started
 
-1. Open `index.html` in a desktop browser. The simulation starts right away, with gentle idle forcing.
+1. Open `index.html` in a desktop browser.
 2. Drop an audio file (mp3, wav, ogg, m4a) anywhere on the page. You can also use **Song…** in the
    bottom bar to pick one, or **Demo** to play a demo track. The demo is synthesized unless a
    `demo.mp3` sits next to `index.html` and the page is served over http.
@@ -26,7 +26,7 @@ Choose the mode at the top of the panel.
 ### Stirred reaction–diffusion (default)
 
 Six audio bands (sub, bass, low-mid, mid, presence, air) stir a 2D fluid, each at its own eddy size.
-Two chemicals react while the flow carries them, so the pattern takes the shape of the flow.
+Two chemicals react while the flow carries them.
 
 - **Kinetics**: which reaction runs. Gray–Scott gives spots, labyrinths and waves. Brusselator gives
   Turing spots and stripes. Barkley is excitable: onsets launch waves that the flow tears into
@@ -41,7 +41,7 @@ Two chemicals react while the flow carries them, so the pattern takes the shape 
 - **Kick shockwaves** (off by default): each kick sends out a ring from a random point. The ring can
   erase or fill in the pattern, push it around, or change the local reaction rate. Turn on **Show
   wavefronts** to draw the rings themselves.
-- **Audio bands**: live meters and a forcing gain for each band. **Only the strongest bands** lets
+- **Audio bands**: live meters and a gain multiplier for each band. **Only the strongest bands** lets
   only the N loudest bands stir the flow.
 - **View**: show the chemicals, the chemicals over the vorticity, or the vorticity alone. You can
   also pick a colormap and a zoom (how many tiles of the periodic domain fit on screen).
@@ -51,7 +51,7 @@ Two chemicals react while the flow carries them, so the pattern takes the shape 
 A density field clusters at the scales of the loudest bands: bass makes large groups and treble makes
 small ones. **Speed**, **Threshold** and **Pull** set how fast it evolves, when a band starts forming
 clusters, and how strongly. Optional extras: kick pulse, kick shockwaves that sweep the density
-along, a peak cap (so clusters inside clusters stay bounded), and a stretched distance that elongates
+along, a peak cap, and a stretched distance that elongates
 the clusters along an angle.
 
 ## Presets

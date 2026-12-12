@@ -1,11 +1,11 @@
 # Musical PDEs
 
-A music visualizer built from partial differential equations. A song stirs a 2D Navier–Stokes flow
-(bass drives large eddies, treble small ones). The flow carries a reaction–diffusion system
-(Gray–Scott by default) that keeps forming spots, labyrinths and waves. Each kick drum sends out a
-shockwave from a damped wave equation, and the shockwave changes the reaction where it passes. A
-second mode replaces the fluid and chemistry with an aggregation–diffusion equation: a density that
-clusters at the scales of the loudest bands.
+A music visualizer built from partial differential equations. In the first mode (Stirred
+reaction–diffusion), frequency bands from a song stir a 2D Navier–Stokes flow, each at its own
+vortex size (bass large, treble small), and the flow carries two reacting chemicals. Each kick sends
+out a shockwave from a damped wave equation, and the shockwave changes the reaction where it passes. In
+the second mode (Aggregation–diffusion), a density pulsates between organized geometric patterns as
+it lowers a non-local interaction energy whose length scales are set by the loudest bands.
 
 Everything runs live in the browser, in a single HTML file. The fluid runs on the CPU
 (pseudo-spectral, 64²). The chemistry (512²) and the shockwaves (256²) run on the GPU with WebGL 2.
