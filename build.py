@@ -1,4 +1,4 @@
-"""Inline src/fluid.js, src/mfg.js, src/rd.js, src/midi.js, src/kick.js, src/main.js, src/midiui.js and src/vj.js into src/template.html -> index.html (one self-contained page)."""
+"""Inline src/fluid.js, src/mfg.js, src/rd.js, src/midi.js, src/kick.js, src/main.js, src/midiui.js, src/vj.js and src/rec.js into src/template.html -> index.html (one self-contained page)."""
 from pathlib import Path
 root = Path(__file__).resolve().parent
 U = 'utf-8'
@@ -14,7 +14,7 @@ mi = (root / 'src/midi.js').read_text(encoding=U).replace(
 # main.js is one block (its names stay off window); midiui.js and vj.js go inside it, before the closing brace
 main = (root / 'src/main.js').read_text(encoding=U).rstrip()
 assert main.endswith('}'), 'src/main.js should end with the closing brace of its block'
-main = main[:-1] + '\n' + (root / 'src/midiui.js').read_text(encoding=U) + '\n' + (root / 'src/vj.js').read_text(encoding=U) + '}\n'
+main = main[:-1] + '\n' + '\n'.join((root / f'src/{n}.js').read_text(encoding=U) for n in ('midiui', 'vj', 'rec')) + '}\n'
 kk = (root / 'src/kick.js').read_text(encoding=U).replace(
     "if (typeof module !== 'undefined') module.exports = { KICK, kickBiquad, KickDetector, KICK_WORKLET };", "")
 t = t.replace('/*FLUID*/', fl + '\n' + mf + '\n' + rd + '\n' + mi + '\n' + kk).replace('/*MAIN*/', main)

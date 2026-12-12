@@ -30,6 +30,7 @@ button.pri{background:var(--acc);color:#04121a;border-color:transparent;font-wei
 </head>
 <body data-theme="studio">
 <canvas id="view" aria-label="Simulation view"></canvas>
+<div id="recMask" hidden></div><div id="recEdge"></div>
 
 <style>
 #panel{position:fixed;top:14px;left:14px;width:300px;max-height:calc(100% - 110px);overflow:auto;background:var(--glass);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:16px;padding:16px;transition:opacity .25s}
@@ -292,7 +293,7 @@ body:not([data-kin=gs]) .kgs{display:none}
   <div class="card">
     <button id="infoClose" aria-label="Close">Close</button>
     <h2 id="infoTitle">What the controls do</h2>
-    <p>Space play/pause · H hide panels · V VJ mode · R reseed · Esc closes this · drop an audio file anywhere.</p>
+    <p>Space play/pause · H hide panels · V VJ mode · R reseed · E record · Esc closes this · drop an audio file anywhere.</p>
     <div class="gsonly">
     <h3>Stirred reaction–diffusion</h3>
     <p>The music forces a 2D fluid band by band: bass drives large eddies, treble small ones. The fluid carries two reacting chemicals that keep forming spots, stripes, waves or spirals as they are stretched.</p>
@@ -358,6 +359,8 @@ body:not([data-kin=gs]) .kgs{display:none}
     </div>
     <h3>Presets</h3>
     <p>16 slots that keep the current settings: flow, reaction, pulses, shockwaves, band gains and gates, fill limiter, onset seeds, jog swirl and the aggregation parameters; (F, k), the ω swing and music/manual only under the same kinetics. Mode, kinetics and the view (show, colors, zoom) are left alone. “Save current settings…”, then click a slot (Esc cancels); Shift+click a slot saves directly. Clicking a saved slot glides to it in 0.5 s. A MIDI controller's pads are the same slots (tap recalls, hold 1 s saves). They are kept in this browser and go with the MIDI Export / Import.</p>
+    <h3>Recording</h3>
+    <p>● Rec (or E) records the picture and the song’s audio as a video file, MP4 where the browser can write it, otherwise WebM. Only the simulation is recorded: the panels, the bar, the VJ overlay and messages are left out, so every control keeps working while you record. ▾ sets the frame (the window, 16:9, 9:16 or 1:1; the rest of the screen is dimmed) and whether recording starts the song from the beginning. Stop with the same button or E; a song that ends stops it too. The video has the window’s resolution and frame rate, so a larger window gives a sharper video, and frames the computer drops are missing from it too.</p>
   </div>
 </div>
 
@@ -374,15 +377,35 @@ body.bare #panel,body.bare #bar{opacity:0;pointer-events:none}
 body.bare::after{content:"H to show panels";position:fixed;right:16px;top:12px;color:rgba(255,255,255,.35);font-size:12px}
 body.drag::before{content:"Drop to play";position:fixed;inset:12px;border:2px dashed var(--acc);border-radius:20px;display:grid;place-items:center;font:600 28px "Inter Tight",sans-serif;z-index:20;background:rgba(5,7,11,.6)}
 @media(max-width:600px){#panel{top:auto;bottom:76px;left:8px;right:8px;width:auto;max-height:42%}#bar{left:8px;right:8px;bottom:8px;flex-wrap:wrap;gap:8px}#bar .meta{flex-basis:100%}#fps{display:none}}
+/* recording (src/rec.js): everything here is DOM over the canvas, so none of it is in the video */
+.recg{display:flex;flex:none}
+body[data-theme] #rec{min-width:92px;border-radius:3px 0 0 3px;font-variant-numeric:tabular-nums}
+body[data-theme] #recOpt{border-radius:0 3px 3px 0;border-left:0;padding:9px 8px}
+body[data-theme] #rec.on{background:#b3261e;border-color:#e0453a;color:#fff}
+#recMenu{position:fixed;bottom:76px;left:14px;z-index:13;width:300px;background:rgba(30,31,34,.98);border:1px solid #0c0d0e;box-shadow:inset 0 0 0 1px #2d2f33,0 10px 26px rgba(0,0,0,.45);border-radius:4px;padding:10px 12px;font-size:12.5px}
+#recMenu .rm-h{color:var(--dim);font-size:11.5px;margin-bottom:2px}
+#recMenu .seg{grid-template-columns:repeat(4,1fr)}
+#recMenu .chk{display:flex;align-items:center;gap:6px;margin:6px 0}
+#recNote{margin:6px 0 0;color:var(--dim);font-size:11.5px;line-height:1.4}
+#recMask{position:fixed;pointer-events:none;outline:1px solid rgba(255,255,255,.5);box-shadow:0 0 0 100vmax rgba(5,7,11,.6)}
+#recEdge{display:none;position:fixed;inset:0;pointer-events:none;box-shadow:inset 0 0 0 3px #e0453a}body.rec:not(.vj) #recEdge{display:block}
+body.rec #recMask{outline-color:#e0453a}
 </style>
 <div id="bar">
   <button id="play" class="pri" disabled>Play</button>
   <button id="demo">Demo</button>
   <button id="pick">Song…</button>
+  <span class="recg"><button id="rec" aria-pressed="false" title="Record the picture and the audio (E)">● Rec</button><button id="recOpt" aria-label="Recording options" aria-haspopup="dialog" aria-expanded="false" title="Recording options">▾</button></span>
   <div class="meta"><div id="track">No song loaded</div><div id="time"></div><div id="status">Pick a song, play the demo, or drop an audio file anywhere.</div></div>
   <input type="range" id="seek" min="0" max="1" step="0.0005" value="0" aria-label="Seek">
   <span id="dot" title="Onset"></span><span id="fps"></span>
   <input type="file" id="file" accept="audio/*" hidden>
+</div>
+<div id="recMenu" role="dialog" aria-label="Recording options" hidden>
+  <div class="rm-h">Frame</div>
+  <div class="seg" id="recFrame" role="radiogroup" aria-label="Frame"><button role="radio" data-f="win" aria-checked="true">Window</button><button role="radio" data-f="16:9" aria-checked="false">16:9</button><button role="radio" data-f="9:16" aria-checked="false">9:16</button><button role="radio" data-f="1:1" aria-checked="false">1:1</button></div>
+  <label class="chk"><input type="checkbox" id="recRestart" checked> Start the song from the beginning</label>
+  <p id="recNote"></p>
 </div>
 
 <style>
@@ -460,7 +483,7 @@ body.midilearn .mlsel{outline:2px solid #ff8f3f!important;outline-offset:2px}
 #vj .vj-h b{color:#ff8f3f;letter-spacing:.08em;font-size:11px}
 #vj .vj-h span{flex:1;min-width:0;color:#9a9ea5;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:11px}
 #vj button{font:inherit;font-size:11px;line-height:16px;height:20px;min-height:0;min-width:0;white-space:nowrap;background:#2a2c30;color:#e7e8ea;border:1px solid #44474d;border-radius:2px;padding:1px 6px;cursor:pointer}
-#vj button:hover{border-color:#ff8f3f}#vj button[aria-pressed=true]{color:#ffb27a;border-color:#7a5233}
+#vj button:hover{border-color:#ff8f3f}#vj button.on{background:#b3261e;border-color:#e0453a;color:#fff}#vj button[aria-pressed=true]{color:#ffb27a;border-color:#7a5233}
 #vj .ln{display:flex;gap:6px;align-items:center;white-space:nowrap;overflow:hidden;min-height:18px}
 #vj .ln .tr{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
 #vj .dim{color:#9a9ea5}
@@ -493,7 +516,7 @@ body.midilearn .mlsel{outline:2px solid #ff8f3f!important;outline-offset:2px}
 body.vj #panel,body.vj #bar,body.vj #midiHud{display:none}
 body.vj.bare #vj{display:none}body.vj.bare::after{content:none}
 </style>
-<div id="vj" hidden><div class="vj-h"><b>VJ</b><span id="vjTop"></span><button id="vjPop" title="Move this panel into its own window">Pop out</button><button id="vjPads" title="Show or hide the preset pads">Pads</button><button id="vjExit" title="Leave VJ mode (V)">Exit</button></div><div id="vjBody"></div><div id="vjToast" role="status"></div></div>
+<div id="vj" hidden><div class="vj-h"><b>VJ</b><span id="vjTop"></span><button id="vjPop" title="Move this panel into its own window">Pop out</button><button id="vjRec" title="Record the picture and the audio (E)">Rec</button><button id="vjPads" title="Show or hide the preset pads">Pads</button><button id="vjExit" title="Leave VJ mode (V)">Exit</button></div><div id="vjBody"></div><div id="vjToast" role="status"></div></div>
 <div id="midiHud" hidden></div>
 <div id="nogl" hidden>This visualizer needs WebGL 2 with floating-point render targets, which this browser does not provide. Try a recent desktop Chrome, Firefox or Safari.</div>
 
@@ -1947,7 +1970,7 @@ const audio = {
     src.buffer = this.buffer; src.loop = this.loop;
     src.connect(this.analyser);
     src.start(0, this.offset);
-    src.onended = () => { if (this.src === src) { this.playing = false; this.offset = 0; this.src = null; ui.sync(); } };
+    src.onended = () => { if (this.src === src) { this.playing = false; this.offset = 0; this.src = null; ui.sync(); if (this.onEnd) this.onEnd(); } };
     this.src = src; this.startedAt = this.ctx.currentTime - this.offset; this.playing = true;
   },
   pause() { if (!this.playing) return; this.offset = this.time; this.stopSrc(); this.playing = false; },
@@ -3004,6 +3027,7 @@ function loop(now) {
   if (dt > 0) fpsS = ema(fpsS, 1 / dt, dt, 0.5);
   const t0 = performance.now();
   try { if (!gl.isContextLost()) step(dt); } catch (e) { console.error(e); }
+  rec.frame();   // src/rec.js: one video frame of the picture while recording
   cpuMs = ema(cpuMs, performance.now() - t0, 0.1, 1);
   ui.update(fpsS);
   requestAnimationFrame(loop);
@@ -3711,9 +3735,159 @@ const vj = (() => {
   });
   addEventListener('pagehide', () => { if (pop && !pop.closed) pop.close(); });
   if (st.on) set(true);
-  return { set, get on() { return st.on; }, get popped() { return !!pop; }, popOut, dock, render };
+  return { set, get on() { return st.on; }, get popped() { return !!pop; }, popOut, dock, render, say };
 })();
 window.__viz.vj = vj;
+
+// ---------------------------------------------------------------------------
+// Recording (live take): saves the picture with the song's audio as a video file. Only the simulation
+// canvas is recorded, never the panel, bar, VJ overlay, toasts or the frame mask (all DOM on top of it),
+// so every control keeps working while recording. After each frame a 2D canvas of the chosen frame
+// (window / 16:9 / 9:16 / 1:1) copies a centred crop of the WebGL canvas and pushes it as one video frame;
+// the audio is tapped after the 60 ms output delay, as heard. MediaRecorder writes MP4 (H.264 + AAC) where
+// the browser can, else WebM. E or the ● Rec button starts and stops; a song that ends stops it.
+// build.py inlines this file after vj.js, inside main.js's block (canvas, audio, start, fmtT, vj, …).
+// ---------------------------------------------------------------------------
+const rec = (() => {
+  const LS = 'stp.rec.v1', ASPECT = { win: 0, '16:9': 16 / 9, '9:16': 9 / 16, '1:1': 1 };
+  const st = { frame: 'win', restart: true };
+  try { Object.assign(st, JSON.parse(localStorage.getItem(LS))); } catch (e) {}
+  if (!(st.frame in ASPECT)) st.frame = 'win';
+  const save = () => { try { localStorage.setItem(LS, JSON.stringify(st)); } catch (e) {} };
+  const btn = $('rec'), opt = $('recOpt'), menu = $('recMenu'), mask = $('recMask'), note = $('recNote'), vjB = $('vjRec');
+  // first supported wins: H.264 levels 5.1 / 4.2 / 4.0 (1080p60 needs 4.2), then any MP4, then WebM
+  const TYPES = ['video/mp4;codecs=avc1.640033,mp4a.40.2', 'video/mp4;codecs=avc1.64002A,mp4a.40.2', 'video/mp4;codecs=avc1.640028,mp4a.40.2',
+    'video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
+  const mimeType = () => (typeof MediaRecorder === 'undefined' || !HTMLCanvasElement.prototype.captureStream) ? ''
+    : TYPES.find((t) => MediaRecorder.isTypeSupported(t)) || '';
+  let mr = null, out = null, cx = null, track = null, aDest = null, chunks = [], t0 = 0, timer = 0, aspect = 1, busy = false, endStop = false;
+
+  // largest centred rectangle of aspect a (width / height) inside the canvas, in canvas pixels, even sizes (H.264)
+  function crop(a) {
+    const W = canvas.width, H = canvas.height;
+    let w = W, h = W / a; if (h > H) { h = H; w = H * a; }
+    w = Math.max(2, Math.floor(w / 2) * 2); h = Math.max(2, Math.floor(h / 2) * 2);
+    return [Math.floor((W - w) / 2), Math.floor((H - h) / 2), w, h];
+  }
+  const curAspect = () => (mr ? aspect : ASPECT[st.frame] || canvas.width / canvas.height);
+
+  // dim the screen outside the frame (DOM only: it is never in the recording); not in VJ mode, where the
+  // main window is the projected picture
+  function placeMask() {
+    const show = (!!mr || !menu.hidden) && !document.body.classList.contains('vj');
+    const [x, y, w, h] = crop(curAspect()), s = canvas.clientWidth / (canvas.width || 1);
+    const full = w >= canvas.width - 2 && h >= canvas.height - 2;
+    mask.hidden = !show || full;
+    if (!mask.hidden) Object.assign(mask.style, { left: x * s + 'px', top: y * s + 'px', width: w * s + 'px', height: h * s + 'px' });
+  }
+  function describe() {
+    const t = mimeType(), [, , w, h] = crop(curAspect());
+    note.textContent = !t ? 'This browser cannot record video (no MediaRecorder).'
+      : `Saves ${/mp4/.test(t) ? 'MP4 (H.264 + AAC)' : 'WebM: this browser cannot write MP4'} · ${w}×${h} now. ` +
+        'Only the picture is recorded: panels, bar and overlays are left out, and every control works while recording.';
+  }
+  function show() {
+    const on = !!mr, s = on ? fmtT((performance.now() - t0) / 1000) : '';
+    btn.textContent = on ? '■ Stop ' + s : '● Rec'; btn.classList.toggle('on', on); btn.setAttribute('aria-pressed', String(on));
+    btn.title = on ? 'Stop recording (E)' : 'Record the picture and the audio (E)';
+    if (vjB) { vjB.textContent = on ? '■ ' + s : 'Rec'; vjB.classList.toggle('on', on); vjB.title = btn.title; }
+    document.body.classList.toggle('rec', on);
+    placeMask();
+  }
+  function say(s) { $('status').textContent = s; if (vj.on) vj.say(s); }
+
+  // one video frame: called by the frame loop after step() has drawn
+  function frame() {
+    if (!mr || !cx || mr.state === 'paused') return;
+    const [x, y, w, h] = crop(aspect);
+    cx.drawImage(canvas, x, y, w, h, 0, 0, out.width, out.height);
+    if (track.requestFrame) track.requestFrame();
+  }
+
+  async function begin() {
+    if (mr || busy) return;
+    const type = mimeType();
+    if (!type) return say('This browser cannot record video. Try Chrome, Edge, Safari or Firefox.');
+    busy = true;
+    try {
+      await audio.init();
+      if (st.restart && audio.buffer) start();   // the song from 0:00, with fresh seeds and statistics
+      endStop = !!audio.buffer && audio.playing && !audio.loop;
+      aspect = ASPECT[st.frame] || canvas.width / canvas.height;
+      const [, , w, h] = crop(aspect);
+      out = document.createElement('canvas'); out.width = w; out.height = h;
+      cx = out.getContext('2d', { alpha: false });
+      let vs = out.captureStream(0); track = vs.getVideoTracks()[0];
+      if (!track.requestFrame) { track.stop(); vs = out.captureStream(); track = vs.getVideoTracks()[0]; }   // captures on each draw
+      if (!aDest) aDest = audio.ctx.createMediaStreamDestination();
+      audio.out.connect(aDest);
+      const ms = new MediaStream([track, ...aDest.stream.getAudioTracks()]);
+      // fine detail everywhere compresses badly: ~16 Mbit/s at 1080p, scaled by pixel count
+      const bps = Math.round(Math.min(40e6, Math.max(6e6, 16e6 * w * h / (1920 * 1080))));
+      chunks = [];
+      const r = new MediaRecorder(ms, { mimeType: type, videoBitsPerSecond: bps, audioBitsPerSecond: 192000 });
+      r.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+      r.onstop = () => finish(r, type);
+      r.onerror = (e) => { console.error(e); say('Recording failed: ' + ((e.error && e.error.message) || 'unknown error')); end(); };
+      mr = r; menu.hidden = true;
+      frame(); r.start(1000);
+      t0 = performance.now(); clearInterval(timer); timer = setInterval(show, 250);
+      say('Recording…');
+    } catch (e) { console.error(e); say('Could not start recording: ' + e.message); cleanup(); }
+    busy = false; show();
+  }
+  function end() {
+    if (!mr) return;
+    if (mr.state !== 'inactive') mr.stop(); else finish(mr, mr.mimeType);
+  }
+  function finish(r, type) {
+    const secs = (performance.now() - t0) / 1000, ext = /mp4/.test(type) ? 'mp4' : 'webm';
+    const blob = new Blob(chunks, { type: type.split(';')[0] });
+    cleanup();
+    if (!blob.size) return say('The recording is empty.');
+    const base = (audio.buffer ? audio.name.replace(/\.[^.]+$/, '') : 'Musical PDEs').replace(/[\\/:*?"<>|]+/g, '_').trim() || 'Musical PDEs';
+    const file = base === 'Musical PDEs' ? base + '.' + ext : `${base} – Musical PDEs.${ext}`;
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    say(`Saved “${file}” (${fmtT(secs)}, ${(blob.size / 1048576).toFixed(1)} MB).`);
+  }
+  function cleanup() {
+    clearInterval(timer); timer = 0;
+    if (aDest && audio.out) { try { audio.out.disconnect(aDest); } catch (e) {} }
+    if (track) track.stop();
+    mr = null; out = null; cx = null; track = null; chunks = []; endStop = false;
+    show();
+  }
+  const toggle = () => (mr ? end() : begin());
+
+  // the song ending stops a recording that started with it playing (not the looping demo, not a pause)
+  audio.onEnd = () => { if (mr && endStop) end(); };
+
+  // options menu: frame and restart
+  const frameBtns = menu.querySelectorAll('[data-f]');
+  const setFrame = (f) => { st.frame = f; save(); frameBtns.forEach((b) => b.setAttribute('aria-checked', String(b.dataset.f === f))); describe(); placeMask(); };
+  frameBtns.forEach((b) => b.addEventListener('click', () => { if (!mr) setFrame(b.dataset.f); }));
+  const rs = $('recRestart'); rs.checked = st.restart;
+  rs.addEventListener('change', () => { st.restart = rs.checked; save(); });
+  const openMenu = (on) => { menu.hidden = !on; opt.setAttribute('aria-expanded', String(on)); if (on) describe(); placeMask(); };
+  opt.addEventListener('click', () => openMenu(menu.hidden));
+  addEventListener('pointerdown', (e) => { if (!menu.hidden && !menu.contains(e.target) && e.target !== opt) openMenu(false); });
+  btn.addEventListener('click', toggle);
+  if (vjB) vjB.addEventListener('click', toggle);
+  addEventListener('keydown', (e) => {
+    if (e.target.tagName === 'INPUT' && e.target.type !== 'range' && e.target.type !== 'checkbox') return;
+    if (e.ctrlKey || e.metaKey || e.altKey || !$('info').hidden) return;
+    if (e.key === 'e' || e.key === 'E') toggle();
+    else if (e.key === 'Escape' && !menu.hidden) openMenu(false);
+  });
+  addEventListener('resize', () => { describe(); placeMask(); });
+  setFrame(st.frame);
+  if (!mimeType()) { btn.disabled = true; btn.title = 'This browser cannot record video'; }
+  show();
+  return { frame, begin, end, toggle, get on() { return !!mr; }, get state() { return mr ? mr.state : 'off'; }, crop, mimeType, st };
+})();
+window.__viz.rec = rec;
 }
 
 </script>

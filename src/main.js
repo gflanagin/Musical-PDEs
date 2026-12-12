@@ -70,7 +70,7 @@ const audio = {
     src.buffer = this.buffer; src.loop = this.loop;
     src.connect(this.analyser);
     src.start(0, this.offset);
-    src.onended = () => { if (this.src === src) { this.playing = false; this.offset = 0; this.src = null; ui.sync(); } };
+    src.onended = () => { if (this.src === src) { this.playing = false; this.offset = 0; this.src = null; ui.sync(); if (this.onEnd) this.onEnd(); } };
     this.src = src; this.startedAt = this.ctx.currentTime - this.offset; this.playing = true;
   },
   pause() { if (!this.playing) return; this.offset = this.time; this.stopSrc(); this.playing = false; },
@@ -1127,6 +1127,7 @@ function loop(now) {
   if (dt > 0) fpsS = ema(fpsS, 1 / dt, dt, 0.5);
   const t0 = performance.now();
   try { if (!gl.isContextLost()) step(dt); } catch (e) { console.error(e); }
+  rec.frame();   // src/rec.js: one video frame of the picture while recording
   cpuMs = ema(cpuMs, performance.now() - t0, 0.1, 1);
   ui.update(fpsS);
   requestAnimationFrame(loop);

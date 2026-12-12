@@ -17,6 +17,7 @@ up with the kicks instead of trailing them.
 | H     | hide or show the panels         |
 | R     | reseed the pattern              |
 | V     | VJ mode on / off                |
+| E     | start / stop recording          |
 | Esc   | close the Info dialog           |
 
 ## Modes
@@ -93,6 +94,26 @@ still waits for pickup shows in orange. Everything in the overlay also works wit
 **Pop out** moves the overlay into its own window, which you may need to allow pop-ups for. Put that
 window on your laptop screen and make the main window full screen (F11) on the projector. Only the
 simulation shows there. Keys typed in the pop-out window act on the main window.
+
+## Recording a video
+
+Press **● Rec** in the bottom bar (or **E**, or **Rec** in the VJ overlay) to record the picture
+with the song's audio. Press it again to stop, and the file downloads. A song that ends also stops
+the recording.
+
+- Only the simulation is recorded. The panels, the bar, the VJ overlay and messages are left out,
+  so you can keep changing settings, recalling presets and using a MIDI controller while you record.
+  A red edge around the window shows that recording is on. The edge isn't drawn in VJ mode, where
+  the window may be on a projector.
+- **▾** opens the options. **Frame** picks the window's shape or a centred 16:9, 9:16 (for phone
+  video) or 1:1 crop. The rest of the screen is dimmed while the menu is open and while you
+  record. **Start the song from the beginning** (on by default) restarts the song when recording
+  starts.
+- The file is MP4 (H.264 video, AAC audio) in Chrome, Edge and Safari. Browsers that can't write
+  MP4, such as Firefox, save WebM.
+- The video has the window's resolution and the frame rate your computer manages. Make the window
+  large (or full screen) for a sharper video. Keep the tab in front while recording: browsers slow
+  down hidden tabs, and the video then has very few frames.
 
 ## Troubleshooting
 

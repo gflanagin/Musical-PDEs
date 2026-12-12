@@ -21,13 +21,13 @@ To use a MIDI controller, serve the page instead of opening the file:
 python3 -m http.server 8765    # then open http://localhost:8765
 ```
 
-Keys: **Space** play/pause · **H** hide panels · **R** reseed · **V** VJ mode. The **Info** button
-explains every control.
+Keys: **Space** play/pause · **H** hide panels · **R** reseed · **V** VJ mode · **E** record a
+video. The **Info** button explains every control.
 
 ## Documentation
 
 - [docs/USER_GUIDE.md](docs/USER_GUIDE.md): how to use the visualizer, the modes, presets, MIDI
-  controllers and VJ mode.
+  controllers, VJ mode and recording a video.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how the code is organized, what one frame does, and
   how to build and test it.
 - [docs/model.tex](docs/model.tex): the full mathematical model, with equations, discretizations,

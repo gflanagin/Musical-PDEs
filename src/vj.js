@@ -185,6 +185,6 @@ const vj = (() => {
   });
   addEventListener('pagehide', () => { if (pop && !pop.closed) pop.close(); });
   if (st.on) set(true);
-  return { set, get on() { return st.on; }, get popped() { return !!pop; }, popOut, dock, render };
+  return { set, get on() { return st.on; }, get popped() { return !!pop; }, popOut, dock, render, say };
 })();
 window.__viz.vj = vj;

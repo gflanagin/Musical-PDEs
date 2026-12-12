@@ -17,13 +17,14 @@ src/midi.js        MIDI logic with no DOM: parsing, control classification, mapp
 src/main.js        audio analysis, parameter mapping, WebGL passes, UI, offline mode, window.__viz
 src/midiui.js      Web MIDI ports, MIDI panel, guided setup, learn mode
 src/vj.js          VJ overlay and pop-out window
+src/rec.js         video recording (live take): canvas crop + audio tap → MediaRecorder
 build.py           inlines everything into index.html
 index.html         the built page (generated: do not edit)
 ```
 
 `build.py` strips each module's `module.exports` line and pastes the modules into the template.
 The pure modules (`fluid`, `mfg`, `rd`, `midi`, `kick`) go in as globals. `main.js` is one block
-scope, and `midiui.js` and `vj.js` are inserted inside it, so they share its names without putting
+scope, and `midiui.js`, `vj.js` and `rec.js` are inserted inside it, so they share its names without putting
 them on `window`. The pure modules also load in Node through `module.exports`.
 
 ## One frame (stirred mode)
@@ -81,6 +82,24 @@ implicit solve on the GPU, and mass is conserved exactly.
   and its mouse actions call the same methods the controller does.
 - Jog wheels add a relaxing Gaussian vortex to the fluid (`SpectralFluid.addVortex`).
 
+## Recording
+
+`src/rec.js` records only the simulation canvas. The panel, bar, VJ overlay, toasts, the red edge and
+the frame mask are DOM elements over the canvas, so they never reach the video and every control
+keeps working while recording.
+
+- **Video.** After each `step()` the frame loop calls `rec.frame()`. It copies a centred crop of the
+  WebGL canvas (`preserveDrawingBuffer` is on) into a 2D canvas of the chosen frame (window, 16:9,
+  9:16 or 1:1; even sizes for H.264) and pushes one frame with `requestFrame()` on a
+  `captureStream(0)` track. The crop keeps the aspect fixed at the start, so resizing the window
+  mid-take doesn't stretch the video.
+- **Audio.** `audio.out` (after the 60 ms delay) also feeds a `MediaStreamAudioDestinationNode`, so
+  the file has the audio as heard, lined up with the picture the same way the screen is.
+- **Encoding.** `MediaRecorder` with the first supported type: H.264 + AAC in MP4, otherwise VP9 or
+  VP8 + Opus in WebM. Video bitrate is about 16 Mbit/s at 1080p, scaled by pixel count (6–40 Mbit/s).
+- The video gets one frame per animation frame, so it has the real frame rate (no fixed 60 fps), and
+  hidden tabs record very few frames. `audio.onEnd` stops a take when a non-looping song ends.
+
 ## Persistent state
 
 Everything is stored in `localStorage`:
@@ -91,6 +110,7 @@ Everything is stored in `localStorage`:
 | `stp.presets.v1` | the 16 preset slots                      |
 | `stp.midi.v1`  | MIDI bindings and roles                    |
 | `stp.vj.v1`    | VJ mode on/off and the pads option         |
+| `stp.rec.v1`   | recording frame and "start the song" option |
 
 The defaults live in `P0` in `main.js`. They must match the `value` / `checked` attributes in the
 template. `ui.init` also reads the checkboxes back into `prm`, because browsers can restore form
