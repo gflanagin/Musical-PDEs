@@ -389,10 +389,10 @@ body.drag::before{content:"Drop to play";position:fixed;inset:12px;border:2px da
 #nogl{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);z-index:30;background:#2a0f12;border:1px solid #803;padding:16px;border-radius:12px;max-width:420px}
 </style>
 <style>
-/* ===================== PANEL STYLE: "Studio" (chosen 2026-12-09) =====================
+/* ===================== PANEL STYLE: "Studio" =====================
    A flat DAW-style device panel layered over the base styles above, via <body data-theme="studio">:
    custom sliders with a filled portion (--p, set by fillRange in main.js), square toggles, segmented
-   meters, grey section title bars, orange accent. (Rack and Console were the other trial styles.) */
+   meters, grey section title bars, orange accent. */
 body[data-theme] #panel,body[data-theme] #bar,body[data-theme] #info .card{backdrop-filter:none;-webkit-backdrop-filter:none}
 body[data-theme] input[type=range]{-webkit-appearance:none;appearance:none;background:transparent;height:26px;cursor:pointer}
 body[data-theme] input[type=range]::-webkit-slider-runnable-track{height:var(--trk-h);border-radius:var(--trk-r);background:linear-gradient(to right,var(--trk-fill) var(--p,0%),var(--trk-bg) var(--p,0%));box-shadow:var(--trk-sh,none)}
@@ -1232,7 +1232,7 @@ vec2 SPL(vec2 s, float m, vec2 d){ return vec2(mix(s.x, 0.5, m), max(s.y, 0.25*m
     ss: (p, q) => [BRU.A, q / BRU.A],
     // brightness → s (dark = wide, bright = fine; wavelength ∝ √s); loudness → B / B_c from just below
     // the Turing threshold (quiet: only eddies that the ω swing lifts past B_c pattern) to just past the
-    // Hopf line B_H (loud). With a small swing the drop was one uniform fine texture (as Gray–Scott once was).
+    // Hopf line B_H (loud). A small swing makes loud parts one uniform fine texture.
     // spd 4: at 1 step per reaction step the stirring wins and the chemicals act like a passive scalar.
     MAP: { sDark: 1, sBright: 0.35, rQuiet: 0.95, rLoud: 1.8 },
     audio(br, ld) { const M = this.MAP; return [rdLerp(M.sDark, M.sBright, br), BRU.Bc * rdLerp(M.rQuiet, M.rLoud, ld)]; },
@@ -1770,7 +1770,7 @@ function midiMirror(roles) {
 
 
 // ===========================================================================
-// Kick detector, time domain (replaces the 2048-point FFT detector; tests/fastkick*.py)
+// Kick detector, time domain
 //   y = HP2(40 Hz)·LP2(300 Hz) of the input (kick body; distorted kicks start their pitch sweep near
 //       300 Hz and only fall below 130 Hz ~23 ms later), z = HP2(130 Hz)·LP2(10 kHz) ("the rest").
 //   e_y, e_z = one-pole lowpass (τ = 8 ms) of y², z²;  Lk, Lo = their levels in dB at the end of each
@@ -1780,7 +1780,7 @@ function midiMirror(roles) {
 //     (2) that rise ≥ the rise of Lo over the same window − 8 dB   (broadband swells, crashes, drops: no),
 //     (3) Lk ≥ (80th percentile of Lk over the last 4 s, sampled at ~60 Hz) − 10 dB, and Lk > −90 dB,
 //     (4) ≥ 0.12 s since the last kick, and ≥ 200 ms since the start (or a reset).
-//   Latency on 15 songs: median 28 ms after the onset (old FFT detector: 56 ms), half the false triggers.
+//   Latency on 15 songs: median 28 ms after the onset.
 //   Strength of a detection: rk = the rise in dB (the page maps it to 1 + (rk − 8)/6, capped at 3).
 // Runs in an AudioWorklet during playback (KICK_WORKLET, built from this file's own source) and directly
 // on the decoded buffer in offline mode.
@@ -1918,7 +1918,7 @@ const audio = {
       this.analyser.connect(this.delay); this.delay.connect(this.out);
       this.out.connect(this.ctx.destination);
       // kick detector on the audio thread; its detections queue up in feat.kickQ until the next frame.
-      // Without AudioWorklet the old FFT detector (feat.detectKick) runs instead.
+      // Without AudioWorklet the FFT detector (feat.detectKick) runs instead.
       try {
         const url = URL.createObjectURL(new Blob([KICK_WORKLET], { type: 'application/javascript' }));
         await this.ctx.audioWorklet.addModule(url); URL.revokeObjectURL(url);
@@ -2025,12 +2025,12 @@ const feat = {
   db: null, td: null, prev: null,
   // ---- kick tracker: how distorted each kick is (D) and how fast it dies (tau10) ----
   // ---- kick detector: src/kick.js (AudioWorklet live, KickDetector on the buffer offline) fills kickQ.
-  // Fallback when AudioWorklet is missing, the old FFT detector below (median latency ~56 ms vs ~28 ms).
+  // Fallback when AudioWorklet is missing, the FFT detector below (median latency ~56 ms vs ~28 ms).
   kickQ: [],
   // ---- FFT kick detector (40–130 Hz only). A kick must (1) rise ≥ 7 dB above the minimum of the last
   // 100 ms, (2) rise no less than 8 dB below how much the rest of the spectrum rose (so broadband
   // swells, crashes and drops don't count), (3) be within 10 dB of the song's recent (4 s) 80th-percentile
-  // low-end level. On a ground-truth test: 69/71 kicks found, 9 false triggers (old detector: 67).
+  // low-end level. On a ground-truth test: 69/71 kicks found, 9 false triggers.
   kh: [], kl: [], kickLvl: -100, kickTop: null,
   detectKick(kickP, restP) {
     const t = this.t, Lk = 10 * Math.log10(kickP + 1e-12), Lo = 10 * Math.log10(restP + 1e-12);
@@ -2699,8 +2699,7 @@ function step(dt) {
   const rRun = rNow + Math.max(0, wBeta);
   sim.sg = rRun > 0 ? rNow / rRun : 1;   // kick reaction may be below idle, even 0 (kicks freeze the reaction)
   // wave → reaction (prm.beta, steps/s at a full-strength crest) enters the shader as a fraction of rRun:
-  // local rate = max(0, rNow + beta·amplitude). beta > 0 speeds it up, never clipped (rRun includes the boost;
-  // it used to be capped at the kick rate, so a fresh ring did nothing while the reaction pulse was high);
+  // local rate = max(0, rNow + beta·amplitude). beta > 0 speeds it up, never clipped (rRun includes the boost);
   // beta < 0 slows it, and a crest with beta ≤ −rNow freezes the reaction there.
   const wFrac = rRun > 0 ? wBeta / rRun : 0;
   sim.rdAcc += rRun * M.spd * dt;            // M.spd: steps per "reaction step" of the sliders (Gray–Scott 1)
@@ -2798,7 +2797,7 @@ const ui = {
     this.setFK = setFK;
     $('fkMusic').addEventListener('click', () => setFK(true)); $('fkManual').addEventListener('click', () => setFK(false));
     setFK(prm.audioFK);
-    // info dialog: the longer explanations that used to sit in the control labels
+    // info dialog: the longer explanations of the controls
     const info = $('info'); let infoFrom = null;
     const showInfo = (on) => { info.hidden = !on; if (on) { infoFrom = document.activeElement; $('infoClose').focus(); } else if (infoFrom) infoFrom.focus(); };
     $('infoBtn').addEventListener('click', () => showInfo(true)); $('infoClose').addEventListener('click', () => showInfo(false));
@@ -3271,7 +3270,6 @@ const midi = (() => {
     status('Asking for MIDI access…');
     try { access = await navigator.requestMIDIAccess({ sysex: false }); }
     catch (e) { return status('MIDI access was refused or failed (' + (e.message || e.name) + ').'); }
-    try { localStorage.setItem(LS + '.on', '1'); } catch (e) {}
     access.onstatechange = ports; ports();
   }
   function ports() {
@@ -3513,8 +3511,8 @@ const midi = (() => {
       else if (wiz) setWiz(false);
       else if (learn) { if (learn.target) { learn.target = null; mark(null); status('Learn: click a panel control.'); } else setLearn(false); }
     });
-    let auto = false; try { auto = localStorage.getItem(LS + '.on') === '1'; } catch (e) {}
-    if (auto && navigator.requestMIDIAccess) connect();
+    // no auto-connect: MIDI access is requested only when Connect is clicked
+    try { localStorage.removeItem(LS + '.on'); } catch (e) {}   // drop the old auto-reconnect flag
   }
   init();
   // testing without hardware: __viz.midi.inject('NS7', [0xb0, 7, 100])

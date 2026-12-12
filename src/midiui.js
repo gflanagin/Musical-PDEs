@@ -215,7 +215,6 @@ const midi = (() => {
     status('Asking for MIDI access…');
     try { access = await navigator.requestMIDIAccess({ sysex: false }); }
     catch (e) { return status('MIDI access was refused or failed (' + (e.message || e.name) + ').'); }
-    try { localStorage.setItem(LS + '.on', '1'); } catch (e) {}
     access.onstatechange = ports; ports();
   }
   function ports() {
@@ -457,8 +456,8 @@ const midi = (() => {
       else if (wiz) setWiz(false);
       else if (learn) { if (learn.target) { learn.target = null; mark(null); status('Learn: click a panel control.'); } else setLearn(false); }
     });
-    let auto = false; try { auto = localStorage.getItem(LS + '.on') === '1'; } catch (e) {}
-    if (auto && navigator.requestMIDIAccess) connect();
+    // no auto-connect: MIDI access is requested only when Connect is clicked
+    try { localStorage.removeItem(LS + '.on'); } catch (e) {}   // drop the old auto-reconnect flag
   }
   init();
   // testing without hardware: __viz.midi.inject('NS7', [0xb0, 7, 100])
