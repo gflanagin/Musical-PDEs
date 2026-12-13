@@ -819,6 +819,32 @@ inside it (labyrinths, waves). The cap only binds near $F\approx F_{\mathrm d}$ 
 where $k_{\mathrm{sn}}+\delta_q$ would exceed $0.0655$. When the music does not drive $(F,k)$, they are
 set by hand.
 
+\subsection{Optional pattern persistence and cue-driven transitions}
+
+For music-driven Gray--Scott, let $C$ denote the coverage measured every eight frames as in
+Section~\ref{sec:fill}. Project only declines by $0.45\s$ from the last two samples,
+$\hat C=C+0.45\min(0,\Delta C/\Delta t)$, using seconds for time. With no previous sample
+or a gap of at least one second, use $\hat C=C$. Relax $h$ toward
+$\min(1,\max(0,(0.22-\hat C)/0.16))$ with time constant $0.12\s$ on attack and
+$0.45\s$ on release. Replace the mapped kill rate, including any fill correction, by
+\[
+ k_{\rm eff}=k+h\bigl(\min(k,k_{\rm sn}(F)-0.0025)-k\bigr).
+\]
+This preserves the original rate when it is already sufficiently low. Recovery from the
+uniform state still relies on the existing seeding mechanisms.
+
+For the optional Brusselator transition, compare median 40--150 Hz log power in the next
+two seconds to the previous four seconds on a $0.1\s$ grid. Refine rises of at least
+15 dB against local changes, retaining the strongest first with eight seconds of separation.
+Use a kick detection from $-0.1$ to $+0.15\s$ relative to the edge when present, otherwise
+delay the edge by $0.028\s$. Let $t$ be seconds relative to this event. From $-0.5$ to
+$-0.18$, blend linearly from the usual mapping to $B=0.96B_c$, zero vorticity swing
+and reaction rate 60. Raise $B/B_c$ linearly to $0.995$ by $t=0^-$. At $t=0$ use
+$1.01$ and rate 600, then increase the ratio to $1.49$ over $0.12\s$. Hold until
+$0.7\s$ and blend back to the music mapping by $1.2\s$. The threshold describes the
+linearized homogeneous system. Advection, finite perturbations and spatial masks can
+change the observed transient.
+
 \subsection{Fill limiter}\label{sec:fill}
 
 Every 8 frames the coverage $C = |\{\bX:b(\bX)>0.1\}|/N_c^2$ is measured. When audio drives $(F,k)$:
@@ -1235,9 +1261,17 @@ Lambert lighting plus a Phong lobe with exponent 28, and a cosine palette
   \mathrm{pal}(x) = \tfrac12 + \tfrac12\cos\bigl(2\pi(x + (0,0.12,0.25) + h)\bigr),\qquad h = 0.52 + 0.35\,\mathcal B + 0.08\,\mathcal L_{\mathrm{slow}},
 \]
 evaluated at $x = 0.15+0.7\chi$ (the default colormap, ``Shifting hues''). The other colormaps (Viridis, Magma,
-Inferno, Plasma, Turbo from 10 evenly spaced matplotlib samples; Ice; Grayscale) replace $\mathrm{pal}$ by the
-piecewise-linear interpolant through their sRGB stops, evaluated at $0.1+0.9\chi$, and ignore $h$. The vorticity tints the background red or blue through $\tanh(0.35\,\omega)$. When ``Show wavefronts'' is on (off by default), wavefronts
-add $0.28\,(0.55,0.85,1)\,\min(1,\sqrt{e/e_0})^2$. Onsets flash the frame by up to $35\%$. The
+Inferno, Plasma, Turbo from 10 evenly spaced matplotlib samples; Ice, Grayscale and artistic palettes) replace $\mathrm{pal}$ by the
+piecewise-linear interpolant through their sRGB stops, evaluated at $0.1+0.9\chi$, and ignore $h$ by default.
+
+For all three surfaces, Static fixes $h=0.52$. Spectral drift and Cycle start from this static color and rotate RGB around the gray axis by $2\pi(h-0.52)$ and $2\pi t/24$ respectively, clipping to the unit cube.
+Relief scales the model's normal gain by a factor in $[0,4]$. Orbit rotates the light about the vertical at $0.32$ radians per second. Music adds $1.6$ times slow brightness to this angle and multiplies relief by $1+0.65p$ for kick envelope $p$.
+Chrome and Obsidian use analytic reflection bands, Iridescent uses a view-dependent cosine, Bioluminescent emphasizes the unscaled relief gradient and Clay uses diffuse shading alone. Molten emphasizes sloped regions near normalized value 0.32, Neon contours marks levels 0.38 and 0.79, and Acid glass adds green rim lighting. Crowd normals use log density with gain 6. Sand uses screen-space trail intensity with gain 2 and retains its original unlit appearance at default settings.
+
+Broad slopes adds centered height differences at offsets $d=4,16$ cells divided by $d$ to the unit-scale differences, weighted by the slider. Curvature uses the negative five-point Laplacian in cell units, compressed with a hyperbolic tangent. Occlusion estimates enclosure from positive excess height of the lower of each opposing pair over the center, divided by $d$. Bloom blends soft-thresholded samples of the finished image at mip levels $2,3.5,5$ in lens source coordinates.
+
+The vorticity tints the background red or blue through $\tanh(0.35\,\omega)$. When ``Show wavefronts'' is on (off by default), wavefronts
+add $0.28\,(0.55,0.85,1)\,\min(1,\sqrt{e/e_0})^2$. Acid glass skips the onset boost. For other surface materials, onsets flash the frame by up to $35\%$. The
 final steps are a vignette and an output gamma of $0.9$.
 
 \paragraph{Lens (optional, all modes).} A last pass resamples the finished picture $I$: the output pixel at

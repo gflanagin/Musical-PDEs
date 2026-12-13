@@ -39,14 +39,15 @@ const audio = {
       // display pipeline (~20–30 ms) ≈ 60 ms
       this.delay = this.ctx.createDelay(0.5); this.delay.delayTime.value = 0.06;
       this.analyser.connect(this.delay); this.delay.connect(this.out);
-      this.out.connect(this.ctx.destination);
+      this.monitor = this.ctx.createGain();
+      this.out.connect(this.monitor); this.monitor.connect(this.ctx.destination);
       // kick detector on the audio thread; its detections queue up in feat.kickQ until the next frame.
       // Without AudioWorklet the FFT detector (feat.detectKick) runs instead.
       try {
         const url = URL.createObjectURL(new Blob([KICK_WORKLET], { type: 'application/javascript' }));
         await this.ctx.audioWorklet.addModule(url); URL.revokeObjectURL(url);
         const k = new AudioWorkletNode(this.ctx, 'kick-detector', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] });
-        k.port.onmessage = (e) => feat.kickQ.push(e.data);
+        k.port.onmessage = (e) => { if (!trial) feat.kickQ.push(e.data); };
         const mute = this.ctx.createGain(); mute.gain.value = 0;   // keeps the node pulled by the graph
         this.analyser.connect(k); k.connect(mute); mute.connect(this.ctx.destination);
         this.kickNode = k;
@@ -118,9 +119,10 @@ async function makeDemo(sr) {
 // ---- offline mode: fixed 60 Hz timestep, spectrum computed from the buffer (mimics AnalyserNode) ----
 const offline = { on: false, t: 0, buf: null, fft: new FFT(2048), re: new Float64Array(2048), im: new Float64Array(2048),
   win: Float64Array.from({ length: 2048 }, (_, i) => 0.42 - 0.5 * Math.cos(2 * Math.PI * i / 2048) + 0.08 * Math.cos(4 * Math.PI * i / 2048)),
-  spectrum(db) {
-    const ch = this.buf.getChannelData(0), N = 2048, end = Math.floor(this.t * this.buf.sampleRate);
-    for (let i = 0; i < N; i++) { const j = end - N + i; this.re[i] = (j >= 0 && j < ch.length ? ch[j] : 0) * this.win[i]; this.im[i] = 0; }
+  spectrum(db, buffer=this.buf, time=this.t, mix=false) {
+    const ch = buffer.getChannelData(0), N = 2048, end = Math.floor(time * buffer.sampleRate);
+    const right = mix && buffer.numberOfChannels>1 ? buffer.getChannelData(1) : null;
+    for (let i = 0; i < N; i++) { const j = end - N + i; this.re[i] = (j >= 0 && j < ch.length ? (right ? .5*(ch[j]+right[j]) : ch[j]) : 0) * this.win[i]; this.im[i] = 0; }
     this.fft.transform(this.re, this.im, -1);
     for (let k = 0; k < db.length; k++) db[k] = 20 * Math.log10(Math.hypot(this.re[k], this.im[k]) / N + 1e-20);
   },
@@ -229,7 +231,7 @@ const feat = {
     }
     const an = audio.analyser, n = 1024, sr = offline.on ? offline.buf.sampleRate : audio.ctx.sampleRate;
     if (!this.db || this.db.length !== n) { this.db = new Float32Array(n); this.prev = new Float32Array(n); }
-    if (offline.on) offline.spectrum(this.db); else an.getFloatFrequencyData(this.db);
+    if (trial) offline.spectrum(this.db,audio.buffer,trial.time,true); else if (offline.on) offline.spectrum(this.db); else an.getFloatFrequencyData(this.db);
     const hz = this.hz = sr / 2048;
     let flux = 0, bflux = 0, num = 0, den = 0, tot = 0;
     const E = new Float64Array(this.nb), cnt = new Float64Array(this.nb);
@@ -279,7 +281,7 @@ const feat = {
     this.bassFluxMean = ema(this.bassFluxMean, bflux, dt, 1.0);
     const r = flux / (this.fluxMean + 1e-6), rb = bflux / (this.bassFluxMean + 1e-6);
     if (r > 1.6 && this.t - this.lastOnset > 0.12 && this.loud > 0.12) { this.onset = Math.min(3, r - 1); this.lastOnset = this.t; }
-    const ks = offline.on ? offline.kicks() : audio.kickNode ? this.kickQ.splice(0) : null;
+    const ks = trial ? trial.kicks() : offline.on ? offline.kicks() : audio.kickNode ? this.kickQ.splice(0) : null;
     if (ks) {
       for (const k of ks) this.kick = Math.max(this.kick, Math.min(3, 1 + (k.rk - KICK.rise) / 6));
       if (this.kick) this.lastKick = this.t;
@@ -478,7 +480,37 @@ const COLORMAPS = [
   ['Turbo', ['30123b', '4662d7', '36aaf9', '1ae4b6', '72fe5e', 'c8ef34', 'faba39', 'f66b19', 'ca2a04', '7a0403']],
   ['Ice', ['0b1d3a', '1f4e8c', '4a8fd0', '9fd3f2', 'f0fbff']],
   ['Grayscale', ['262626', 'ffffff']],
+  ['Abyss', ['010513', '08224b', '005a70', '25dada', 'eaffff']],
+  ['Acid', ['050805', '10431c', '62b415', 'c9ff08', 'ffff90']],
+  ['Blood Moon', ['090208', '50081e', 'c51b26', 'f48b49', 'fff3cf']],
+  ['Cyberpunk', ['070525', '4426ae', 'ff2399', '24d5fc', 'd4ffff']],
+  ['Amethyst', ['0b0618', '38116a', '844bca', 'd2aaff', 'f5f5ff']],
+  ['Solar Flare', ['080005', '99081b', 'ff5510', 'ffcd22', 'ffffee']],
+  ['Toxic', ['140626', '73098d', 'ff24be', '9bea26', 'eeff98']],
+  ['Glacier', ['030813', '284668', '629ac8', '96f3ff', 'ffffff']],
+  ['Aurum', ['090603', '553417', 'c47c20', 'ffd34c', 'fff5dd']],
+  ['Infrared', ['0d123b', '6525ae', 'e42537', 'ffce25', 'ffffff']],
+  ['Alien', ['020809', '047873', '22efb7', 'b4f540', 'ffffbe']],
+  ['Industrial', ['08090c', '38414a', '939fa6', 'e4e8e6', 'ff5400']],
+  ['Psychedelic', ['ff1068', '6725ff', '00e5ff', '70ff19', 'ffd71b', 'ff1068']],
+  ['Deep Sea', ['020414', '222063', '006980', '19efbc', 'a4ff91']],
 ];
+// Surface recipes use palette names so adding a palette cannot shift a look.
+const surfaceLooks = [
+  // name, palette, material, motion, light, relief, broad slopes, curvature, occlusion, bloom
+  ['Original', 'Shifting hues', 0, 0, 0, 1, 0, 0, 0, 0],
+  ['Violet Glass', 'Amethyst', 8, 1, 0, 1.4, .40, .10, .35, .10],
+  ['Mercury', 'Grayscale', 1, 1, 1, 1.8, .75, .15, .40, .10],
+  ['Industrial', 'Industrial', 2, 1, 2, 2.7, .35, .75, .80, .15],
+  ['Acid Bath', 'Acid', 3, 3, 2, 2.1, .70, .30, .25, .25],
+  ['Magma Chamber', 'Solar Flare', 6, 1, 2, 1.6, .35, .35, .20, .65],
+  ['Deep Ocean', 'Abyss', 4, 1, 1, 1.3, .30, .20, .45, .55],
+  ['Neural Network', 'Alien', 7, 2, 0, 1, 0, 0, 0, .50],
+  ['Cyber Cathedral', 'Amethyst', 1, 1, 2, 2.8, .90, .50, .85, .25],
+  ['Liquid Gold', 'Aurum', 1, 1, 1, 1.5, .60, .40, .65, .25],
+  ['Red Dunes', 'Blood Moon', 5, 1, 1, 1.2, 1, .55, .75, .05],
+];
+
 const cmapData = (i) => { const s = COLORMAPS[i] && COLORMAPS[i][1], a = new Float32Array(48);
   if (s) s.forEach((h, j) => { for (let c = 0; c < 3; c++) a[3 * j + c] = parseInt(h.slice(2 * c, 2 * c + 2), 16) / 255; });
   return { a, n: s ? s.length : 0 }; };
@@ -489,27 +521,103 @@ vec3 cmap(float t){
   if (uCmN < 2) return pal(0.15 + 0.7*t);
   float x = (0.1 + 0.9*clamp(t, 0.0, 1.0))*float(uCmN - 1); int i = min(int(x), uCmN - 2);
   return mix(uCm[i], uCm[i+1], x - float(i)); }`;
+// Each renderer supplies heightAt in its native grid coordinates.
+const SURFACE_GLSL = `
+uniform int uMaterial;
+uniform float uRelief, uAngle;
+uniform vec3 uDetail;
+uniform vec2 uTint; // cosine and sine of rotation around the neutral RGB axis
+vec3 tint(vec3 rgb){
+  vec3 axis = vec3(0.577350269);
+  return clamp(rgb*uTint.x + cross(axis,rgb)*uTint.y + axis*dot(axis,rgb)*(1.0-uTint.x),0.0,1.0);
+}
+vec3 shadeSurface(vec2 pc, float b, float c, float gain){
+  float xp = heightAt(pc+vec2(1,0)), xm = heightAt(pc-vec2(1,0));
+  float yp = heightAt(pc+vec2(0,1)), ym = heightAt(pc-vec2(0,1));
+  float gx = xp-xm, gy = yp-ym;
+  vec2 slope = vec2(gx,gy)*gain;
+  vec2 normalSlope = slope;
+  float cavity = 0.0;
+  if ((uDetail.x > 0.0 || uDetail.z > 0.0) && uRelief > 0.0) {
+    // Opposing samples cancel a planar tilt. Only enclosing pairs cast shade.
+    for (int i=0; i<2; ++i) {
+      float d = i==0 ? 4.0 : 16.0;
+      vec2 hi = vec2(heightAt(pc+vec2(d,0)),heightAt(pc+vec2(0,d)));
+      vec2 lo = vec2(heightAt(pc-vec2(d,0)),heightAt(pc-vec2(0,d)));
+      normalSlope += uDetail.x*(hi-lo)*gain/d;
+      vec2 walls = max(min(hi,lo)-b,0.0)*gain*uRelief/d;
+      cavity += dot(walls,vec2(1.0));
+    }
+  }
+  vec3 N = normalize(vec3(-normalSlope*uRelief,1.0));
+  mat2 turn = mat2(cos(uAngle),sin(uAngle),-sin(uAngle),cos(uAngle));
+  vec3 L = normalize(vec3(turn*vec2(-0.45,0.55),0.75));
+  float dif = max(dot(N,L),0.0), spec = pow(max(dot(reflect(-L,N), vec3(0,0,1)),0.0), 28.0);
+  vec3 base = tint(cmap(c));
+  vec3 chem = base * (0.35 + 0.85*dif) + 0.35*spec*c;
+  float rim = 1.0-N.z;
+  if (uMaterial == 1 || uMaterial == 2) {
+    // Analytic studio reflection: a dark horizon between two broad light strips.
+    vec3 r = reflect(vec3(0,0,-1),N);
+    float y = dot(r.xy,L.xy) + 0.16*r.z;
+    float sky = smoothstep(-0.12,0.35,y);
+    float strips = exp(-70.0*(y-0.39)*(y-0.39)) + 0.6*exp(-180.0*(y+0.28)*(y+0.28));
+    if (uMaterial == 1)
+      chem = mix(vec3(0.86,0.91,1.0),base,0.36)*(0.06+0.54*sky+strips)+0.35*spec;
+    else
+      chem = base*(0.045+0.12*dif+rim*0.8) + vec3(0.82,0.88,1.0)*(0.32*strips+spec*spec);
+  } else if (uMaterial == 3) {
+    vec3 film = 0.5+0.5*cos(6.28318*(1.6*rim+0.28*c)+vec3(0,2.1,4.2));
+    chem = mix(base,film,0.72)*(0.28+0.85*dif)+0.45*spec+0.15*rim;
+  } else if (uMaterial == 4) {
+    float edge = 1.0-exp(-2.2*length(slope));
+    chem = base*(0.08+0.16*dif+1.3*edge)+0.32*edge*edge;
+  } else if (uMaterial == 5) {
+    chem = base*(0.14+0.92*dif);
+  } else if (uMaterial == 6) {
+    // Hot seams follow the lower concentration contour beneath a dark crust.
+    float seam = exp(-45.0*(c-0.32)*(c-0.32)) * smoothstep(0.015,0.4,length(slope));
+    chem = base*(0.035+0.12*dif+1.4*seam) + vec3(1.0,0.52,0.08)*pow(seam,5.0) + 0.18*spec;
+  } else if (uMaterial == 7) {
+    // Two antialiased isolines with a softer secondary halo.
+    float d = min(abs(c-0.38),abs(c-0.79));
+    float width = max(0.012,0.6*fwidth(c));
+    float line = (1.0-smoothstep(0.0,width,d))*smoothstep(0.0,0.08,length(slope));
+    chem = base*(0.025+0.45*exp(-20.0*d)+1.1*line)+0.32*line;
+  } else if (uMaterial == 8) {
+    // Broad, dim reflections keep moving Gray-Scott fronts from sparkling.
+    float edge = smoothstep(0.0,1.0,rim);
+    chem = base*(0.22+0.36*dif)+vec3(0.29,0.52,0.10)*edge+0.12*sqrt(spec);
+  }
+  // Negative discrete Laplacian is positive on crests.
+  if (uDetail.y > 0.0) {
+    float crest = tanh((4.0*b-xp-xm-yp-ym)*gain*uRelief*2.0);
+    chem *= 1.0 + 0.65*uDetail.y*crest;
+  }
+  if (uDetail.z > 0.0) chem *= 1.0-0.8*uDetail.z*(1.0-exp(-2.0*cavity));
+  return chem;
+}`;
+
 // display height H (per model), c = smoothstep(HS.x, HS.y, H), relief from ∇H × HS.z
 const fsDraw = (M) => HEAD + M.hs + M.glsl + `
-uniform sampler2D uVel, uWave, uTrail; uniform vec2 uRes; uniform float uZoom, uHue, uFlash, uVoff, uWaveVis, uE0, uTrOn; uniform int uView;
+uniform sampler2D uVel, uWave, uTrail; uniform vec2 uRes; uniform float uFocus, uZoom, uHue, uFlash, uVoff, uWaveVis, uE0, uTrOn; uniform int uView;
 vec4 bil(vec2 pc){ vec2 q=pc-0.5, fl=floor(q), f=q-fl; ivec2 i=ivec2(fl);
   return mix(mix(F(i),F(i+ivec2(1,0)),f.x), mix(F(i+ivec2(0,1)),F(i+ivec2(1,1)),f.x), f.y); }
 vec3 pal(float t){ return 0.5 + 0.5*cos(6.28318*(vec3(1.0,1.0,1.0)*t + vec3(0.0,0.12,0.25) + uHue)); }
 ${CMAP_GLSL}
+float heightAt(vec2 p){ return H(bil(p).xy); }
+${SURFACE_GLSL}
 void main(){
   vec2 n = vec2(NS());
   vec2 uv = (gl_FragCoord.xy - 0.5*uRes)/min(uRes.x,uRes.y)/uZoom + 0.5;
   vec2 pc = fract(uv)*n;
-  float b = H(bil(pc).xy);
-  float gx = H(bil(pc+vec2(1,0)).xy) - H(bil(pc-vec2(1,0)).xy), gy = H(bil(pc+vec2(0,1)).xy) - H(bil(pc-vec2(0,1)).xy);
+  float b = heightAt(pc);
   float c = smoothstep(HS.x, HS.y, b);
-  vec3 N = normalize(vec3(-gx*HS.z, -gy*HS.z, 1.0)), L = normalize(vec3(-0.45,0.55,0.75));
-  float dif = max(dot(N,L),0.0), spec = pow(max(dot(reflect(-L,N), vec3(0,0,1)),0.0), 28.0);
+  vec3 chem = uView < 2 ? shadeSurface(pc,b,c,HS.z) : vec3(0.0);
   float w = texture(uVel, fract(uv) + uVoff).z;
   vec3 flow = mix(vec3(0.10,0.55,0.95), vec3(0.98,0.35,0.30), 0.5+0.5*tanh(0.35*w)) * min(1.0, abs(tanh(0.35*w))*1.4);
   vec3 bg = vec3(0.025,0.03,0.05);
   if(uView==1 || uView==2) bg += 0.22*flow;
-  vec3 chem = cmap(c) * (0.35 + 0.85*dif) + 0.35*spec*c;
   vec3 col = mix(bg, chem, smoothstep(0.0, 0.35, c));
   if(uView==2) col = bg*0.4 + 0.9*flow + 0.10*c;
   if (uWaveVis > 0.0) { float ring = min(1.0, sqrt(max(texelFetch(uWave, ivec2(fract(uv)*vec2(textureSize(uWave,0))), 0).z, 0.0)/uE0));
@@ -520,6 +628,11 @@ void main(){
   else if (uView == 3) col = bg*0.6;
   if (any(isnan(col))) col = vec3(0.0);
   col *= 1.0 + uFlash*0.35;
+  if (uFocus > 0.0) {
+    float d = length(gl_FragCoord.xy - 0.5*uRes)/min(uRes.x,uRes.y);
+    float r = mix(0.5*length(uRes)/min(uRes.x,uRes.y)+0.15, 0.45, uFocus);
+    col *= 1.0 - 0.60*smoothstep(r-0.15,r+0.15,d);
+  }
   vec2 v = gl_FragCoord.xy/uRes - 0.5; col *= 1.0 - 0.35*dot(v,v);
   o = vec4(pow(col, vec3(0.9)), 1.0);
 }`;
@@ -621,12 +734,19 @@ precision highp float; precision highp sampler2D; precision highp int; out vec4 
 uniform sampler2D uFld, uTrail; uniform vec2 uRes; uniform float uZoom, uHue, uFlash, uVib;
 vec3 pal(float t){ return 0.5 + 0.5*cos(6.28318*(vec3(1.0,1.0,1.0)*t + vec3(0.0,0.12,0.25) + uHue)); }
 ${CMAP_GLSL}
+uniform bool uFlatSand;
+float heightAt(vec2 p){
+  ivec2 idx = clamp(ivec2(p),ivec2(0),textureSize(uTrail,0)-1);
+  return 1.0-exp(-max(texelFetch(uTrail,idx,0).r,0.0));
+}
+${SURFACE_GLSL}
 void main(){
   vec2 uv = (gl_FragCoord.xy - 0.5*uRes)/min(uRes.x,uRes.y)/uZoom + 0.5;   // plate units, plate = [0,1]²
   vec3 bg = vec3(0.028, 0.03, 0.04);
-  if (uVib > 0.0) { float a = texture(uFld, uv*0.5).x; if (!isnan(a)) bg += uVib*0.12*cmap(clamp(0.3*a, 0.0, 1.0))*(1.0 - exp(-0.7*max(a, 0.0))); }
-  float d = max(texelFetch(uTrail, ivec2(gl_FragCoord.xy), 0).r, 0.0), t = 1.0 - exp(-d);
-  vec3 col = mix(bg, cmap(0.2 + 0.8*t), t);
+  if (uVib > 0.0) { float a = texture(uFld, uv*0.5).x; if (!isnan(a)) bg += uVib*0.12*tint(cmap(clamp(0.3*a, 0.0, 1.0)))*(1.0 - exp(-0.7*max(a, 0.0))); }
+  float t = heightAt(gl_FragCoord.xy), c = 0.2+0.8*t;
+  vec3 sand = uFlatSand ? tint(cmap(c)) : shadeSurface(gl_FragCoord.xy,t,c,2.0);
+  vec3 col = mix(bg, sand, t);
   if (any(isnan(col))) col = vec3(0.0);
   col *= 1.0 + uFlash*0.25;
   vec2 v = gl_FragCoord.xy/uRes - 0.5; col *= 1.0 - 0.35*dot(v,v);
@@ -711,7 +831,7 @@ function initGL() {
       gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0); return { t, f }; });
     vao = gl.createVertexArray();
     // crowd mode is optional: if it fails, Gray–Scott still runs and the mode selector says so
-    try { mfg = createMFGGPU(gl, { prog, tex, HEAD, CMAP: CMAP_GLSL }); } catch (e) { console.error('crowd mode unavailable:', e); mfg = null; }
+    try { mfg = createMFGGPU(gl, { prog, tex, HEAD, CMAP: CMAP_GLSL, surface: SURFACE_GLSL, bindSurface }); } catch (e) { console.error('crowd mode unavailable:', e); mfg = null; }
   } catch (e) { console.error(e); glOK = false; $('nogl').hidden = false; }
 }
 initGL();
@@ -759,7 +879,7 @@ function clearWave() {
 function partAlloc(side, kind) {
   for (const p of parts.s || []) { gl.deleteTexture(p.t); gl.deleteFramebuffer(p.f); }
   const d = new Float32Array(side * side * 4);
-  for (let i = 0; i < side * side; i++) { d[4 * i] = Math.random(); d[4 * i + 1] = Math.random(); const life = 2 + 4 * Math.random(); d[4 * i + 2] = life * Math.random(); d[4 * i + 3] = life; }
+  for (let i = 0; i < side * side; i++) { d[4 * i] = randomFor('particles'); d[4 * i + 1] = randomFor('particles'); const life = 2 + 4 * randomFor('particles'); d[4 * i + 2] = life * randomFor('particles'); d[4 * i + 3] = life; }
   parts.s = [0, 1].map(() => { const t = tex(side, side, gl.RGBA32F, gl.FLOAT, gl.NEAREST, d); const f = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0); return { t, f }; });
   parts.n = side; parts.cur = 0; parts.kind = kind; parts.per = kind === 'sand' ? 2 : 1; parts.fresh = true;
@@ -769,7 +889,7 @@ function pourSand(fromImage) {
   // with no music, a logo of sand rests for 3 s before the idle plate shakes it (it ramps in over the 4th);
   // music shakes it at once
   sim.claRest = fromImage && imgS.has ? 4 : 0;
-  pass(P.sseed, (u) => { gl.uniform1f(u.uSeed, Math.random() * 1e4); gl.uniform1f(u.uImgOn, fromImage && imgS.has ? 1 : 0); gl.uniform1f(u.uInv, prm.imgInv ? 1 : 0); }, parts);
+  pass(P.sseed, (u) => { gl.uniform1f(u.uSeed, randomFor('sand') * 1e4); gl.uniform1f(u.uImgOn, fromImage && imgS.has ? 1 : 0); gl.uniform1f(u.uInv, prm.imgInv ? 1 : 0); }, parts);
   // both buffers equal: no streaks on the first frame
   gl.bindFramebuffer(gl.READ_FRAMEBUFFER, parts.s[parts.cur].f); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, parts.s[1 - parts.cur].f);
   gl.blitFramebuffer(0, 0, parts.n, parts.n, 0, 0, parts.n, parts.n, gl.COLOR_BUFFER_BIT, gl.NEAREST);
@@ -821,7 +941,7 @@ function tracerStep(dt, T) {
   const H = T / (2 * Math.PI), umax = fluid.umax || 3 * (fluid.urms || 0);
   const nsub = clamp(Math.ceil(Math.abs(H) * umax * NFL), 1, 8);
   const pushK = prm.trPush && prm.waves && prm.wpush ? prm.wpush * dt * prm.wspeed * NW / Math.sqrt(WAVE.e0 / 2) : 0;
-  pass(P.trk, (u) => { gl.uniform1f(u.uH, H); gl.uniform1f(u.uDt, dt); gl.uniform1f(u.uSeed, Math.random() * 1e4); gl.uniform1f(u.uNG, NGS);
+  pass(P.trk, (u) => { gl.uniform1f(u.uH, H); gl.uniform1f(u.uDt, dt); gl.uniform1f(u.uSeed, randomFor('tracers') * 1e4); gl.uniform1f(u.uNG, NGS);
     gl.uniform2f(u.uPush, pushK, 3 * prm.wpush * dt); gl.uniform1i(u.uSub, nsub); }, parts);
   trailFade(dt, prm.trTau);
   const tilePx = prm.zoom * Math.min(canvas.width, canvas.height), rho = side * side / (tilePx * tilePx);
@@ -921,7 +1041,7 @@ function measureWave(dt) {
 
 function reseed() {
   if (!glOK) return;
-  const [p, q] = chooseFK(false), d = RD[prm.kin].seed(NGS, p, q, Math.random);
+  const [p, q] = chooseFK(false), d = RD[prm.kin].seed(NGS, p, q, () => randomFor('reseed'));
   for (const s of state) { gl.bindTexture(gl.TEXTURE_2D, s.t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, NGS, NGS, 0, gl.RGBA, gl.FLOAT, d); }
   clearWave();
   if (prm.img && imgS.has && prm.mode === 'gs') imgSeed();   // a reseed (R, a new song) redraws the image too
@@ -930,9 +1050,16 @@ function reseed() {
 // ---------------------------------------------------------------------------
 // Simulation state + controls
 // ---------------------------------------------------------------------------
-const fluid = new SpectralFluid({ n: NFL, shells: SHELLS });
+let trial = null;
+const randomFor = name => trial ? trial.random(name) : Math.random();
+const fluid = new SpectralFluid({ n: NFL, shells: SHELLS, rng: () => randomFor('fluid') });
 const velData = new Float32Array(NFL * NFL * 4);
-const P0 = { stir: 3.0, flow: 2.0, rLo: 60, rHi: 600, pulse: true, flowPulse: true, stirHi: 3.0, flowHi: 3.0, waves: false, showWaves: false, beta: 600, wfill: 12, wrip: false, wpush: 120, pfix: false, ptau: 0.15, mode: 'gs', mtau: 7, meps: 0.5, mon: 0.5, mcomp: true, mtopk: 2, mcap: false, mlam2: 0.005, mpulse: true, mwaves: false, mwshow: false, mwpush: 120, mwspeed: 0.8, mzoom: 0.5, mview: 0, cmap: 0, btop: false, btopk: 2, gain: [1, 1, 1, 1, 1, 1], alphaMax: 1.5, wspeed: 0.8, kap: 0.0025, zoom: 0.5, view: 0, audioFK: true, splats: true, guard: false, kin: 'gs', swirl: 1, drive: 0,
+const spatialMaps = [
+  { id: 'eddy', mode: 'gs', label: 'Vortex', max: Math.floor(NFL / 3) },
+  { id: 'cluster', mode: 'mfg', label: 'Cluster', max: 28 },
+];
+const spatialIds = spatialMaps.flatMap(({id}) => [id + 'Scale', ...SHELLS.map((_, i) => id + 'K' + i)]);
+const P0 = { stir: 3.0, flow: 2.0, rLo: 60, rHi: 600, pulse: true, flowPulse: true, stirHi: 3.0, flowHi: 3.0, waves: false, showWaves: false, beta: 600, wfill: 12, wrip: false, wpush: 120, pfix: false, ptau: 0.15, mode: 'gs', mtau: 7, meps: 0.5, mon: 0.5, mcomp: true, mtopk: 2, mcap: false, mlam2: 0.005, mpulse: true, mwaves: false, mwshow: false, mwpush: 120, mwspeed: 0.8, mzoom: 0.5, mview: 0, cmap: 0, material: 0, motion: 0, lighting: 0, relief: 1, multiScale: 0, curvature: 0, occlusion: 0, bloom: 0, btop: false, btopk: 2, gain: [1, 1, 1, 1, 1, 1], alphaMax: 1.5, wspeed: 0.8, kap: 0.0025, zoom: 0.5, view: 0, audioFK: true, splats: true, guard: false, persist: false, turing: false, kin: 'gs', swirl: 1, drive: 0,
   trk: false, trN: 256, trTau: 0.4, trA: 0.35, trCol: 0, trPush: true, img: false, imgK: 1, imgR: 2, imgH: 0.8, imgInv: false,
   cN: 1, cfs: 1, cgam: 12, ckap: 1, cchi: 1, cknock: 4, cstir: 0, cjump: true, cvib: false, cgr: 512, csb: 0.35, ctrail: 0.08, czoom: 1 };
 // per-kinetics manual (p, q) and ω swing; Gray–Scott: (F, k) = (0.0367, 0.0649), κ = 0.0025
@@ -942,6 +1069,10 @@ const IDLE_AMPS = [0.3, 0.25, 0.15, 0.08, 0.05, 0.05];   // shell forcing with n
 const WAVE = { amp: 12000, radius: 3, m2: 16, e0: 40, lam: 0.15 };   // source amplitude, radius (cells), mass², fixed energy scale (a full-strength crest ≈ e0)
 // pattern guard: watches the spatial contrast of b and steps in when the field goes uniform
 const guard = { stir: 1, dI: 0, target: 0.2, state: 'ok', acc: 0 };
+for (const {id} of spatialMaps) {
+  P0[id + 'Scale'] = 1;
+  SHELLS.forEach((k, i) => { P0[id + 'K' + i] = k; });
+}
 const prm = { ...P0, gain: P0.gain.slice(), man: freshMan(), kapM: freshKap() };
 // sim.F, sim.k: the live (p, q) of the current kinetics (Gray–Scott: F, k)
 const sim = { cm: cmapData(0), bGate: [1, 1, 1, 1, 1, 1], F: prm.man.gs[0], k: prm.man.gs[1], trail: [], kickEnv: 0, quiet: 0, splats: [], bMean: 0, bStd: 0.1, cover: 0.2, frame: 0, lastScramble: -1, tokens: 4, rdAcc: 0, t: 0, pulse: 0, srcPhase: 0, src: [0.5, 0.5], alpha: 0, gam: 3, sg: 0.2, mD: [0, 0, 0, 0, 0, 0], padKick: 0, kclock: 0, kLast: -9, kIoi: [], ioi: 0, ptau: 0.27, swirl: [0, 0], jogV: [0, 0], jogPk: [150, 150] };
@@ -949,7 +1080,7 @@ const sim = { cm: cmapData(0), bGate: [1, 1, 1, 1, 1, 1], F: prm.man.gs[0], k: p
 function addSplats(count, rmin, rmax, sign = 1) {
   for (let i = 0; i < count && sim.splats.length < 8; i++) {
     const [x, y] = imgPick();
-    sim.splats.push([x, y, rmin + Math.random() * (rmax - rmin), sign]);
+    sim.splats.push([x, y, rmin + randomFor('splats') * (rmax - rmin), sign]);
   }
 }
 // a random point of the grid (uv); with an image on, one inside it, so seeds land where pattern can live
@@ -957,12 +1088,12 @@ function addSplats(count, rmin, rmax, sign = 1) {
 function imgPick() {
   const on = prm.img && imgS.has && imgS.mask && prm.imgK > 0;
   for (let t = 0; t < (on ? 40 : 1); t++) {
-    const x = Math.random(), y = Math.random();
+    const x = randomFor('splats'), y = randomFor('splats');
     if (!on) return [x, y];
     const n = Math.round(Math.sqrt(imgS.mask.length)), m = imgS.mask[(n - 1 - Math.floor(y * n)) * n + Math.floor(x * n)] / 255;
     if ((prm.imgInv ? 1 - m : m) > 0.6) return [x, y];
   }
-  return [Math.random(), Math.random()];
+  return [randomFor('splats'), randomFor('splats')];
 }
 
 // Fill limiter (mild). Only acts when b covers more than COVER.ceil of the canvas: then k is
@@ -1005,7 +1136,9 @@ function kickPulse(kick, dt) {
 // on: waves enabled in this mode; alphaMax: refraction (0 in aggregation mode, where nothing refracts them);
 // wspeed: screens per second; K: the current kinetics' programs (the wave shader lives with them)
 function waveStep(dt, live, on, alphaMax, wspeed, K) {
-  if (live && feat.kick && on) { sim.src = [Math.random(), Math.random()]; sim.srcPhase = 0; }
+  const ring = trial?.ring || 0;
+  if (trial?.impact) { sim.src = [0.5, 0.5]; sim.srcPhase = 0; }
+  else if (live && feat.kick && on && !trial?.merge && (!trial || prm.waves)) { sim.src = [randomFor('waves'), randomFor('waves')]; sim.srcPhase = 0; }
   sim.alpha = ema(sim.alpha, alphaMax * feat.kickD, dt, 0.3);
   sim.gam = clamp(0.25 / feat.kickTau, 0.5, 4);           // short clicks fade fast, long boomy kicks travel far
   // ...but a ring is down to ~20% amplitude (e^{-γΔ/2} = 1/5) when the next kick fires; with a fixed pulse
@@ -1014,7 +1147,7 @@ function waveStep(dt, live, on, alphaMax, wspeed, K) {
   if (spacing > 0) sim.gam = Math.min(30, Math.max(sim.gam, 2 * Math.log(5) / spacing));
   if (on || sim.waveOn) {
     sim.waveOn = on;
-    const amp = on && live ? WAVE.amp * feat.kickE * sim.pulse : 0;   // emission window = the kick pulse
+    const amp = ring ? WAVE.amp * ring : on && live && (!trial || prm.waves) && !trial?.merge ? WAVE.amp * feat.kickE * sim.pulse : 0;   // emission window = the kick pulse
     const c0 = wspeed * NW;                        // cells/s (wspeed = screens per second)
     const cmax = c0 * Math.min(1.6, 1 + sim.alpha * WAVE.lam);           // eddies can speed waves up by this much
     const nw = Math.min(64, Math.max(1, Math.ceil(dt * cmax / 0.5)));
@@ -1036,7 +1169,9 @@ function mfgStep(dt, live, kick) {
   sim.t += dt;
   if (!glOK || !mfg) return;
   Object.assign(MFG.opt, { stretch: 1, angle: 0, lam2: prm.mcap ? prm.mlam2 : 0, topK: prm.mcomp ? prm.mtopk : 6 });
-  mfgDepths(live ? feat.env : MFG_IDLE, prm.meps, sim.mD, prm.mon, MFG.opt.topK);
+  // Rank before saturation so boosted bands retain their relative order.
+  const levels = prm.gain.map((g, i) => g * (live ? feat.env : MFG_IDLE)[i]);
+  mfgDepths(levels, prm.meps, sim.mD, prm.mon, MFG.opt.topK);
   const tau = drv('mtau') * (prm.mpulse ? lerp(1, 1.5, sim.pulse) : 1);
   // kick shockwaves: the same wave field as the stirred mode (no flow carries it, nothing refracts it); the
   // ring pushes the crowd along ∇φ inside the conservative drift step (mass exact, see src/mfg.js).
@@ -1047,7 +1182,7 @@ function mfgStep(dt, live, kick) {
   mfg.setPush(uFull ? wave.s[wave.cur].t : null, uFull / (Math.sqrt(WAVE.e0 / 2) / (prm.mwspeed * NW) * NW / mfg.N), 3 * uFull, uFull);
   mfg.advance(tau * dt, sim.mD, dt);
   const hue = 0.52 + 0.35 * feat.brightSlow + 0.08 * feat.loudSlow;
-  mfg.draw(canvas, { zoom: prm.mzoom, hue, flash: feat.flash, view: prm.mview, cm: sim.cm,
+  mfg.draw(canvas, { zoom: prm.mzoom, hue, flash: surfaceFlash(), view: prm.mview, cm: sim.cm,
     wave: prm.mwaves && prm.mwshow ? wave.s[wave.cur].t : null, e0: WAVE.e0 });
 }
 // Drive (0..1, default 0; the MIDI pitch fader in src/midiui.js): pushes stir gain, flow speed and the
@@ -1077,17 +1212,58 @@ function jogSwirl(dt) {
     fluid.addVortex(x0, y0, (target - here) * (1 - Math.exp(-dt / SWIRL.tau)), SWIRL.sigma);
   }
 }
-function reseedAll() { reseed(); fluid.reset(); if (mfg && glOK) mfg.reseed(); if (glOK && parts.kind === 'sand') pourSand(false); }
+function reseedAll() { reseed(); fluid.reset(); if (mfg && glOK) mfg.reseed(1e-3, () => randomFor('mfg')); if (glOK && parts.kind === 'sand') pourSand(false); }
 const MODE_SUB = {
   mfg: 'A density that clusters at the scales of the loudest bands: each band adds an attractive well of its own size.',
   cla: 'A square plate driven by the music: each frequency rings its own mode shape, and sand gathers on the lines that stay still.',
 };
+// Acid glass already has luminous edges. Skip the whole-frame onset boost.
+function surfaceFlash() { return prm.material === 8 ? 0 : feat.flash; }
+
+function bindSurface(u, hue) {
+  const phase = prm.motion === 2 ? hue - 0.52 : prm.motion === 3 ? sim.t / 24 : 0;
+  const angle = prm.lighting === 1 ? sim.t * 0.32 : prm.lighting === 2 ? sim.t * 0.32 + feat.brightSlow * 1.6 : 0;
+  gl.uniform1f(u.uHue, prm.motion ? 0.52 : hue);
+  gl.uniform2f(u.uTint, Math.cos(2*Math.PI*phase), Math.sin(2*Math.PI*phase));
+  gl.uniform1i(u.uMaterial, prm.material);
+  gl.uniform1f(u.uAngle, angle);
+  gl.uniform3f(u.uDetail, prm.multiScale, prm.curvature, prm.occlusion);
+  gl.uniform1f(u.uRelief, prm.relief * (prm.lighting === 2 ? 1 + 0.65*sim.pulse : 1));
+}
+
+function refreshBandLabels() {
+  const m = prm.mode, shells = m === 'mfg' ? MFG.shells : fluid.shells;
+  for (const group of [$('meters'), $('gains')]) {
+    group.querySelectorAll('small').forEach((el, i) => {
+      const range = BAND_EDGES[i] + '\u2013' + BAND_EDGES[i + 1] + ' Hz';
+      el.textContent = m !== 'cla' ? 'k=' + shells[i] : group === $('meters') ? '' : range;
+      el.parentElement.title = range;
+    });
+  }
+}
+
+// A scale of 2 doubles the target wavelength. Integer shells keep the forcing on the FFT grid.
+function retuneBands({id, mode, max}) {
+  const shells = SHELLS.map((_, i) => clamp(Math.round(prm[id + 'K' + i] / prm[id + 'Scale']), 1, max));
+  if (mode === 'gs') fluid.setShells(shells);
+  else MFG.shells = shells;
+  if (prm.mode === mode) refreshBandLabels();
+}
+
 function setMode(m) {
   if (!['gs', 'mfg', 'cla'].includes(m)) m = 'gs';
   prm.mode = m; document.body.classList.toggle('mfg', m === 'mfg'); document.body.classList.toggle('cla', m === 'cla');
   $('mode-sel').value = m;
+  const palette = $(({mfg:'mcmap-sel', cla:'ccmap-sel'})[m] || 'cmap-sel').parentElement;
+  palette.before($('lookControls'));
+  palette.after($('surfaceControls'));
   $('sub').textContent = MODE_SUB[m] || RD[prm.kin].sub;
-  ({ mfg: $('mMeters'), cla: $('cMeters') }[m] || $('gsMeters')).appendChild($('meters'));   // the band meters sit in each mode's panel
+  const host = ({ mfg: $('mMeters'), cla: $('cMeters') }[m] || $('gsMeters'));
+  host.appendChild($('bandControls'));
+  $(m === 'cla' ? 'cN' : 'ptau').closest('.row').after($('flowGate'));
+  $('gainLabel').textContent = m === 'cla' ? 'Resonance gain by pitch · shared across modes'
+    : m === 'mfg' ? 'Gain before clustering · shared across modes' : 'Forcing gain per band · shared across modes';
+  refreshBandLabels();
   if (m === 'mfg' && !mfg) $('sub').textContent = 'Aggregation–diffusion could not start on this GPU (details in the browser console).';
 }
 
@@ -1104,18 +1280,26 @@ function chooseFK(live) {
 // the rest (τ = 0.1 s; a band that is on gets a 15% ranking bonus so near-ties don't flicker).
 // The kick boost to shells 0–1 is scaled by those shells' gains but never gated. Kicks scramble the phases
 // of shells 0–1. Uploads the velocity to the GPU; returns the fluid time T advanced this frame.
-function flowStep(dt, live, kick) {
+function bandDrive(dt, live) {
+  const raw = new Array(6);
+  for (let b = 0; b < 6; b++) raw[b] = prm.gain[b] * (live ? Math.pow(feat.env[b], 1.5) : IDLE_AMPS[b]);
+  const order = [0, 1, 2, 3, 4, 5].sort((i, j) => raw[j] * (sim.bGate[j] > 0.5 ? 1.15 : 1) - raw[i] * (sim.bGate[i] > 0.5 ? 1.15 : 1));
+  for (let r = 0; r < 6; r++) { const b = order[r]; sim.bGate[b] = ema(sim.bGate[b], !prm.btop || r < prm.btopk ? 1 : 0, dt, 0.1); }
+  return raw;
+}
+function flowStep(dt, live, kick, raw = bandDrive(dt, live)) {
   if (kick) {
     if (sim.t - sim.lastScramble > 0.35) { fluid.kickBand(0); fluid.kickBand(1); sim.lastScramble = sim.t; }
     sim.kickEnv = Math.max(sim.kickEnv, 0.5 * Math.min(1.5, kick));   // max, not sum: fast kicks don't pile up
   }
   sim.kickEnv = ema(sim.kickEnv, 0, dt, 0.18);
-  const raw = new Array(6), amps = new Array(6);
-  for (let b = 0; b < 6; b++) raw[b] = prm.gain[b] * (live ? Math.pow(feat.env[b], 1.5) : IDLE_AMPS[b]);
-  const order = [0, 1, 2, 3, 4, 5].sort((i, j) => raw[j] * (sim.bGate[j] > 0.5 ? 1.15 : 1) - raw[i] * (sim.bGate[i] > 0.5 ? 1.15 : 1));
-  for (let r = 0; r < 6; r++) { const b = order[r]; sim.bGate[b] = ema(sim.bGate[b], !prm.btop || r < prm.btopk ? 1 : 0, dt, 0.1); }
+  const amps = new Array(6);
   for (let b = 0; b < 6; b++) amps[b] = sim.bGate[b] * raw[b];
   amps[0] += prm.gain[0] * sim.kickEnv; amps[1] += 0.6 * prm.gain[1] * sim.kickEnv;
+  if (trial?.tension) {
+    MusicLab.redistribute(amps,trial.tension);
+    trial.forcing.push([trial.time,...amps]);
+  }
   // flow pulse: stir gain and flow speed go from their idle values toward their kick values on each kick
   const stirNow = prm.flowPulse ? lerp(drv('stir'), drv('stirHi'), sim.pulse) : drv('stir');
   const flowNow = prm.flowPulse ? lerp(drv('flow'), drv('flowHi'), sim.pulse) : drv('flow');
@@ -1136,11 +1320,17 @@ function claStep(dt, live, kick) {
   kickPulse(kick, dt);
   sim.t += dt;
   // a kick redraws a figure that has stood a while (a shell change or an earlier jump restarts the clock)
-  if (kick && prm.cjump && plate.held >= CLA.jumpAfter) { plate.x0 = [Math.random(), Math.random()]; plate.held = 0; }
+  if (kick && prm.cjump && plate.held >= CLA.jumpAfter) { plate.x0 = [randomFor('sand'), randomFor('sand')]; plate.held = 0; }
   let spec = null;
   if (live && feat.db) { for (let i = 0; i < claP.length; i++) { const d = feat.db[i]; claP[i] = Number.isFinite(d) ? Math.pow(10, d / 10) : 0; } spec = claP; }
-  plate.update(spec, feat.hz || 21.5, dt, prm.cN, prm.cgam, prm.cfs);
-  const T = prm.cstir > 0 ? flowStep(dt, live, kick) : 0;
+  const raw = bandDrive(dt, live);
+  const resonanceGain = (f) => {
+    let b = 0;
+    while (b < 5 && f >= BAND_EDGES[b + 1]) b++;
+    return prm.gain[b] * (sim.bGate[b] < .001 ? 0 : sim.bGate[b]);
+  };
+  plate.update(spec, feat.hz || 21.5, dt, prm.cN, prm.cgam, prm.cfs, resonanceGain);
+  const T = prm.cstir > 0 ? flowStep(dt, live, kick, raw) : 0;
   if (!glOK) return;
   claField();
   if (parts.kind !== 'sand' || parts.n !== prm.cgr) partAlloc(prm.cgr, 'sand');
@@ -1153,21 +1343,44 @@ function claStep(dt, live, kick) {
   const nsub = clamp(Math.ceil(2 * kap * (plate.A2max + CLA.eps) * dt / 0.004 ** 2), 1, 32);
   sim.claSub = nsub; sim.claLvl = lvl;
   pass(P.sand, (u) => { gl.uniform1f(u.uDt, dt); gl.uniform1f(u.uKap, kap); gl.uniform1f(u.uChi, chi); gl.uniform1f(u.uEps, CLA.eps);
-    gl.uniform1f(u.uSeed, Math.random() * 1e4); gl.uniform1f(u.uStir, prm.cstir * T / Math.PI); gl.uniform1i(u.uSub, nsub); }, parts);
+    gl.uniform1f(u.uSeed, randomFor('sand') * 1e4); gl.uniform1f(u.uStir, prm.cstir * T / Math.PI); gl.uniform1i(u.uSub, nsub); }, parts);
   sim.hue = 0.52 + 0.35 * feat.brightSlow + 0.08 * feat.loudSlow;
   trailFade(dt, prm.ctrail);
   partDraw({ zoom: prm.czoom, a: prm.csb, line: false, pt: 1 });
   gl.useProgram(P.clad.p); gl.bindVertexArray(vao);
   const u = P.clad.u; bindTex(5, trail.t, u.uTrail); bindTex(6, claF.t, u.uFld);
-  gl.uniform2f(u.uRes, canvas.width, canvas.height); gl.uniform1f(u.uZoom, prm.czoom); gl.uniform1f(u.uHue, sim.hue);
-  gl.uniform1f(u.uFlash, feat.flash); gl.uniform1f(u.uVib, prm.cvib ? 1 : 0); gl.uniform3fv(u.uCm, sim.cm.a); gl.uniform1i(u.uCmN, sim.cm.n);
+  gl.uniform2f(u.uRes, canvas.width, canvas.height); gl.uniform1f(u.uZoom, prm.czoom); bindSurface(u, sim.hue);
+  gl.uniform1i(u.uFlatSand, !prm.material && !prm.lighting && prm.relief === 1 && !prm.multiScale && !prm.curvature && !prm.occlusion);
+  gl.uniform1f(u.uFlash, surfaceFlash()); gl.uniform1f(u.uVib, prm.cvib ? 1 : 0); gl.uniform3fv(u.uCm, sim.cm.a); gl.uniform1i(u.uCmN, sim.cm.n);
   gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, canvas.width, canvas.height); gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+
+// Start analysis only on request. Ignore stale results after changing files.
+let analyzedSong=null, bassReturns=[];
+function fileCrossing() {
+  if (analyzedSong && analyzedSong!==audio.buffer) { analyzedSong=null; bassReturns=[]; }
+  if (!prm.turing || prm.kin!=='bru' || !prm.audioFK || !audio.buffer || offline.on) return null;
+  const song=audio.buffer;
+  if (song!==analyzedSong) {
+    analyzedSong=song; bassReturns=[];
+    $('turingNote').textContent='Finding bass returns…';
+    MusicLab.analyzeBuffer(song).then(data=>{
+      if (analyzedSong!==song) return;
+      bassReturns=data.events.filter(e=>e.kind==='impact');
+      $('turingNote').textContent=bassReturns.length ? 'Bass returns: '+bassReturns.map(e=>fmtT(e.t)).join(' · ') : 'No strong bass returns found.';
+    }).catch(err=>{
+      console.warn(err);
+      if (analyzedSong===song) $('turingNote').textContent='Analysis unavailable. Using normal mapping.';
+    });
+  }
+  return audio.playing ? MusicLab.crossing(bassReturns,audio.time,BRU.Bc) : null;
 }
 
 function step(dt) {
   if (sim.hold) return;   // __viz.rdCompare owns the chemistry texture
-  const live = audio.playing || offline.on;
+  const live = audio.playing || offline.on || !!trial?.rendering;
   feat.update(dt, live);
+  if (trial) trial.tick(trial.time);
   // a kick from the music, or one triggered by hand (MIDI pad, src/midiui.js; strength sim.padKick)
   const kick = live && feat.kick ? feat.kick : sim.padKick; sim.padKick = 0;
   if (prm.mode === 'mfg') return mfgStep(dt, live, kick);
@@ -1175,15 +1388,27 @@ function step(dt) {
 
   // ---- choose (p, q) = (F, k) for Gray–Scott ----
   const M = RD[prm.kin], K = KP();
-  const [F, k] = chooseFK(live);
+  let [F, k] = chooseFK(live);
+  const sustain = live && prm.audioFK && prm.kin==='gs' && (prm.persist || trial?.persist);
+  if (sustain) {
+    // Intervene before the last filaments die. Relax toward the normal map as coverage returns.
+    // Estimate imminent loss from the last two coverage samples, including at low display rates.
+    const projected=sim.cover+.45*Math.min(0,sim.coverSlope || 0);
+    const target=clamp((.22-projected)/.16,0,1);
+    sim.support=ema(sim.support || 0,target,dt,target>(sim.support || 0) ? .12 : .45);
+    k=lerp(k,Math.min(k,ksn(F)-.0025),sim.support);
+  } else sim.support=0;
+  const crossing=trial ? trial.crossing : fileCrossing();
+  if (crossing) k=lerp(k,crossing.B,crossing.weight);
   sim.F = F; sim.k = k;
 
   // ---- events ----
   sim.t += dt;
   sim.tokens = Math.min(4, sim.tokens + 4 * dt);           // at most ~4 onset seeds per second
-  if (live && prm.splats && feat.onset && sim.tokens >= 1) { const c = Math.min(Math.floor(sim.tokens), 1 + Math.round(feat.onset)); addSplats(c, 4, 9); sim.tokens -= c; }
-  sim.quiet = feat.onset ? 0 : sim.quiet + dt;
-  if (sim.quiet > 2.0) { addSplats(1, 5, 9); sim.quiet = 0; }
+  const onset = trial?.split ? trial.lowHit : feat.onset;
+  if (live && prm.splats && onset && sim.tokens >= 1) { const c = Math.min(Math.floor(sim.tokens), 1 + Math.round(onset)); addSplats(c, 4, 9); sim.tokens -= c; if (trial) trial.events.push({kind:"splats",count:c,applied:trial.time}); }
+  sim.quiet = onset || trial?.quietBreak ? 0 : sim.quiet + dt;
+  if (sim.quiet > 2.0) { if (trial) trial.events.push({kind:'fallback',applied:trial.time}); addSplats(1, 5, 9); sim.quiet = 0; }
 
   // ---- fluid ----
   kickPulse(kick, dt);
@@ -1194,7 +1419,8 @@ function step(dt) {
   // ---- chemistry: advect once per frame, then react–diffuse ----
   const disp = T * NGS / (2 * Math.PI);    // grid cells per unit fluid velocity this frame
   // wave push uses last frame's wave (the waves step after this); Lm in the shader caps it at 3 full crests
-  const pushK = prm.waves && prm.wpush ? prm.wpush * dt * prm.wspeed * NW / Math.sqrt(WAVE.e0 / 2) : 0;
+  const wavesOn = prm.waves || !!trial?.propagate;
+  const pushK = wavesOn && prm.wpush ? prm.wpush * dt * prm.wspeed * NW / Math.sqrt(WAVE.e0 / 2) : 0;
   const hold = prm.img && imgS.has ? prm.imgH : 0;
   if (disp > 0 || pushK) pass(P.adv, (u) => { gl.uniform1f(u.uDisp, disp); gl.uniform2f(u.uPush, pushK, 3 * prm.wpush * dt); gl.uniform1f(u.uHold, hold); gl.uniform1f(u.uInv, prm.imgInv ? 1 : 0); });
   if (sim.splats.length) {
@@ -1205,13 +1431,14 @@ function step(dt) {
   }
   // the image re-ignites its empty sites at prm.imgR per second
   if (prm.img && imgS.has && prm.imgR > 0) imgSeed(1 - Math.exp(-prm.imgR * dt), false);
-  waveStep(dt, live, prm.waves, prm.alphaMax, prm.wspeed, K);
-  if (disp > 0 && prm.waves) pass(P.adv, (u) => { gl.uniform1f(u.uDisp, T * NW / (2 * Math.PI)); gl.uniform2f(u.uPush, 0, 0); gl.uniform1f(u.uHold, 0); }, wave);   // carried by the flow
+  waveStep(dt, live, wavesOn, prm.alphaMax, prm.wspeed, K);
+  if (disp > 0 && wavesOn) pass(P.adv, (u) => { gl.uniform1f(u.uDisp, T * NW / (2 * Math.PI)); gl.uniform2f(u.uPush, 0, 0); gl.uniform1f(u.uHold, 0); }, wave);   // carried by the flow
 
   // ---- reaction clock: idle rate, pulsed toward the kick rate on each kick (decay follows the kick) ----
   // full-size steps unless shockwaves need per-pixel speed-ups (then run at the kick rate and scale steps down)
-  const rNow = prm.pulse ? lerp(drv('rLo'), drv('rHi'), sim.pulse) : drv('rLo');
-  const wBeta = prm.waves ? prm.beta : 0;
+  const normalRate = prm.pulse ? lerp(drv('rLo'), drv('rHi'), sim.pulse) : drv('rLo');
+  const rNow = crossing ? lerp(normalRate,crossing.rate,crossing.weight) : normalRate;
+  const wBeta = wavesOn ? prm.beta : 0;
   const rRun = rNow + Math.max(0, wBeta);
   sim.sg = rRun > 0 ? rNow / rRun : 1;   // kick reaction may be below idle, even 0 (kicks freeze the reaction)
   // wave → reaction (prm.beta, steps/s at a full-strength crest) enters the shader as a fraction of rRun:
@@ -1222,23 +1449,32 @@ function step(dt) {
   const nrd = Math.min(64, Math.floor(sim.rdAcc)); sim.rdAcc -= nrd; if (sim.rdAcc > 4) sim.rdAcc = 0;
   const ws = 1 / (1.5 * (fluid.wrms || 1) + 1e-3), ssv = M.ss(F, k);
   const imgK = prm.img && imgS.has ? prm.imgK : 0;
-  for (let i = 0; i < nrd; i++) pass(K.rd, (u) => { rdUniforms(u, M, F, k, prm.kapM[prm.kin], ws, sim.sg, wFrac, ssv, imgK); });
+  for (let i = 0; i < nrd; i++) pass(K.rd, (u) => { rdUniforms(u, M, F, k, prm.kapM[prm.kin]*(1-(crossing?.weight || 0)), ws, sim.sg, wFrac, ssv, imgK); });
   // wave → fill (prm.wfill, 1/s at a full-strength crest; < 0 erases, > 0 fills)
   // ripple mode: φ_ref = crest amplitude of a full-strength (e = e0) wave at the source frequency Ω = 2π f_K/8,
   // since a travelling wave has e ≈ 2Ω²φ² at its crests
   const phiRef = Math.sqrt(WAVE.e0 / 2) / (2 * Math.PI * Math.max(20, feat.kickPitch) / 8);
-  if (prm.waves && prm.wfill) pass(K.wfill, (u) => { gl.uniform1f(u.uMu, prm.wfill); gl.uniform1f(u.uDt, dt); gl.uniform1f(u.uE0, WAVE.e0);
+  if (wavesOn && prm.wfill) pass(K.wfill, (u) => { gl.uniform1f(u.uMu, prm.wfill); gl.uniform1f(u.uDt, dt); gl.uniform1f(u.uE0, WAVE.e0);
     gl.uniform1f(u.uRip, prm.wrip ? 1 / phiRef : 0);
     gl.uniform2f(u.uSS, ssv[0], ssv[1]); gl.uniform2f(u.uLo, M.lo[0], M.lo[1]); gl.uniform2f(u.uHi, M.hi[0], M.hi[1]); });
 
-  if (++sim.frame % 8 === 0) measure();
+  if (++sim.frame % 8 === 0) {
+    const previous=sim.cover;
+    measure();
+    const elapsed=sim.t-sim.coverTime;
+    sim.coverSlope=elapsed>0 && elapsed<1 ? (sim.cover-previous)/elapsed : 0;
+    sim.coverTime=sim.t;
+    if (trial) trial.health.push({time:trial.time,cover:sim.cover,std:sim.bStd,F,k,support:sim.support,rate:rNow});
+  }
 
   const hue = sim.hue = 0.52 + 0.35 * feat.brightSlow + 0.08 * feat.loudSlow;
   const trk = prm.trk || prm.view === 3;
   if (trk) tracerStep(dt, T);
   pass(K.draw, (u) => {
     gl.uniform2f(u.uRes, canvas.width, canvas.height); gl.uniform1f(u.uZoom, prm.zoom); gl.uniform1f(u.uTrOn, trk ? 1 : 0);
-    gl.uniform1f(u.uHue, hue); gl.uniform1f(u.uFlash, feat.flash); gl.uniform1i(u.uView, prm.view);
+    gl.uniform1f(u.uFocus, trial?.focus || 0);
+    bindSurface(u, hue);
+    gl.uniform1f(u.uFlash, prm.view < 2 ? surfaceFlash() : feat.flash); gl.uniform1i(u.uView, prm.view);
     gl.uniform1f(u.uWaveVis, prm.waves && prm.showWaves ? 1 : 0); gl.uniform1f(u.uE0, WAVE.e0);
     gl.uniform3fv(u.uCm, sim.cm.a); gl.uniform1i(u.uCmN, sim.cm.n);
   }, chem, true);
@@ -1271,6 +1507,27 @@ const ui = {
       const set = () => { prm[key] = parse(el.value); if (out) out.textContent = fmt(prm[key]); };
       el.addEventListener('input', set); set();
     };
+    for (const map of spatialMaps) {
+      const {id, label, max} = map;
+      const panel = $(id + 'Map');
+      panel.innerHTML = `<p class="sub2">${label} wavenumber per band</p>
+        <p class="sub">Lower k makes larger features. Meters show k after scaling (1–${max}).</p>` +
+        BAND_NAMES.map((name, i) => {
+          const key = id + 'K' + i;
+          return `<div class="row"><label for="${key}">${nb(name)}</label><input type="range" id="${key}" aria-label="${label} wavenumber for ${name}" min="1" max="${max}" step="1" value="${SHELLS[i]}"><output id="${key}v"></output></div>`;
+        }).join('') + `<div class="chips"><button>Reset ${label.toLowerCase()} scale and bands</button></div>`;
+      const keys = [id + 'Scale', ...SHELLS.map((_, i) => id + 'K' + i)];
+      keys.forEach((key, i) => {
+        bind(key, key, i ? v => 'k=' + v : v => v.toFixed(2) + '×');
+        $(key).addEventListener('input', () => retuneBands(map));
+      });
+      panel.querySelector('button').onclick = () => {
+        for (const key of keys) {
+          $(key).value = P0[key];
+          $(key).dispatchEvent(new Event('input', {bubbles: true}));
+        }
+      };
+    }
     bind('stir', 'stir', (v) => v.toFixed(2)); bind('flow', 'flow', (v) => v.toFixed(2));
     bind('stirHi', 'stirHi', (v) => v.toFixed(2)); bind('flowHi', 'flowHi', (v) => v.toFixed(2));
     $('flowPulse').addEventListener('change', (e) => (prm.flowPulse = e.target.checked));
@@ -1325,17 +1582,71 @@ const ui = {
     $('cgr').addEventListener('change', (e) => (prm.cgr = +e.target.value)); prm.cgr = +$('cgr').value;
     $('cScatter').addEventListener('click', () => glOK && parts.kind === 'sand' && pourSand(false));
     $('cSandImg').addEventListener('click', () => { if (!imgS.has) { $('imgFile').click(); return; } if (glOK && parts.kind === 'sand') pourSand(true); });
-    // colormap: one setting shared by both modes, shown in each mode's view section
+    // colormap: one setting shared by all modes, shown in each mode's view section
     const cmSel = document.querySelectorAll('.cmap-sel');
     const setCmap = (i) => { prm.cmap = i; sim.cm = cmapData(i); cmSel.forEach((s) => (s.value = String(i))); };
     cmSel.forEach((s) => { s.innerHTML = COLORMAPS.map(([n], i) => `<option value="${i}">${n}</option>`).join('');
       s.addEventListener('change', (e) => setCmap(+e.target.value)); });
     setCmap(prm.cmap);
+    for (const key of ['material', 'motion', 'lighting']) {
+      const el = $(key);
+      el.addEventListener('change', () => { prm[key] = +el.value; });
+      prm[key] = +el.value;
+    }
+    for (const key of ['multiScale','curvature','occlusion','bloom'])
+      bind(key,key,v => v ? Math.round(100*v)+'%' : 'off');
+    bind('relief','relief', v => v.toFixed(1) + 'x');
+    // Keep one snapshot across auditions. A manual edit starts a new custom look.
+    const look = $('surfaceLook'), restoreRow = $('restoreLookRow');
+    const surfaceKeys = ['material','motion','lighting','relief','multiScale','curvature','occlusion','bloom'];
+    const recipes = surfaceLooks.map(([name, palette, ...values]) => {
+      look.add(new Option(name, name));
+      return { name, cmap: COLORMAPS.findIndex(([n]) => n === palette), values };
+    });
+    let previous = null, applying = false;
+    const snapshot = () => ({ cmap: prm.cmap, values: surfaceKeys.map(k => prm[k]), view: +$('view-sel').value });
+    const currentRecipe = () => recipes.find(r => r.cmap === prm.cmap && r.values.every((v,i) => v === prm[surfaceKeys[i]]));
+    function matchLook() {
+      if (applying) return;
+      const match = currentRecipe();
+      look.value = match ? match.name : '';
+    }
+    function applyLook({cmap, values, view}) {
+      applying = true;
+      setCmap(cmap);
+      surfaceKeys.forEach((key,i) => {
+        const el = $(key);
+        el.value = values[i];
+        el.dispatchEvent(new Event(el.type === 'range' ? 'input' : 'change'));
+      });
+      $('view-sel').value = prm.view = view;
+      applying = false;
+      matchLook();
+    }
+    cmSel.forEach(el => el.addEventListener('change', matchLook));
+    surfaceKeys.forEach(key => {
+      const el = $(key);
+      el.addEventListener(el.type === 'range' ? 'input' : 'change', matchLook);
+    });
+    look.addEventListener('change', () => {
+      const recipe = recipes.find(r => r.name === look.value);
+      if (!recipe) return;
+      if (!previous || !currentRecipe()) previous = snapshot();
+      restoreRow.hidden = false;
+      applyLook({...recipe, view: prm.mode === 'gs' && prm.view > 1 ? 0 : prm.view});
+    });
+    $('restoreLook').addEventListener('click', () => {
+      if (previous) applyLook(previous);
+      previous = null;
+      restoreRow.hidden = true;
+    });
+    matchLook();
     $('mode-sel').addEventListener('change', (e) => setMode(e.target.value)); setMode($('mode-sel').value);
     $('kin-sel').addEventListener('change', (e) => setKin(e.target.value));
     $('view-sel').addEventListener('change', (e) => (prm.view = +e.target.value));
     // (F, k): two-way switch; music shows the regime map, manual shows the sliders and presets
     const setFK = (music) => { prm.audioFK = music; $('fkMusic').setAttribute('aria-checked', String(music)); $('fkManual').setAttribute('aria-checked', String(!music));
+      $('persist').disabled = $('turing').disabled = !music;
       $('fkb').classList.toggle('man', !music); this.sync(); };
     this.setFK = setFK;
     $('fkMusic').addEventListener('click', () => setFK(true)); $('fkManual').addEventListener('click', () => setFK(false));
@@ -1347,16 +1658,33 @@ const ui = {
     info.addEventListener('click', (e) => { if (e.target === info) showInfo(false); });
     this.showInfo = showInfo;
     $('splats').addEventListener('change', (e) => (prm.splats = e.target.checked));
+    $('turing').addEventListener('change', e => {
+      prm.turing=e.target.checked;
+      $('turingNote').hidden=!prm.turing;
+      if (!prm.turing) {
+        analyzedSong=null; bassReturns=[];
+        $('turingNote').textContent='Load a song and use music mapping.';
+      }
+    });
+    $('persist').addEventListener('change', e => { prm.persist=e.target.checked; });
     $('guard').addEventListener('change', (e) => (prm.guard = e.target.checked));
     // read toggles back from the DOM (browsers may restore form state on reload)
     for (const id of ['trk', 'trPush', 'cjump', 'cvib']) $(id).addEventListener('change', (e) => (prm[id] = e.target.checked));
-    for (const [id, key] of [['pulse', 'pulse'], ['flowPulse', 'flowPulse'], ['waves', 'waves'], ['showWaves', 'showWaves'], ['pfix', 'pfix'], ['wrip', 'wrip'], ['splats', 'splats'], ['guard', 'guard'], ['btop', 'btop'],
+    for (const [id, key] of [['pulse', 'pulse'], ['flowPulse', 'flowPulse'], ['waves', 'waves'], ['showWaves', 'showWaves'], ['pfix', 'pfix'], ['wrip', 'wrip'], ['splats', 'splats'], ['guard', 'guard'], ['persist','persist'], ['turing','turing'], ['btop', 'btop'],
       ['trk', 'trk'], ['trPush', 'trPush'], ['img', 'img'], ['imgInv', 'imgInv'], ['cjump', 'cjump'], ['cvib', 'cvib']]) prm[key] = $(id).checked;
+    $('turingNote').hidden=!prm.turing;
     prm.view = +$('view-sel').value;
     $('file').addEventListener('change', (e) => e.target.files[0] && loadFile(e.target.files[0]));
     $('demo').addEventListener('click', loadDemo);
     $('pick').addEventListener('click', () => $('file').click());
     $('play').addEventListener('click', togglePlay);
+    try { waveform.enabled = localStorage.getItem('stp.wave') !== 'off'; } catch {}
+    $('waveToggle').onclick = () => {
+      waveform.enabled = !waveform.enabled;
+      waveform.sync();
+      try { localStorage.setItem('stp.wave', waveform.enabled ? 'on' : 'off'); } catch {}
+    };
+    waveform.sync();
     $('reseed').addEventListener('click', reseedAll);
     $('hide').addEventListener('click', () => toggleUI());
     $('fullBtn').addEventListener('click', toggleFull);
@@ -1389,6 +1717,7 @@ const ui = {
   sync() {
     $('play').textContent = audio.playing ? 'Pause' : 'Play';
     $('play').disabled = !audio.buffer;
+    waveform.sync();
     $('track').textContent = audio.buffer ? audio.name : 'No song loaded';
     const auto = prm.audioFK && audio.playing;
     $('fF').disabled = auto; $('fk').disabled = auto;
@@ -1396,9 +1725,17 @@ const ui = {
   frame: 0,
   update(fps) {
     if (++this.frame % 3) return;
+    if (audio.buffer) {
+      const t = audio.time;
+      $('seek').value = t / audio.duration;
+      fillRange($('seek'));
+      $('time').textContent = fmtT(t) + ' / ' + fmtT(audio.duration);
+      if (waveform.enabled) waveform.progress(t / audio.duration);
+    }
+    if (prm.mode !== 'mfg') for (let b = 0; b < 6; b++) { const mm = this.meters[b].closest('.m'), on = sim.bGate[b] > 0.5;
+      mm.classList.toggle('act', prm.btop && on); mm.classList.toggle('off', prm.btop && !on); }
     for (let b = 0; b < 6; b++) this.meters[b].style.height = (100 * feat.env[b]).toFixed(0) + '%';
     if (prm.mode === 'cla') {
-      for (let b = 0; b < 6; b++) { const mm = this.meters[b].closest('.m'); mm.classList.remove('act', 'off'); }
       const nw = plate.norm().sort((a, b) => b[1] - a[1]), top = nw.length ? plate.shells[nw[0][0]] : null;
       $('cS').textContent = nw.map(([i]) => plate.shells[i].s).slice(0, 3).join(' · ') || '–';
       $('cF').textContent = top ? (top.f * prm.cfs).toFixed(0) + ' Hz' : '–';
@@ -1406,7 +1743,6 @@ const ui = {
       $('cX').textContent = plate.x0.map((v) => v.toFixed(2)).join(', ');
       $('cSub').textContent = sim.claSub || '–'; $('cL').textContent = (sim.claLvl || 0).toFixed(2);
       $('fps').textContent = fps.toFixed(0) + ' fps'; $('dot').style.opacity = feat.flash > 0.05 ? 1 : 0.25;
-      if (audio.buffer) { $('seek').value = audio.time / audio.duration; fillRange($('seek')); $('time').textContent = fmtT(audio.time) + ' / ' + fmtT(audio.duration); }
       return;
     }
     if (prm.mode === 'mfg') {
@@ -1415,11 +1751,9 @@ const ui = {
         $('mOn').textContent = on; $('mMax').textContent = s.mmax.toFixed(1); $('mRef').textContent = s.mref.toFixed(1);
         $('mN').textContent = s.n; $('mDt').textContent = s.dt.toFixed(3); $('mSlow').textContent = s.slow > 1 ? (100 / s.slow).toFixed(0) + '%' : '100%'; }
       $('fps').textContent = fps.toFixed(0) + ' fps'; $('dot').style.opacity = feat.flash > 0.05 ? 1 : 0.25;
-      if (audio.buffer) { $('seek').value = audio.time / audio.duration; fillRange($('seek')); $('time').textContent = fmtT(audio.time) + ' / ' + fmtT(audio.duration); }
       return;
     }
-    for (let b = 0; b < 6; b++) { const mm = this.meters[b].closest('.m'), on = sim.bGate[b] > 0.5;
-      mm.classList.toggle('act', prm.btop && on); mm.classList.toggle('off', prm.btop && !on); }
+
     const M = RD[prm.kin];
     $('rF').textContent = sim.F.toFixed(M.fmt); $('rk').textContent = sim.k.toFixed(M.fmt); $('rd').textContent = M.dist.f(sim.F, sim.k);
     $('ru').textContent = fluid.urms.toFixed(2); $('rw').textContent = (fluid.wrms || 0).toFixed(2);
@@ -1429,7 +1763,6 @@ const ui = {
     $('rl').textContent = feat.loudMed.toFixed(2); $('rb').textContent = feat.brightSlow.toFixed(2);
     $('fps').textContent = fps.toFixed(0) + ' fps';
     $('dot').style.opacity = feat.flash > 0.05 ? 1 : 0.25;
-    if (audio.buffer) { $('seek').value = audio.time / audio.duration; fillRange($('seek')); $('time').textContent = fmtT(audio.time) + ' / ' + fmtT(audio.duration); }
     if (prm.audioFK && audio.playing) { $('fF').value = sim.F; $('fk').value = sim.k; fillRange($('fF')); fillRange($('fk')); $('fFv').textContent = sim.F.toFixed(M.fmt); $('fkv').textContent = sim.k.toFixed(M.fmt); }
     drawMap();
   },
@@ -1454,6 +1787,52 @@ function readMapColors() {
   MAPC.trail = cs.getPropertyValue('--map-trail').trim() || 'rgba(120,220,255,.55)';
 }
 // slider fill: --p = how far the thumb is along the track, for styles that colour the filled part
+// Fixed-resolution overview scales with the bar. Only the clip and cursor move during playback.
+const waveform = {
+  enabled: true, buffer: null,
+  sync() {
+    $('waveToggle').setAttribute('aria-pressed', String(this.enabled));
+    $('timeline').classList.toggle('waves', this.enabled && !!audio.buffer);
+    if (this.buffer !== audio.buffer) this.buffer = null;
+    if (!this.enabled || !audio.buffer) return;
+    if (!this.buffer) {
+      $('envelope').setAttribute('d', this.path(audio.buffer));
+      this.buffer = audio.buffer;
+    }
+    this.progress(audio.time / audio.duration);
+  },
+  progress(fraction) {
+    $('playedWave').style.clipPath = 'inset(0 ' + (100 - 100 * fraction) + '% 0 0)';
+    $('cursorWave').setAttribute('x', 100 * fraction + '%');
+  },
+  path(buf) {
+    const channels = Array.from({length: buf.numberOfChannels}, (_, c) => buf.getChannelData(c));
+    const levels = new Float32Array(1200);
+    const span = buf.length / levels.length;
+    // Bound work for long mixes. RMS preserves dynamics even when peaks are limited.
+    const stride = Math.max(1, Math.ceil(span / 1024));
+    for (let x = 0; x < levels.length; x++) {
+      const start = Math.floor(x * span), end = Math.min(buf.length, Math.ceil((x + 1) * span));
+      let sum = 0, peak = 0, count = 0;
+      for (const data of channels) {
+        for (let i = start; i < end; i += stride) {
+          sum += data[i] * data[i];
+          peak = Math.max(peak, Math.abs(data[i]));
+          count++;
+        }
+      }
+      levels[x] = Math.sqrt(sum / count) + .2 * peak;
+    }
+    const scale = 15 / Math.max(.00001, ...levels);
+    const top = [], bottom = [];
+    levels.forEach((v, x) => {
+      const h = Math.max(.6, v * scale);
+      top.push(x + ',' + (16 - h).toFixed(1));
+      bottom.push(x + ',' + (16 + h).toFixed(1));
+    });
+    return 'M' + top.join(' ') + ' ' + bottom.reverse().join(' ') + 'Z';
+  },
+};
 const fillRange = (el) => el.style.setProperty('--p', (100 * (el.value - el.min) / ((el.max - el.min) || 1)).toFixed(2) + '%');
 const tick = (v) => String(+v.toFixed(3));
 function drawMap() {
@@ -1590,12 +1969,17 @@ async function loadDemo() {
     start(); window.track?.('play-demo', 'Played demo track');
   } catch (e) { console.error(e); $('status').textContent = 'Audio is not available in this browser.'; }
 }
-function start() {
+function resetSongState() {
+  sim.support=0; sim.coverSlope=0; sim.coverTime=undefined;
   $('status').textContent = '';
   reseedAll(); feat.resetStats(); feat.bMin = 1; feat.bMax = 0; feat.brightMed = 0.3; plate.reset();
   audio.kickNode?.port.postMessage('reset'); feat.kickQ.length = 0;
-  audio.play(0); ui.sync();
 }
+function startAt(offset) {
+  resetSongState();
+  audio.play(offset); ui.sync();
+}
+function start() { startAt(0); }
 async function togglePlay() {
   if (!audio.buffer) return; await audio.init();
   audio.playing ? audio.pause() : audio.play(); ui.sync();
@@ -1610,11 +1994,17 @@ addEventListener('resize', resize); resize();
 ui.init(); reseed(); imgRestore();
 let last = performance.now(), fpsS = 60, cpuMs = 0;
 function loop(now) {
+  if (trial?.rendering) { last=now; requestAnimationFrame(loop); return; }
   let dt = Math.min(0.05, Math.max(0, (now - last) / 1000)); last = now;
   if (offline.on) { dt = 1 / 60; offline.t += dt; if (offline.t > offline.buf.duration) offline.on = false; }
   if (dt > 0) fpsS = ema(fpsS, 1 / dt, dt, 0.5);
   const t0 = performance.now();
-  try { if (!gl.isContextLost()) { step(dt); lens.apply(dt); } } catch (e) { console.error(e); }   // src/lens.js: view-only last pass
+  try {
+    if (!gl.isContextLost()) {
+      if (trial) trial.advance(audio.time,now);
+      else { step(dt); lens.apply(dt); }
+    }
+  } catch (e) { if (trial) trial.error=e; else console.error(e); }   // src/lens.js: view-only last pass
   rec.frame();   // src/rec.js: one video frame of the picture while recording
   cpuMs = ema(cpuMs, performance.now() - t0, 0.1, 1);
   ui.update(fpsS);

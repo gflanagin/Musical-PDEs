@@ -112,8 +112,17 @@ class SpectralFluid {
     this.u = new Float32Array(N2); this.v = new Float32Array(N2); this.w = new Float32Array(N2);
     this.urms = 0;
 
-    // forcing modes: half-plane wavevectors in each shell
-    this.bands = this.shells.map((kb) => {
+    this.setShells(this.shells);
+  }
+
+  // Retune only changed bands. Keep the velocity field and unaffected phases intact.
+  setShells(shells) {
+    const n = this.n;
+    if (this.bands && shells.every((k, i) => k === this.shells[i]) && shells.length === this.shells.length) return;
+    this.shells = shells.slice();
+    this.hasPrev = false;
+    this.bands = shells.map((kb, b) => {
+      if (this.bands?.[b]?.k === kb) return this.bands[b];
       const modes = [];
       for (let ky = 0; ky <= Math.ceil(kb + 1); ky++)
         for (let kx = -Math.ceil(kb + 1); kx <= Math.ceil(kb + 1); kx++) {

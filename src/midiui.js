@@ -136,9 +136,9 @@ const midi = (() => {
   // ---- presets ----
   // numeric sliders and checkboxes by id; (F, k) manual values, the ω swing and music/manual are kept per
   // kinetics, so they are stored with the kinetics and only applied under the same one
-  const P_NUM = ['stir', 'flow', 'rLo', 'rHi', 'stirHi', 'flowHi', 'beta', 'wfill', 'wpush', 'ptau', 'alphaMax', 'wspeed', 'btopk', 'g0', 'g1', 'g2', 'g3', 'g4', 'g5',
+  const P_NUM = [...spatialIds, 'stir', 'flow', 'rLo', 'rHi', 'stirHi', 'flowHi', 'beta', 'wfill', 'wpush', 'ptau', 'alphaMax', 'wspeed', 'btopk', 'g0', 'g1', 'g2', 'g3', 'g4', 'g5',
     'swirl', 'mtau', 'mon', 'meps', 'mtopk', 'mlam2', 'mwpush', 'mwspeed', 'imgK', 'imgR', 'imgH', 'cN', 'cfs', 'cgam', 'ckap', 'cchi', 'cknock', 'cstir'];
-  const P_BOOL = ['pulse', 'flowPulse', 'pfix', 'waves', 'wrip', 'btop', 'splats', 'guard', 'mpulse', 'mcap', 'mcomp', 'mwaves', 'mwshow', 'img', 'cjump'];
+  const P_BOOL = ['pulse', 'flowPulse', 'pfix', 'waves', 'wrip', 'btop', 'splats', 'guard', 'persist', 'turing', 'mpulse', 'mcap', 'mcomp', 'mwaves', 'mwshow', 'img', 'cjump'];
   const GLIDE = 0.5;   // s
   let presets = []; try { presets = JSON.parse(localStorage.getItem(LSP)) || []; } catch (e) {}
   const savePresets = () => { try { localStorage.setItem(LSP, JSON.stringify(presets)); } catch (e) {} };

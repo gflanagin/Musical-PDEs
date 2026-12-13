@@ -38,7 +38,7 @@ const MFG = {
 
 function mfgDepths(a, epsMax, out = new Array(6), aOn = MFG.aOn, topK = 6) {
   const T = MFG.T;
-  for (let b = 0; b < 6; b++) { const x = Math.max(0, a[b]); out[b] = T * Math.min(x / aOn, 1) + epsMax * T * Math.max(0, x - aOn) / (1 - aOn); }
+  for (let b = 0; b < 6; b++) { const x = Math.min(1, Math.max(0, a[b])); out[b] = T * Math.min(x / aOn, 1) + epsMax * T * Math.max(0, x - aOn) / (1 - aOn); }
   if (topK < 6) {   // competition: bands outside the topK loudest stay just below threshold (present, no clusters)
     const order = [0, 1, 2, 3, 4, 5].sort((i, j) => a[j] - a[i]);
     for (let r = topK; r < 6; r++) out[order[r]] = Math.min(out[order[r]], 0.9 * T);
@@ -207,17 +207,22 @@ function createMFGGPU(gl, h) {
   float tone(float m){ return log(1.0 + max(m, 0.0))/log(1.0 + uMref); }
   vec3 pal(float t){ return 0.5 + 0.5*cos(6.28318*(vec3(1.0)*t + vec3(0.0,0.12,0.25) + uHue)); }
   ${h.CMAP || 'vec3 cmap(float t){ return pal(0.15 + 0.7*t); }'}
+  float heightAt(vec2 p){ return tone(mAt(p)); }
+  ${h.surface || `vec3 shadeSurface(vec2 pc,float c,float color,float gain){
+    float gx = tone(mAt(pc+vec2(1,0))) - tone(mAt(pc-vec2(1,0))), gy = tone(mAt(pc+vec2(0,1))) - tone(mAt(pc-vec2(0,1)));
+    vec3 N = normalize(vec3(-gx*6.0, -gy*6.0, 1.0)), L = normalize(vec3(-0.45,0.55,0.75));
+    float dif = max(dot(N,L), 0.0), spec = pow(max(dot(reflect(-L,N), vec3(0,0,1)), 0.0), 28.0);
+    vec3 crowd = cmap(clamp(c, 0.0, 1.0))*(0.35 + 0.85*dif) + 0.35*spec*clamp(c, 0.0, 1.0);
+    return crowd;
+  }`}
   void main(){
     vec2 n = vec2(NS());
     vec2 uv = (gl_FragCoord.xy - 0.5*uRes)/min(uRes.x, uRes.y)/uZoom + 0.5;
     vec2 pc = fract(uv)*n;
     float c = tone(mAt(pc));
-    float gx = tone(mAt(pc+vec2(1,0))) - tone(mAt(pc-vec2(1,0))), gy = tone(mAt(pc+vec2(0,1))) - tone(mAt(pc-vec2(0,1)));
-    vec3 N = normalize(vec3(-gx*6.0, -gy*6.0, 1.0)), L = normalize(vec3(-0.45,0.55,0.75));
-    float dif = max(dot(N,L), 0.0), spec = pow(max(dot(reflect(-L,N), vec3(0,0,1)), 0.0), 28.0);
+    vec3 crowd = shadeSurface(pc,c,clamp(c,0.0,1.0),6.0);
     vec3 bg = vec3(0.025,0.03,0.05);
     if (uView == 1) bg += 0.10*vec3(0.25,0.55,0.95)*(0.5 + 0.5*tanh(-vAt(pc)*4.0));
-    vec3 crowd = cmap(clamp(c, 0.0, 1.0))*(0.35 + 0.85*dif) + 0.35*spec*clamp(c, 0.0, 1.0);
     vec3 col = mix(bg, crowd, smoothstep(0.08, 0.45, c));
     if (uWaveVis > 0.0) { float ring = min(1.0, sqrt(max(texelFetch(uWave, ivec2(fract(uv)*vec2(textureSize(uWave,0))), 0).z, 0.0)/uE0));
       if (!isnan(ring)) col += uWaveVis*0.28*vec3(0.55,0.85,1.0)*ring*ring; }
@@ -288,9 +293,9 @@ function createMFGGPU(gl, h) {
     fft(A, B, A, -1);
     solveAndInvert(0);
   }
-  function reseed(amp = 1e-3) {
+  function reseed(amp = 1e-3, rng = Math.random) {
     const m = new Float32Array(N * N);
-    for (let i = 0; i < N * N; i++) m[i] = 1 + amp * (Math.random() * 2 - 1) * 1.732;
+    for (let i = 0; i < N * N; i++) m[i] = 1 + amp * (rng() * 2 - 1) * 1.732;
     upload(m);
     st.mmax = st.mmin = st.mean = 1; st.umax = 0; st.A = mfgStab(1.3);   // stats of the new field, not the old one
   }
@@ -330,7 +335,7 @@ function createMFGGPU(gl, h) {
     const pr = P.draw, u = pr.u;
     gl.useProgram(pr.p); gl.bindVertexArray(vao);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, B.t); gl.uniform1i(u.uState, 0);
-    gl.uniform2f(u.uRes, canvas.width, canvas.height); gl.uniform1f(u.uZoom, o.zoom); gl.uniform1f(u.uHue, o.hue);
+    gl.uniform2f(u.uRes, canvas.width, canvas.height); gl.uniform1f(u.uZoom, o.zoom); if (h.bindSurface) h.bindSurface(u,o.hue); else gl.uniform1f(u.uHue, o.hue);
     gl.uniform1f(u.uFlash, o.flash); gl.uniform1f(u.uMref, st.mref); gl.uniform1i(u.uView, o.view);
     if (o.cm && u.uCm) { gl.uniform3fv(u.uCm, o.cm.a); gl.uniform1i(u.uCmN, o.cm.n); }
     gl.uniform1f(u.uWaveVis, o.wave ? 1 : 0); gl.uniform1f(u.uE0, o.e0 || 40);

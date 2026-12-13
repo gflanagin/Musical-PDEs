@@ -89,7 +89,7 @@ class ClaPlate {
   reset() { this.raw.fill(0); this.ref.fill(0); this.z.fill(0); this.age = 0; this.held = 0; this.idle(); }
   idle() { this.w = new Map([[this.idleI, 1]]); this.on = new Set([this.idleI]); }
   // P: power spectrum (null = no audio: the idle shell); topN shells drive the plate
-  update(P, hz, dt, topN = CLA.topN, gam = CLA.gam, fsc = 1) {
+  update(P, hz, dt, topN = CLA.topN, gam = CLA.gam, fsc = 1, gainAt = null) {
     if (!P) { this.idle(); return this.modes(); }
     claWeights(P, hz, this.shells, gam, CLA.tilt, this.tmp, fsc);
     const ar = 1 - Math.exp(-dt / CLA.tauRaw), af = 1 - Math.exp(-dt / Math.min(CLA.tauRef, 1 + (this.age += dt)));
@@ -99,19 +99,24 @@ class ClaPlate {
     // whitened: how far each shell sits above its own recent level (the band meters do the same per band), so
     // the loudest-on-average frequencies (the bass) don't always win and the plate follows what changes
     for (let i = 0; i < this.raw.length; i++) this.z[i] = this.raw[i] / (this.ref[i] + CLA.refFloor * gm + 1e-30);
+    // Weight after whitening so a sustained gain change survives reference adaptation.
+    if (gainAt) for (let i = 0; i < this.z.length; i++) this.z[i] *= gainAt(this.shells[i].f * fsc);
     // rank: the N largest (bonus for shells already on); a shell that is on stays on for at least `hold` s
     this.held += dt;
     const score = (i) => this.z[i] * (this.on.has(i) ? CLA.bonus : 1);
     let best = [];
     for (let i = 0; i < this.raw.length; i++) {
-      if (!(this.raw[i] > 0)) continue;
+      if (!(this.z[i] > 0)) continue;
       const sc = score(i);
       if (best.length < topN || sc > score(best[best.length - 1])) {
         best.push(i); best.sort((a, b) => score(b) - score(a)); if (best.length > topN) best.pop();
       }
     }
-    if (!best.length) return this.modes();
-    if (this.held < CLA.hold && this.on.size === topN && !(this.on.has(this.idleI) && this.z[this.idleI] === 0)) best = [...this.on];
+    if (!best.length) {
+      if (gainAt && this.raw.some(v => v > 0)) { this.w.clear(); this.on.clear(); }
+      return this.modes();
+    }
+    if (this.held < CLA.hold && this.on.size === topN && [...this.on].every(i => this.z[i] > 0)) best = [...this.on];
     else if (best.some((i) => !this.on.has(i))) this.held = 0;
     let tot = 0; for (const i of best) tot += this.z[i];
     this.on = new Set(best);

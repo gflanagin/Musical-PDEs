@@ -63,14 +63,14 @@ const rec = (() => {
     if (track.requestFrame) track.requestFrame();
   }
 
-  async function begin() {
+  async function begin({ restart = st.restart } = {}) {
     if (mr || busy) return;
     const type = mimeType();
     if (!type) return say('This browser cannot record video. Try Chrome, Edge, Safari or Firefox.');
     busy = true;
     try {
       await audio.init();
-      if (st.restart && audio.buffer) start();   // the song from 0:00, with fresh seeds and statistics
+      if (restart && audio.buffer) start();   // the song from 0:00, with fresh seeds and statistics
       endStop = !!audio.buffer && audio.playing && !audio.loop;
       aspect = ASPECT[st.frame] || canvas.width / canvas.height;
       const [, , w, h] = crop(aspect);

@@ -37,6 +37,13 @@ Two chemicals react while the flow carries them.
   spirals. Complex Ginzburg–Landau gives spirals that break up into defect turbulence.
 - **(F, k)**: the reaction's two parameters. With **Set by music**, brightness and loudness move them
   across the regime map. With **Set manually**, you set them with sliders or preset chips.
+- **Pattern persistence** (Gray–Scott, off by default). In **Set by music**, this reduces the
+  kill rate as the pattern thins, giving existing filaments a chance to survive a breakdown.
+  Leave it off for intentional fades. It adds no seeds of its own.
+- **Turing crossing on bass returns** (Brusselator, off by default). In **Set by music**, enable
+  it and wait for the detected times to appear. The analysis runs locally. The app briefly
+  brings B below the pattern-forming threshold and raises it as bass returns. Some songs
+  have no qualifying returns. A bass return can also occur outside a musical drop.
 - **Flow and reaction**: how hard the music stirs (stir gain), how fast the flow evolves (flow
   speed), and how fast the reaction runs between kicks (idle reaction). A slow reaction under strong
   stirring looks marbled. A fast one gives crisp, separate blobs.
@@ -47,6 +54,12 @@ Two chemicals react while the flow carries them.
   wavefronts** to draw the rings themselves.
 - **Audio bands**: live meters and a gain multiplier for each band. **Only the strongest bands** lets
   only the N loudest bands stir the flow.
+- **Vortex scale** in Flow and reaction and **Cluster scale** in Aggregation change the target
+  spacing independently. At 2× the target spacing doubles. In **Audio bands**, set each band's
+  base wavenumber k. Try sub at 14 and air at 2 to make bass drive fine detail and highs drive
+  broad motion. Multiple bands can share a size. Meters show k divided by scale, rounded and
+  limited to 1–21 for flow or 1–28 for clusters. These are preferred wavelengths, not exact
+  counts of vortices or clusters. Resetting a mapping leaves gains alone. Presets save both maps.
 - **View**: show the chemicals, the chemicals over the vorticity, the vorticity alone, or the
   tracers alone. You can also pick a colormap and a zoom (how many tiles of the periodic domain fit
   on screen; the slider is on a log₂ scale, from 1/16× to 4×).
@@ -190,3 +203,30 @@ the recording.
   the stir gain, flow speed or reaction rates, or use a smaller window.
 - **No MIDI input**: serve the page over http and press Connect. Check that the controller shows up
   in the operating system without driver warnings, and that no other program holds it exclusively.
+
+### Surface looks
+
+Open **Look** under **View** for chemicals and sand or **Distance and view** for crowd density. The same settings follow you between chemical patterns, crowd density and Chladni sand. Selecting a look while viewing only vorticity or tracers reveals the chemical layer. It leaves the simulation, zoom, lens and MIDI presets alone.
+
+| Look | Effect |
+| --- | --- |
+| Violet Glass | Fixed lighting, soft green edges and no full-frame onset boost |
+| Mercury | Silver reflections under an orbiting light |
+| Industrial | Dark steel and orange highlights |
+| Acid Bath | Cycling iridescent colors |
+| Magma Chamber | Glowing seams in a dark crust |
+| Deep Ocean | Luminous blue boundaries |
+| Neural Network | Two bright contour lines with spectral drift |
+| Cyber Cathedral | Purple chrome with deep relief |
+| Liquid Gold | Warm reflections and soft bloom |
+| Red Dunes | Matte red ridges with broad slopes |
+
+**Original** resets the surface. **Restore previous settings** returns to the settings before browsing. If you edit a look and then choose another, Restore returns to your edited version. This snapshot lasts for the current session.
+
+### Surface controls
+
+In **View**, try **Aurum + Liquid chrome + Orbit** for metallic ridges or **Abyss + Bioluminescent** for luminous boundaries. Relief scales the apparent slopes. Music + orbit steers the light with spectral brightness and raises relief on kicks. These controls leave the simulation unchanged.
+
+Colors is shared across modes. Color motion applies to all three surfaces. Original keeps the palette default, Static freezes its hue, Spectral drift rotates hue with brightness and loudness, and Cycle takes 24 seconds per turn. Grays stay neutral. To restore the original surface, choose Shifting hues, Original, Classic, Fixed and 1x relief.
+
+**Broad slopes** adds larger folds to the fine texture. **Curvature** brightens ridges and darkens troughs. **Occlusion** shades valleys between higher neighbors. All three scale with Relief. **Bloom** adds halos to highlights, including overlays in the chemical view. Start around 25% and increase to taste. Set each slider to zero to disable it.

@@ -17,7 +17,7 @@
 const lens = (() => {
   const FS = `#version 300 es
 precision highp float;
-uniform sampler2D uSrc; uniform vec2 uRes; uniform int uMir; uniform float uN, uRot, uTw, uExp; out vec4 o;
+uniform float uBloom; uniform sampler2D uSrc; uniform vec2 uRes; uniform int uMir; uniform float uN, uRot, uTw, uExp; out vec4 o;
 vec2 rot(vec2 p, float a){ float c = cos(a), s = sin(a); return vec2(c*p.x - s*p.y, s*p.x + c*p.y); }
 void main(){
   float h = 0.5*min(uRes.x, uRes.y), rc = length(0.5*uRes)/h;
@@ -30,7 +30,18 @@ void main(){
   else if (uMir == 3) p = vec2(-abs(p.x), abs(p.y));
   else if (uMir == 4) { float a = 6.2831853/uN, t = abs(mod(atan(p.y, p.x), a) - 0.5*a) - 0.25*a; p = length(p)*vec2(cos(t), sin(t)); }
   p = rot(p, uRot);
-  o = vec4(texture(uSrc, (p*h + 0.5*uRes)/uRes).rgb, 1.0);
+  vec2 uv = (p*h + 0.5*uRes)/uRes;
+  vec3 color = textureLod(uSrc,uv,0.0).rgb;
+  if (uBloom > 0.0) {
+    // Soft threshold at three blur scales, in source coordinates before lens warping.
+    vec3 glow = vec3(0.0);
+    for (int i=0; i<3; ++i) {
+      vec3 blur = textureLod(uSrc,uv,2.0+1.5*float(i)).rgb;
+      glow += blur*smoothstep(0.08,0.65,max(blur.r,max(blur.g,blur.b)));
+    }
+    color += (1.0-color)*glow*(0.65*uBloom);
+  }
+  o = vec4(color,1.0);
 }`;
   // on: per-effect switches; the values are the sliders'
   const on = { mir: false, rot: false, spin: false, tw: false, bul: false, kick: false };
@@ -48,7 +59,8 @@ void main(){
   const idle = () => !(on.mir || (on.rot && st.rot) || (on.spin && st.spin) || (on.tw && st.tw) || (on.bul && st.bul) || (on.kick && st.kick));
   function apply(dt) {
     place();
-    if (!glOK || idle() || sim.hold || (prm.mode === 'mfg' && !mfg)) return;
+    const bloom = prm.mode !== 'gs' || prm.view < 2 ? prm.bloom : 0;
+    if (!glOK || (idle() && !bloom) || sim.hold || (prm.mode === 'mfg' && !mfg)) return;
     st.phase = on.spin ? (st.phase + st.spin * dt) % 360 : 0;
     const W = canvas.width, H = canvas.height;
     if (P_ !== P) { pr = prog(FS); P_ = P; t = null; }              // rebuilt with the rest after a context loss
@@ -63,6 +75,9 @@ void main(){
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H);
     gl.useProgram(pr.p); gl.bindVertexArray(vao); bindTex(0, t, pr.u.uSrc);
     const u = pr.u, D = Math.PI / 180;
+    gl.uniform1f(u.uBloom, bloom);
+    if (bloom) gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, bloom ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
     gl.uniform2f(u.uRes, W, H); gl.uniform1i(u.uMir, on.mir ? st.mir : 0); gl.uniform1f(u.uN, st.n);
     gl.uniform1f(u.uRot, ((on.rot ? st.rot : 0) + st.phase) * D); gl.uniform1f(u.uTw, on.tw ? st.tw * D : 0);
     gl.uniform1f(u.uExp, Math.pow(2, (on.bul ? st.bul : 0) + (on.kick ? st.kick * (sim.pulse || 0) : 0)));

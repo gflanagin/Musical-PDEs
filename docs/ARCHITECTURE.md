@@ -14,6 +14,8 @@ src/mfg.js         aggregation–diffusion mode: parameters, CPU reference MFGRe
 src/chladni.js     Chladni plate mode: shells, shell weights from the spectrum, shell selection
                    (ClaPlate), the mode list for the GPU and a CPU evaluation of A² and ∇A²
 src/kick.js        time-domain kick detector (also runs as an AudioWorklet)
+src/music.js       optional analysis worker, section events, Turing schedule and seeded random streams
+src/lab.js         hidden Stirred comparison harness, timed recording and offline frame capture
 src/midi.js        MIDI logic with no DOM: parsing, control classification, mapping, pickup,
                    the deck performance engine (MidiPerform)
 src/main.js        audio analysis, parameter mapping, WebGL passes, UI, offline mode, window.__viz
@@ -150,3 +152,5 @@ The defaults live in `P0` in `main.js`. They must match the `value` / `checked` 
 template. `ui.init` also reads the checkboxes back into `prm`, because browsers can restore form
 state on reload.
 
+
+Surface looks live in surfaceLooks in main.js. setMode moves a single control group beside the active palette. Each renderer supplies heightAt to SURFACE_GLSL. bindSurface uploads shared material and audio parameters. lens.js handles bloom after overlays. The previous look is session-only and independent of MIDI presets.

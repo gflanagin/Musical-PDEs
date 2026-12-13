@@ -77,7 +77,7 @@ input[type=range]{width:100%;accent-color:var(--acc);height:28px}
 select{background:rgba(255,255,255,.08);border:1px solid var(--line);border-radius:8px;padding:6px 8px;min-height:34px;width:100%}
 select option{background:#111}
 body.mfg .gsonly,body.cla .gsonly,body:not(.mfg) .mfgonly,body:not(.cla) .claonly{display:none}
-body:not([data-kin=gs]) .kgs{display:none}
+body:not([data-kin=gs]) .kgs,body:not([data-kin=bru]) .kbru{display:none}
 .m.act span{color:var(--acc)}.m.act i{box-shadow:0 0 8px var(--acc)}
 .m.off i{opacity:.35}
 .acts2{display:flex;gap:8px;margin-top:12px}.acts2 button{flex:1 1 auto;white-space:nowrap;padding:9px 10px}
@@ -109,6 +109,11 @@ body:not([data-kin=gs]) .kgs{display:none}
   </div>
 
   <div class="blk">
+    <div class="kbru">
+      <label class="chk"><input type="checkbox" id="turing"> Turing crossing on bass returns</label>
+      <div class="sub2" id="turingNote" role="status" hidden>Load a song and use music mapping.</div>
+    </div>
+    <label class="chk kgs" title="With audio mapping on, slow the loss of chemical patterns when coverage falls."><input type="checkbox" id="persist"> Pattern persistence</label>
     <label class="chk kgs"><input type="checkbox" id="guard"> Fill limiter</label>
     <label class="chk"><input type="checkbox" id="splats" checked> Onsets drop new seeds</label>
     <div class="sec opt closed" data-sec="img">
@@ -127,6 +132,7 @@ body:not([data-kin=gs]) .kgs{display:none}
   <section class="blk sec" data-sec="flow">
     <h2 class="sec-h"><button class="sec-t" aria-expanded="true"><span>Flow and reaction</span><span class="car" aria-hidden="true">▾</span></button></h2>
     <div class="sec-body">
+      <div class="row"><label for="eddyScale">Vortex scale</label><input type="range" id="eddyScale" min="0.5" max="2" step="0.05" value="1"><output id="eddyScalev"></output></div>
       <div class="row"><label for="stir">Stir gain</label><input type="range" id="stir" min="0" max="3" step="0.05" value="3"><output id="stirv"></output></div>
       <div class="row"><label for="flow">Flow speed</label><input type="range" id="flow" min="0" max="3" step="0.05" value="2"><output id="flowv"></output></div>
       <div class="row"><label for="rLo">Idle reaction</label><input type="range" id="rLo" min="60" max="1800" step="30" value="60"><output id="rLov"></output></div>
@@ -152,7 +158,7 @@ body:not([data-kin=gs]) .kgs{display:none}
       </div>
     </div>
     <div class="row sw wide"><input type="checkbox" id="pfix" aria-label="Fixed pulse length"><label for="pfix">Fixed pulse length</label><input type="range" id="ptau" min="0.04" max="0.6" step="0.01" value="0.15" aria-label="Pulse length"><output id="ptauv"></output></div>
-    <div class="row sw wide"><input type="checkbox" id="btop" aria-label="Only the strongest bands"><label for="btop">Only the strongest bands</label><input type="range" id="btopk" min="1" max="5" step="1" value="2" aria-label="Bands at once"><output id="btopkv"></output></div>
+    <div id="flowGate" class="row sw wide"><input type="checkbox" id="btop" aria-label="Only the strongest bands"><label for="btop">Only the strongest bands</label><input type="range" id="btopk" min="1" max="5" step="1" value="2" aria-label="Bands at once"><output id="btopkv"></output></div>
     </div>
   </section>
   </div>
@@ -160,12 +166,13 @@ body:not([data-kin=gs]) .kgs{display:none}
   <section class="blk sec gsonly closed" data-sec="bands">
     <h2 class="sec-h"><button class="sec-t" aria-expanded="false"><span id="meth">Audio bands and band specific forcing</span><span class="car" aria-hidden="true">▾</span></button></h2>
     <div class="sec-body">
-      <div id="gsMeters"><div id="meters"></div></div>
-      <div>
-        <p class="sub2">Forcing gain per band</p>
+      <div id="gsMeters"><div id="bandControls">
+        <div id="meters"></div>
+        <p class="sub2" id="gainLabel">Forcing gain per band</p>
         <div id="gains"></div>
         <div class="chips"><button id="gainReset">Reset gains</button></div>
-      </div>
+      </div></div>
+      <div id="eddyMap"></div>
     </div>
   </section>
 
@@ -174,7 +181,21 @@ body:not([data-kin=gs]) .kgs{display:none}
     <h2 class="sec-h"><button class="sec-t" aria-expanded="false"><span>View</span><span class="car" aria-hidden="true">▾</span></button></h2>
     <div class="sec-body">
       <div class="row"><label for="view-sel">Show</label><select id="view-sel" style="grid-column:span 2"><option value="0" selected>Chemicals</option><option value="1">Chemicals + vorticity</option><option value="2">Vorticity</option><option value="3">Tracers only</option></select></div>
+    <div id="lookControls">
+      <div class="row"><label for="surfaceLook">Look</label><select id="surfaceLook" style="grid-column:span 2"><option value="" disabled>Custom</option></select></div>
+      <div class="row" id="restoreLookRow" hidden><button type="button" id="restoreLook" style="grid-column:1/-1">Restore previous settings</button></div>
+    </div>
       <div class="row"><label for="cmap-sel">Colors</label><select id="cmap-sel" class="cmap-sel" style="grid-column:span 2"></select></div>
+    <div id="surfaceControls">
+      <div class="row"><label for="motion">Color motion</label><select id="motion" style="grid-column:span 2"><option value="0">Original</option><option value="1">Static</option><option value="2">Spectral drift</option><option value="3">Cycle</option></select></div>
+      <div class="row"><label for="material">Material</label><select id="material" style="grid-column:span 2"><option value="0">Classic</option><option value="1">Liquid chrome</option><option value="2">Obsidian</option><option value="3">Iridescent</option><option value="4">Bioluminescent</option><option value="5">Clay</option><option value="6">Molten</option><option value="7">Neon contours</option><option value="8">Acid glass</option></select></div>
+      <div class="row"><label for="lighting">Light</label><select id="lighting" style="grid-column:span 2"><option value="0">Fixed</option><option value="1">Orbit</option><option value="2">Music + orbit</option></select></div>
+      <div class="row sw"><span></span><label for="relief">Relief</label><input type="range" id="relief" min="0" max="4" step="0.1" value="1"><output id="reliefv"></output></div>
+      <div class="row sw"><span></span><label for="multiScale">Broad slopes</label><input type="range" id="multiScale" min="0" max="1" step="0.05" value="0"><output id="multiScalev"></output></div>
+      <div class="row sw"><span></span><label for="curvature">Curvature</label><input type="range" id="curvature" min="0" max="1" step="0.05" value="0"><output id="curvaturev"></output></div>
+      <div class="row sw"><span></span><label for="occlusion">Occlusion</label><input type="range" id="occlusion" min="0" max="1" step="0.05" value="0"><output id="occlusionv"></output></div>
+      <div class="row sw"><span></span><label for="bloom">Bloom</label><input type="range" id="bloom" min="0" max="1" step="0.05" value="0"><output id="bloomv"></output></div>
+    </div>
     <div id="lensSec">
       <div class="sub2">Lens</div>
       <div class="row sw" data-mode="gs"><span></span><label for="zoom">Zoom</label><input type="range" id="zoom" min="-4" max="2" step="0.05" value="-1"><output id="zoomv"></output></div>
@@ -237,6 +258,7 @@ body:not([data-kin=gs]) .kgs{display:none}
   <section class="blk sec" data-sec="crowd">
     <h2 class="sec-h"><button class="sec-t" aria-expanded="true"><span>Aggregation</span><span class="car" aria-hidden="true">▾</span></button></h2>
     <div class="sec-body">
+      <div class="row"><label for="clusterScale">Cluster scale</label><input type="range" id="clusterScale" min="0.5" max="2" step="0.05" value="1"><output id="clusterScalev"></output></div>
       <div class="row"><label for="mtau">Speed</label><input type="range" id="mtau" min="1" max="12" step="0.5" value="7"><output id="mtauv"></output></div>
       <div class="row"><label for="mon">Threshold</label><input type="range" id="mon" min="0.2" max="0.8" step="0.05" value="0.5"><output id="monv"></output></div>
       <div class="row"><label for="meps">Pull</label><input type="range" id="meps" min="0.2" max="2" step="0.05" value="0.5"><output id="mepsv"></output></div>
@@ -255,7 +277,7 @@ body:not([data-kin=gs]) .kgs{display:none}
   </section>
   <section class="blk sec closed" data-sec="mbands">
     <h2 class="sec-h"><button class="sec-t" aria-expanded="false"><span>Audio bands</span><span class="car" aria-hidden="true">▾</span></button></h2>
-    <div class="sec-body"><div id="mMeters"></div></div>
+    <div class="sec-body"><div id="mMeters"></div><div id="clusterMap"></div></div>
   </section>
   <section class="blk sec closed" data-sec="dist">
     <h2 class="sec-h"><button class="sec-t" aria-expanded="false"><span>Distance and view</span><span class="car" aria-hidden="true">▾</span></button></h2>
@@ -369,7 +391,10 @@ body:not([data-kin=gs]) .kgs{display:none}
     <h3>Audio bands</h3>
     <dl>
       <dt>Only the strongest bands</dt><dd>Only the N loudest bands (after their gains) stir the flow; the rest fade out over 0.1 s. Lit meters are the bands in use.</dd>
-      <dt>Forcing gain per band</dt><dd>Scales how hard each band stirs its eddy size (sub = biggest eddies, air = smallest). Kicks' extra push on sub and bass is scaled by those two gains.</dd>
+      <dt>Vortex scale</dt><dd>Turn up for larger eddies. Set each band’s base wavenumber in Audio bands. The meters show the resulting k after scaling.</dd>
+      <dt>Forcing gain per band</dt><dd>Scales how hard each band stirs its eddy size. Kicks' extra push on sub and bass is scaled by those two gains.</dd>
+      <dt>Pattern persistence</dt><dd>Gray–Scott with music mapping. Eases the kill rate down when projected pattern coverage falls below 22%. This helps surviving filaments grow during breaks. It adds no extra seeds.</dd>
+      <dt>Turing crossing on bass returns</dt><dd>Brusselator with music mapping. Analyzes a loaded song locally. Before a strong bass return, B approaches the Turing threshold from below. At the return, B rises above it for a burst of pattern formation. The normal mapping then resumes.</dd>
       <dt>Fill limiter</dt><dd>Gray–Scott only. Only acts when the pattern covers more than 55% of the canvas: it nudges k up slightly until coverage drops. It also reseeds a canvas that has died out.</dd>
       <dt>Onsets drop new seeds</dt><dd>Note onsets drop small new spots of chemical (Barkley: excite a spot, which launches a ring; Ginzburg–Landau: a pair of phase defects).</dd>
       <dt>Image</dt><dd>Load an image or logo (Image… in the bar, or drop it on the page). Outside the image the reaction is moved to a setting where no pattern can live, so the pattern grows only inside it: kicks and the flow tear it apart and it grows back. <b>Strength</b> 1 = no pattern outside at all; Gray–Scott, Brusselator and Barkley go blank outside, Ginzburg–Landau turns to smooth phase waves. <b>Hold</b>: how much the image slows the flow that carries the chemicals inside it (1 = they stay put; the flow still drags at the edges and kicks still tear it). <b>Refill</b>: how fast the image re-seeds the parts of it the flow has emptied (seeds per second at each empty spot); 0 leaves the refilling to the reaction alone, which in Gray–Scott often means never. <b>Invert</b> swaps inside and outside. <b>Seed from image</b> fills the image with fresh pattern at once. The image is kept in this browser.</dd>
@@ -377,6 +402,10 @@ body:not([data-kin=gs]) .kgs{display:none}
     <h3>View</h3>
     <dl>
       <dt>Show</dt><dd>Chemicals, chemicals over the vorticity field, or vorticity alone.</dd>
+      <dt>Look</dt><dd>Try a complete surface, then adjust any control. Restore previous settings returns to the settings before you started browsing. Looks and surface settings are shared across modes. Original restores the default surface.</dd>
+      <dt>Color motion</dt><dd>Original follows each palette's default. Static freezes hue, Spectral drift shifts colors with brightness and loudness, and Cycle rotates hue every 24 seconds. Neutral grays stay gray.</dd>
+      <dt>Surface detail</dt><dd>Broad slopes blends in wider normals. Curvature highlights crests and darkens troughs. Occlusion shades enclosed valleys. These scale with Relief. Bloom spreads bright colors across the finished view, including overlays. Zero turns each effect off.</dd>
+      <dt>Material, Light, Relief</dt><dd>These affect chemicals, crowd density or sand. Try Liquid chrome with Orbit or Obsidian with Music + orbit. Music steers the light and raises relief on kicks. Set Relief to zero to flatten the surface.</dd>
       <dt>Colors</dt><dd>Colormap for the chemical. Shifting hues drifts with the music’s brightness and loudness; Viridis, Magma, Inferno, Plasma and Turbo are the standard scientific maps.</dd>
       <dt>Zoom</dt><dd>How many tiles of the periodic domain fit on screen.</dd>
       <dt>Flow tracers</dt><dd>Particles carried by the same flow as the chemicals (and by the wave push), drawn with fading trails, so you can see the streamlines and the mixing. Each one lives 2–6 s and then reappears somewhere random. <b>Tracers only</b> under Show hides the chemicals.</dd>
@@ -409,13 +438,14 @@ body:not([data-kin=gs]) .kgs{display:none}
     <h3>Aggregation</h3>
     <dl>
       <dt>Speed</dt><dd>Simulation time per second.</dd>
+      <dt>Cluster scale</dt><dd>Turn up for wider cluster spacing. In Audio bands, lower a band’s wavenumber for larger groups or raise it for finer groups.</dd>
       <dt>Threshold</dt><dd>Band level at which that band starts forming clusters.</dd>
       <dt>Pull</dt><dd>How strongly a loud band pulls the density together above the threshold.</dd>
       <dt>Kick pulse</dt><dd>Kicks speed the dynamics up 1.5×.</dd>
       <dt>Kick shockwaves</dt><dd>Each kick sends a ring out from a random point, as in the stirred mode. <b>Wave push</b> shoves the crowd along with the ring (screen/512 per second at a full-strength crest); the clusters regroup afterwards. Mass is conserved exactly. Ring damping follows the kick spacing and the pulse length settings of the stirred mode.</dd>
-      <dt>Only the strongest bands</dt><dd>Only the N loudest bands form clusters; the others stay just below threshold. Lit meters are the bands forming clusters.</dd>
+      <dt>Only the strongest bands</dt><dd>Only the N loudest bands after gain form clusters; the others stay just below threshold. Lit meters are the bands forming clusters.</dd>
       <dt>Peak cap</dt><dd>Extra crowding cost above the mean density, so clusters inside clusters can't pile up into spikes.</dd>
-      <dt>Show, Colors, Zoom</dt><dd>Density alone or with the potential; the colormap (Shifting hues follows the music, the rest are fixed); tiles on screen.</dd>
+      <dt>Show, Colors, Zoom</dt><dd>Density alone or with the potential; the colormap (motion follows the shared Color motion control); tiles on screen.</dd>
     </dl>
     </div>
     <h3>Lens</h3>
@@ -439,7 +469,15 @@ body:not([data-kin=gs]) .kgs{display:none}
 #bar .meta{flex:0 1 260px;overflow:hidden}
 #track{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:500}
 #time{color:var(--dim);font-size:12px;white-space:nowrap}
-#seek{flex:1}
+#timeline{flex:1;min-width:70px;position:relative;height:32px}
+#timeline #seek{position:absolute;inset:0;margin:0;height:100%}
+#wave{display:none;position:absolute;left:calc(var(--th-w)/2);width:calc(100% - var(--th-w));height:100%;pointer-events:none}
+#timeline.waves #wave{display:block}
+#timeline.waves #seek{opacity:0}
+#timeline.waves:focus-within{outline:1px solid var(--acc);outline-offset:2px}
+#waveToggle{flex:none;padding:6px;color:var(--dim)}
+#waveToggle svg{display:block}
+#waveToggle[aria-pressed=true]{color:var(--acc);border-color:var(--acc)}
 #dot{width:10px;height:10px;border-radius:50%;background:var(--amb);flex:none;transition:opacity .08s}
 #fps{color:var(--dim);font-size:11.5px;white-space:nowrap}
 #status{color:var(--amb);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#status:empty{display:none}
@@ -468,7 +506,20 @@ body.rec #recMask{outline-color:#e0453a}
   <button id="pickImg" title="Load an image (logo): the pattern grows inside it; in the Chladni plate the sand starts as it">Image…</button>
   <span class="recg"><button id="rec" aria-pressed="false" title="Record the picture and the audio (E)">● Rec</button><button id="recOpt" aria-label="Recording options" aria-haspopup="dialog" aria-expanded="false" title="Recording options">▾</button></span>
   <div class="meta"><div id="track">No song loaded</div><div id="time"></div><div id="status">Pick a song, play the demo, or drop an audio file anywhere.</div></div>
-  <input type="range" id="seek" min="0" max="1" step="0.0005" value="0" aria-label="Seek">
+  <button id="waveToggle" aria-label="Show waveform" title="Show waveform" aria-pressed="true">
+    <svg width="20" height="18" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 6v6M6 2v14M10 5v8M14 0v18M18 6v6"/></svg>
+  </button>
+  <div id="timeline">
+    <svg id="wave" aria-hidden="true">
+      <svg width="100%" height="100%" viewBox="0 0 1200 32" preserveAspectRatio="none">
+        <defs><path id="envelope"/></defs>
+        <use href="#envelope" fill="currentColor" fill-opacity=".4"/>
+        <use id="playedWave" href="#envelope" style="fill:var(--acc)"/>
+      </svg>
+      <rect id="cursorWave" width="2" height="100%" fill="white"/>
+    </svg>
+    <input type="range" id="seek" min="0" max="1" step="0.0005" value="0" aria-label="Seek">
+  </div>
   <span id="dot" title="Onset"></span><span id="fps"></span>
   <input type="file" id="file" accept="audio/*" hidden>
   <input type="file" id="imgFile" accept="image/*" hidden>

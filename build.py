@@ -16,9 +16,10 @@ mi = (root / 'src/midi.js').read_text(encoding=U).replace(
 # main.js is one block (its names stay off window); midiui.js, vj.js, rec.js and lens.js go inside it, before the closing brace
 main = (root / 'src/main.js').read_text(encoding=U).rstrip()
 assert main.endswith('}'), 'src/main.js should end with the closing brace of its block'
-main = main[:-1] + '\n' + '\n'.join((root / f'src/{n}.js').read_text(encoding=U) for n in ('midiui', 'vj', 'rec', 'lens')) + '}\n'
+main = main[:-1] + '\n' + '\n'.join((root / f'src/{n}.js').read_text(encoding=U) for n in ('midiui', 'vj', 'rec', 'lens', 'lab')) + '}\n'
 kk = (root / 'src/kick.js').read_text(encoding=U).replace(
     "if (typeof module !== 'undefined') module.exports = { KICK, kickBiquad, KickDetector, KICK_WORKLET };", "")
-t = t.replace('/*FLUID*/', fl + '\n' + mf + '\n' + ch + '\n' + rd + '\n' + mi + '\n' + kk).replace('/*MAIN*/', main)
+music = (root / 'src/music.js').read_text(encoding=U)
+t = t.replace('/*FLUID*/', fl + '\n' + mf + '\n' + ch + '\n' + rd + '\n' + mi + '\n' + kk + '\n' + music).replace('/*MAIN*/', main)
 (root / 'index.html').write_text(t, encoding=U, newline='\n')
 print(len(t), 'bytes -> index.html')
