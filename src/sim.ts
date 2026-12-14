@@ -8,7 +8,8 @@ import { CLA } from './chladni.ts';
 import { MusicLab, crossing, drive } from './music.ts';
 import { $, BAND_EDGES, NFL, NGS, NW, SHELLS, clamp, ema, lerp } from './config.ts';
 import { audio, feat, offline } from './audio.ts';
-import { IDLE_AMPS, WAVE, fluid, guard, hooks, prm, randomFor, sim, trial, velData } from './state.ts';
+import type { Target } from './kickmod.ts';
+import { IDLE_AMPS, spatialMaps, WAVE, fluid, guard, hooks, prm, randomFor, sim, trial, velData } from './state.ts';
 import { KP, P, canvas, chem, claField, clearWave, gl, renderReady, chemSide, imgS, imgSeed, measure, mfg, partAlloc, partDraw, parts, pass, plate, pourSand, rdParams, reseed, state, tracerStep, trailFade, velTex, wave, uploadVel, wgActive, wgSync } from './gpu.ts';
 import { fmtT, start } from './ui.ts';
 import { last } from './boot.ts';
@@ -22,7 +23,7 @@ export function addSplats(count, rmin, rmax, sign = 1) {
 // a random point of the grid (uv); with an image on, one inside it, so seeds land where pattern can live
 // (Gray–Scott's blank state is stable: a letter the flow has emptied only fills again from a seed)
 export function imgPick() {
-  const on = prm.img && imgS.has && imgS.mask && prm.imgK > 0;
+  const on = prm.img && imgS.has && imgS.mask && response('imgK',prm.imgK) > 0;
   for (let t = 0; t < (on ? 40 : 1); t++) {
     const x = randomFor('splats'), y = randomFor('splats');
     if (!on) return [x, y];
@@ -47,6 +48,19 @@ export function guardStep(dt) {
   guard.stir = 1;
   guard.acc += dt;
   if (empty && guard.acc > 0.25) { guard.acc = 0; addSplats(2, 5, 9, 1); }
+}
+
+// An active Studio route replaces only this destination's stock pulse.
+export function response(id: Target, base: number, fallback = base) {
+  if (trial) return fallback;
+  let result = hooks.preview || (hooks.custom && (audio.playing || offline.on))
+    ? hooks.modulate(id, base, fallback) : fallback;
+  if (hooks.motion) {
+    if (id==='rotate') result+=hooks.motion.rotate+hooks.motion.angle;
+    if (id==='twist' || id==='hue' || id==='geoRoll' || id==='geoTravel') result+=hooks.motion[id];
+  }
+  if (hooks.monitor === id) hooks.reading = { base, result };
+  return result;
 }
 
 // ---- kick pulse envelope: jumps to 1 on a kick, then decays with time constant sim.ptau ----
@@ -83,7 +97,7 @@ export function waveStep(dt, live, on, alphaMax, wspeed, K) {
   if (spacing > 0) sim.gam = Math.min(30, Math.max(sim.gam, 2 * Math.log(5) / spacing));
   if (on || sim.waveOn) {
     sim.waveOn = on;
-    const amp = ring ? WAVE.amp * ring : on && live && (!trial || prm.waves) && !trial?.merge ? WAVE.amp * feat.kickE * sim.pulse : 0;   // emission window = the kick pulse
+    const amp = ring ? WAVE.amp * ring : on && live && (!trial || prm.waves) && !trial?.merge ? WAVE.amp * feat.kickE * response('wave', 0, sim.pulse) : 0;   // emission window = the kick pulse
     const c0 = wspeed * NW;                        // cells/s (wspeed = screens per second)
     const cmax = c0 * Math.min(1.6, 1 + sim.alpha * WAVE.lam);           // eddies can speed waves up by this much
     const nw = Math.min(64, Math.max(1, Math.ceil(dt * cmax / 0.5)));
@@ -103,22 +117,24 @@ export function mfgStep(dt, live, kick) {
   kickPulse(kick, dt);
   sim.t += dt;
   if (!renderReady() || !mfg) return;
-  Object.assign(MFG.opt, { stretch: 1, angle: 0, lam2: prm.mcap ? prm.mlam2 : 0, topK: prm.mcomp ? prm.mtopk : 6 });
+  Object.assign(MFG.opt, { stretch: 1, angle: 0, lam2: prm.mcap ? response('mlam2',prm.mlam2) : 0, topK: prm.mcomp ? prm.mtopk : 6 });
   // Rank before saturation so boosted bands retain their relative order.
-  const levels = prm.gain.map((g, i) => g * (live ? feat.env : MFG_IDLE)[i]);
-  mfgDepths(levels, prm.meps, sim.mD, prm.mon, MFG.opt.topK);
-  const tau = drv('mtau') * (prm.mpulse ? lerp(1, 1.5, sim.pulse) : 1);
+  const levels = gains.map((g, i) => g * (live ? feat.env : MFG_IDLE)[i]);
+  mfgDepths(levels, response('meps',prm.meps), sim.mD, prm.mon, MFG.opt.topK);
+  const speed = drv('mtau');
+  const tau = response('aggregation', speed, speed * (prm.mpulse ? lerp(1, 1.5, sim.pulse) : 1));
   // kick shockwaves: the same wave field as the stirred mode (no flow carries it, nothing refracts it); the
   // ring pushes the crowd along ∇φ inside the conservative drift step (mass exact, see src/mfg.ts).
   // mwpush P is in screen/512 per real second at a full crest, as in the stirred mode: u = P·(2π/512)/τ in
   // sim units, and a full crest has |∇φ| ≈ √(e0/2)/c0 per wave cell
-  waveStep(dt, live, prm.mwaves, 0, prm.mwspeed, KP());
-  const uFull = prm.mwaves && prm.mwpush && tau > 0 ? prm.mwpush * (2 * Math.PI / 512) / tau : 0;
+  const speedWave = response('wspeed',prm.mwspeed), push = response('wpush',prm.mwpush);
+  waveStep(dt, live, prm.mwaves, 0, speedWave, KP());
+  const uFull = prm.mwaves && push && tau > 0 ? push * (2 * Math.PI / 512) / tau : 0;
   const waveSource = wgActive() ? true : wave.s[wave.cur].t;
-  mfg.setPush(uFull ? waveSource : null, uFull / (Math.sqrt(WAVE.e0 / 2) / (prm.mwspeed * NW) * NW / mfg.N), 3 * uFull, uFull);
+  mfg.setPush(uFull ? waveSource : null, uFull / (Math.sqrt(WAVE.e0 / 2) / (speedWave * NW) * NW / mfg.N), 3 * uFull, uFull);
   mfg.advance(tau * dt, sim.mD, dt);
   const hue = 0.52 + 0.35 * feat.brightSlow + 0.08 * feat.loudSlow;
-  mfg.draw(canvas, { zoom: prm.mzoom, hue, flash: surfaceFlash(), view: prm.mview, cm: sim.cm,
+  mfg.draw(canvas, { zoom: response('zoom',prm.mzoom), hue, flash: surfaceFlash(), view: prm.mview, cm: sim.cm,
     wave: prm.mwaves && prm.mwshow ? waveSource : null, e0: WAVE.e0 });
 }
 // Drive (0..1, default 0; the MIDI pitch fader in src/midiui.ts): pushes stir gain, flow speed and the
@@ -136,14 +152,15 @@ export const drv = (k) => lerp(prm[k], DRIVE_MAX[k], prm.drive);
 // decays with the flow's drag, so spinning can't pile up vorticity without bound.
 export const SWIRL = { wmax: 12, sigma: 0.6, tau: 0.15, pk0: 150, forget: 30 };
 export function jogSwirl(dt) {
-  const W = canvas.width, H = canvas.height, n = fluid.n, h = 2 * Math.PI / n;
+  const W = canvas.width, H = canvas.height, nx = fluid.nx ?? fluid.n, ny = fluid.ny ?? fluid.n;
   for (let j = 0; j < 2; j++) {
     const r = sim.jogV[j] = ema(sim.jogV[j], sim.swirl[j] / Math.max(dt, 1e-3), dt, 0.08); sim.swirl[j] = 0;
     sim.jogPk[j] = Math.max(Math.abs(r), SWIRL.pk0, sim.jogPk[j] * Math.exp(-dt / SWIRL.forget));
     if (Math.abs(r) < 0.02 * sim.jogPk[j]) continue;
-    const ux = ((j + 1) / 3 * W - 0.5 * W) / Math.min(W, H) / prm.zoom + 0.5;   // same map as the draw shader
+    const ux = ((j + 1) / 3 * W - 0.5 * W) / Math.min(W, H) / response('zoom',prm.zoom) + 0.5;   // same map as the draw shader
     const x0 = 2 * Math.PI * (ux - Math.floor(ux)), y0 = Math.PI;
-    const here = fluid.w[(Math.round(y0 / h) % n) * n + (Math.round(x0 / h) % n)] || 0;
+    const mx = fluid.map?.[0] ?? 1, my = fluid.map?.[1] ?? 1;   // chart → flow domain (a cover is larger)
+    const here = fluid.w[(Math.round(y0 * my * ny / (2 * Math.PI)) % ny) * nx + (Math.round(x0 * mx * nx / (2 * Math.PI)) % nx)] || 0;
     const target = -SWIRL.wmax * prm.swirl * clamp(r / sim.jogPk[j], -1, 1);
     fluid.addVortex(x0, y0, (target - here) * (1 - Math.exp(-dt / SWIRL.tau)), SWIRL.sigma);
   }
@@ -157,10 +174,10 @@ export const MODE_SUB = {
 export function surfaceFlash() { return prm.material === 8 ? 0 : feat.flash; }
 
 export function surfaceParams(hue) {
-  const phase = prm.motion === 2 ? hue - 0.52 : prm.motion === 3 ? sim.t / 24 : 0;
+  const phase = (prm.motion === 2 ? hue - 0.52 : prm.motion === 3 ? sim.t / 24 : 0) + response('hue', 0) / 360;
   const angle = prm.lighting === 1 ? sim.t * 0.32 : prm.lighting === 2 ? sim.t * 0.32 + feat.brightSlow * 1.6 : 0;
   return { uHue: prm.motion ? 0.52 : hue, uTint: [Math.cos(2*Math.PI*phase), Math.sin(2*Math.PI*phase)], uMaterial: prm.material,
-    uAngle: angle, uDetail: [prm.multiScale, prm.curvature, prm.occlusion], uRelief: prm.relief * (prm.lighting === 2 ? 1 + 0.65*sim.pulse : 1) };
+    uAngle: angle, uDetail: [response('multiScale',prm.multiScale), response('curvature',prm.curvature), response('occlusion',prm.occlusion)], uRelief: response('relief', prm.relief, prm.relief * (prm.lighting === 2 ? 1 + 0.65*sim.pulse : 1)) };
 }
 
 export function refreshBandLabels() {
@@ -175,11 +192,27 @@ export function refreshBandLabels() {
 }
 
 // A scale of 2 doubles the target wavelength. Integer shells keep the forcing on the FFT grid.
-export function retuneBands({id, mode, max}) {
-  const shells = SHELLS.map((_, i) => clamp(Math.round(prm[id + 'K' + i] / prm[id + 'Scale']), 1, max));
+export function retuneBands({id, mode, max}, modulated = false) {
+  const read = (key:string) => modulated ? response(key as Target,prm[key]) : prm[key];
+  const scale = read(id + 'Scale');
+  const shells = SHELLS.map((_, i) => clamp(Math.round(read(id + 'K' + i) / scale), 1, max));
+  const old = mode === 'gs' ? fluid.shells : MFG.shells;
+  if (shells.every((k,i) => k === old[i])) return;
   if (mode === 'gs') fluid.setShells(shells);
   else MFG.shells = shells;
   if (prm.mode === mode) refreshBandLabels();
+}
+
+// Resolve shared controls once per frame, before any gain ranking or plate sampling.
+// Restore the slider-defined shells on the first frame after custom playback stops.
+let gains:number[], bandsActive = false;
+export function geometryBand(i:number) {
+  return (audio.playing || offline.on) && !hooks.preview ? clamp((gains || prm.gain)[i]*feat.env[i],0,1) : 0;
+}
+function updateBands(active:boolean) {
+  gains = active ? prm.gain.map((g,i) => response(('g'+i) as Target,g)) : prm.gain;
+  if (active || bandsActive) for (const map of spatialMaps) retuneBands(map,active);
+  bandsActive = active;
 }
 
 export function setMode(m) {
@@ -215,7 +248,7 @@ export function chooseFK(live) {
 // of shells 0–1. Uploads the velocity to the GPU; returns the fluid time T advanced this frame.
 export function bandDrive(dt, live) {
   const raw = new Array(6);
-  for (let b = 0; b < 6; b++) raw[b] = prm.gain[b] * (live ? Math.pow(feat.env[b], 1.5) : IDLE_AMPS[b]);
+  for (let b = 0; b < 6; b++) raw[b] = gains[b] * (live ? Math.pow(feat.env[b], 1.5) : IDLE_AMPS[b]);
   const order = [0, 1, 2, 3, 4, 5].sort((i, j) => raw[j] * (sim.bGate[j] > 0.5 ? 1.15 : 1) - raw[i] * (sim.bGate[i] > 0.5 ? 1.15 : 1));
   for (let r = 0; r < 6; r++) { const b = order[r]; sim.bGate[b] = ema(sim.bGate[b], !prm.btop || r < prm.btopk ? 1 : 0, dt, 0.1); }
   return raw;
@@ -228,20 +261,20 @@ export function flowStep(dt, live, kick, raw = bandDrive(dt, live)) {
   sim.kickEnv = ema(sim.kickEnv, 0, dt, 0.18);
   const amps = new Array(6);
   for (let b = 0; b < 6; b++) amps[b] = sim.bGate[b] * raw[b];
-  amps[0] += prm.gain[0] * sim.kickEnv; amps[1] += 0.6 * prm.gain[1] * sim.kickEnv;
+  amps[0] += gains[0] * sim.kickEnv; amps[1] += 0.6 * gains[1] * sim.kickEnv;
   if (trial?.tension) {
     MusicLab.redistribute(amps,trial.tension);
     trial.forcing.push([trial.time,...amps]);
   }
   // flow pulse: stir gain and flow speed go from their idle values toward their kick values on each kick
-  const stirNow = prm.flowPulse ? lerp(drv('stir'), drv('stirHi'), sim.pulse) : drv('stir');
-  const flowNow = prm.flowPulse ? lerp(drv('flow'), drv('flowHi'), sim.pulse) : drv('flow');
+  const stirNow = response('stir', drv('stir'), prm.flowPulse ? lerp(drv('stir'), drv('stirHi'), sim.pulse) : drv('stir'));
+  const flowNow = response('flow', drv('flow'), prm.flowPulse ? lerp(drv('flow'), drv('flowHi'), sim.pulse) : drv('flow'));
   sim.stirNow = stirNow; sim.flowNow = flowNow;
   const T = dt * flowNow;
   jogSwirl(dt);
   if (T > 0) fluid.advance(T, amps, stirNow * guard.stir);
   fluid.synthesize();
-  if (wgActive() && fluid.n !== NFL) return T;
+  if (wgActive() && (fluid.n !== NFL || fluid.nx !== NFL || fluid.ny !== NFL)) return T;
   for (let i = 0; i < NFL * NFL; i++) { velData[4 * i] = fluid.u[i]; velData[4 * i + 1] = fluid.v[i]; velData[4 * i + 2] = fluid.w[i]; }
   if (renderReady() && !wgActive()) uploadVel(velData);
   return T;
@@ -261,10 +294,11 @@ export function claStep(dt, live, kick) {
   const resonanceGain = (f) => {
     let b = 0;
     while (b < 5 && f >= BAND_EDGES[b + 1]) b++;
-    return prm.gain[b] * (sim.bGate[b] < .001 ? 0 : sim.bGate[b]);
+    return gains[b] * (sim.bGate[b] < .001 ? 0 : sim.bGate[b]);
   };
-  plate.update(spec, feat.hz || 21.5, dt, prm.cN, prm.cgam, prm.cfs, resonanceGain);
-  const T = prm.cstir > 0 ? flowStep(dt, live, kick, raw) : 0;
+  plate.update(spec, feat.hz || 21.5, dt, prm.cN, response('cgam',prm.cgam), response('cfs',prm.cfs), resonanceGain);
+  const sandStir = response('cstir',prm.cstir);
+  const T = sandStir > 0 ? flowStep(dt, live, kick, raw) : 0;
   if (!renderReady()) return;
   claField();
   if (parts.kind !== 'sand' || parts.n !== prm.cgr) partAlloc(prm.cgr, 'sand');
@@ -272,16 +306,17 @@ export function claStep(dt, live, kick) {
   const lvl = live ? 0.4 + 0.6 * feat.loudMed : 0.6;
   if (live) sim.claRest = 0; else if (sim.claRest > 0) sim.claRest = Math.max(0, sim.claRest - dt);
   const rest = clamp(1 - (sim.claRest || 0), 0, 1);
-  const k0 = CLA.k0 * CLA.sRef / plate.sBar() * prm.ckap * lvl * rest;
-  const kap = k0 * (1 + prm.cknock * sim.pulse), chi = k0 * prm.cchi;
+  const k0 = CLA.k0 * CLA.sRef / plate.sBar() * response('ckap',prm.ckap) * lvl * rest;
+  const kap = k0 * response('sand', 1, 1 + prm.cknock * sim.pulse), chi = k0 * response('cchi',prm.cchi);
   const nsub = clamp(Math.ceil(2 * kap * (plate.A2max + CLA.eps) * dt / 0.004 ** 2), 1, 32);
   sim.claSub = nsub; sim.claLvl = lvl;
-  pass(P.sand, { uDt: dt, uKap: kap, uChi: chi, uEps: CLA.eps, uSeed: randomFor('sand') * 1e4, uStir: prm.cstir * T / Math.PI, uSub: nsub }, parts);
+  pass(P.sand, { uDt: dt, uKap: kap, uChi: chi, uEps: CLA.eps, uSeed: randomFor('sand') * 1e4, uStir: sandStir * T / Math.PI, uSub: nsub }, parts);
   sim.hue = 0.52 + 0.35 * feat.brightSlow + 0.08 * feat.loudSlow;
-  trailFade(dt, prm.ctrail);
-  partDraw({ zoom: prm.czoom, a: prm.csb, line: false, pt: 1 });
-  pass(P.clad, { uRes: [canvas.width, canvas.height], uZoom: prm.czoom, ...surfaceParams(sim.hue),
-    uFlatSand: !prm.material && !prm.lighting && prm.relief === 1 && !prm.multiScale && !prm.curvature && !prm.occlusion,
+  const zoom = response('zoom',prm.czoom), surface = surfaceParams(sim.hue);
+  trailFade(dt, response('ctrail',prm.ctrail));
+  partDraw({ zoom, a: response('csb',prm.csb), line: false, pt: 1 });
+  pass(P.clad, { uRes: [canvas.width, canvas.height], uZoom: zoom, ...surface,
+    uFlatSand: !prm.material && !prm.lighting && surface.uRelief === 1 && !surface.uDetail.some(Boolean),
     uFlash: surfaceFlash(), uVib: prm.cvib ? 1 : 0, uCm: sim.cm.a, uCmN: sim.cm.n }, chem, true);
 }
 
@@ -314,13 +349,19 @@ export function step(dt) {
   feat.update(dt, live);
   if (trial) trial.tick(trial.time);
   // a kick from the music, or one triggered by hand (MIDI pad, src/midiui.ts; strength sim.padKick)
-  const kick = live && feat.kick ? feat.kick : sim.padKick; sim.padKick = 0;
+  updateBands(!!(!trial && live && hooks.custom && !hooks.preview));
+  const isolated = !trial && (hooks.preview || (live && hooks.custom && hooks.only));
+  const kick = isolated ? 0 : live && feat.kick ? feat.kick : sim.padKick;
+  sim.padKick = 0;
+  if (isolated) { sim.pulse = 0; sim.kickEnv = 0; }
   if (prm.mode === 'mfg') return mfgStep(dt, live, kick);
   if (prm.mode === 'cla') return claStep(dt, live, kick);
 
   // ---- choose (p, q) = (F, k) for Gray–Scott ----
   const M = RD[prm.kin], K = KP();
   let [F, k] = chooseFK(live);
+  F = response((prm.kin+'P') as Target,F);
+  k = response((prm.kin+'Q') as Target,k);
   const sustain = live && prm.audioFK && prm.kin==='gs' && (prm.persist || trial?.persist);
   if (sustain) {
     // Intervene before the last filaments die. Relax toward the normal map as coverage returns.
@@ -353,9 +394,10 @@ export function step(dt) {
   const disp = T * chemSide() / (2 * Math.PI);    // grid cells per unit fluid velocity this frame
   // wave push uses last frame's wave (the waves step after this); Lm in the shader caps it at 3 full crests
   const wavesOn = prm.waves || !!trial?.propagate;
-  const pushK = wavesOn && prm.wpush ? prm.wpush * dt * prm.wspeed * NW / Math.sqrt(WAVE.e0 / 2) : 0;
-  const hold = prm.img && imgS.has ? prm.imgH : 0;
-  if (disp > 0 || pushK) pass(P.adv, { uDisp: disp, uPush: [pushK * scale, 3 * prm.wpush * dt * scale], uHold: hold, uInv: prm.imgInv ? 1 : 0 });
+  const speedWave = response('wspeed',prm.wspeed), push = response('wpush',prm.wpush);
+  const pushK = wavesOn && push ? push * dt * speedWave * NW / Math.sqrt(WAVE.e0 / 2) : 0;
+  const hold = prm.img && imgS.has ? response('imgH',prm.imgH) : 0;
+  if (disp > 0 || pushK) pass(P.adv, { uDisp: disp, uPush: [pushK * scale, 3 * push * dt * scale], uHold: hold, uInv: prm.imgInv ? 1 : 0 });
   if (sim.splats.length) {
     const flat = new Float32Array(32); sim.splats.forEach((s, i) => { flat.set(s, 4 * i); flat[4 * i + 2] *= scale; });
     const ss = M.ss(F, k);
@@ -363,15 +405,16 @@ export function step(dt) {
     sim.splats = [];
   }
   // the image re-ignites its empty sites at prm.imgR per second
-  if (prm.img && imgS.has && prm.imgR > 0) imgSeed(1 - Math.exp(-prm.imgR * dt), false);
-  waveStep(dt, live, wavesOn, prm.alphaMax, prm.wspeed, K);
+  const refill = response('imgR',prm.imgR);
+  if (prm.img && imgS.has && refill > 0) imgSeed(1 - Math.exp(-refill * dt), false);
+  waveStep(dt, live, wavesOn, response('alphaMax',prm.alphaMax), speedWave, K);
   if (disp > 0 && wavesOn) pass(P.adv, { uDisp: T * NW / (2 * Math.PI), uPush: [0, 0], uHold: 0 }, wave);   // carried by the flow
 
   // ---- reaction clock: idle rate, pulsed toward the kick rate on each kick (decay follows the kick) ----
   // full-size steps unless shockwaves need per-pixel speed-ups (then run at the kick rate and scale steps down)
-  const normalRate = prm.pulse ? lerp(drv('rLo'), drv('rHi'), sim.pulse) : drv('rLo');
+  const normalRate = response('reaction', drv('rLo'), prm.pulse ? lerp(drv('rLo'), drv('rHi'), sim.pulse) : drv('rLo'));
   const rNow = crossing ? lerp(normalRate,crossing.rate,crossing.weight) : normalRate;
-  const wBeta = wavesOn ? prm.beta : 0;
+  const wBeta = wavesOn ? response('beta',prm.beta) : 0;
   const rRun = rNow + Math.max(0, wBeta);
   sim.sg = rRun > 0 ? rNow / rRun : 1;   // kick reaction may be below idle, even 0 (kicks freeze the reaction)
   // wave → reaction (prm.beta, steps/s at a full-strength crest) enters the shader as a fraction of rRun:
@@ -381,13 +424,15 @@ export function step(dt) {
   sim.rdAcc += rRun * M.spd * dt;            // M.spd: steps per "reaction step" of the sliders (Gray–Scott 1)
   const nrd = Math.min(64, Math.floor(sim.rdAcc)); sim.rdAcc -= nrd; if (sim.rdAcc > 4) sim.rdAcc = 0;
   const ws = 1 / (1.5 * (fluid.wrms || 1) + 1e-3), ssv = M.ss(F, k);
-  const imgK = prm.img && imgS.has ? prm.imgK : 0;
-  if (nrd) { const rp = rdParams(M, F, k, prm.kapM[prm.kin]*(1-(crossing?.weight || 0)), ws, sim.sg, wFrac, ssv, imgK); for (let i = 0; i < nrd; i++) pass(K.rd, rp); }
+  const imgK = prm.img && imgS.has ? response('imgK',prm.imgK) : 0;
+  const swing = response((prm.kin+'Swing') as Target,prm.kapM[prm.kin]) * (1-(crossing?.weight || 0));
+  if (nrd) { const rp = rdParams(M, F, k, swing, ws, sim.sg, wFrac, ssv, imgK); for (let i = 0; i < nrd; i++) pass(K.rd, rp); }
   // wave → fill (prm.wfill, 1/s at a full-strength crest; < 0 erases, > 0 fills)
   // ripple mode: φ_ref = crest amplitude of a full-strength (e = e0) wave at the source frequency Ω = 2π f_K/8,
   // since a travelling wave has e ≈ 2Ω²φ² at its crests
   const phiRef = Math.sqrt(WAVE.e0 / 2) / (2 * Math.PI * Math.max(20, feat.kickPitch) / 8);
-  if (wavesOn && prm.wfill) pass(K.wfill, { uMu: prm.wfill, uDt: dt, uE0: WAVE.e0, uRip: prm.wrip ? 1 / phiRef : 0,
+  const fill = response('wfill',prm.wfill);
+  if (wavesOn && fill) pass(K.wfill, { uMu: fill, uDt: dt, uE0: WAVE.e0, uRip: prm.wrip ? 1 / phiRef : 0,
     uSS: [ssv[0], ssv[1]], uLo: [M.lo[0], M.lo[1]], uHi: [M.hi[0], M.hi[1]] });
 
   if (++sim.frame % 8 === 0) {
@@ -402,8 +447,9 @@ export function step(dt) {
 
   const hue = sim.hue = 0.52 + 0.35 * feat.brightSlow + 0.08 * feat.loudSlow;
   const trk = prm.trk || prm.view === 3;
-  if (trk) tracerStep(dt, T);
-  pass(K.draw, { uRes: [canvas.width, canvas.height], uZoom: prm.zoom, uTrOn: trk ? 1 : 0, uFocus: trial?.focus || 0,
+  const zoom = response('zoom',prm.zoom);
+  if (trk) tracerStep(dt, T, {zoom, wavePush:pushK, push, trailTime:response('trTau',prm.trTau), brightness:response('trA',prm.trA)});
+  pass(K.draw, { uRes: [canvas.width, canvas.height], uZoom: zoom, uTrOn: trk ? 1 : 0, uFocus: trial?.focus || 0,
     ...surfaceParams(hue), uFlash: prm.view < 2 ? surfaceFlash() : feat.flash, uView: prm.view,
     uWaveVis: prm.waves && prm.showWaves ? 1 : 0, uE0: WAVE.e0, uCm: sim.cm.a, uCmN: sim.cm.n }, chem, true);
 }

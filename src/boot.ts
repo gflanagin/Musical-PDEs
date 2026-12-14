@@ -141,7 +141,7 @@ async function gpuPixels(st, kin, dp, w, h) {
 // floats as the WebGL velocity texture holds it, a synthetic wave field): max |Δ| and its ratio to the field's max
 async function wgCompare(kin = prm.kin) {
   if (!wgx.on) return 'WebGPU backend is off: open the page with ?gpu=webgpu';
-  if (wgx.st.ngs !== NGS || wgx.gf.n !== NFL) return 'Select 512 chemistry and 64 flow for WebGL parity checks';
+  if (wgx.st.ngs !== NGS || wgx.st.rows !== NGS || wgx.gf.n !== NFL || wgx.gf.nx !== NFL || wgx.gf.ny !== NFL || wgx.gf.metric) return 'Select square 512 chemistry and 64 flow for WebGL parity checks';
   const M = RD[kin], K = KP(kin), [p, q] = prm.man[kin], ss = M.ss(p, q), { st, vb } = testGPU();
   const chemIn = await wgx.st.readChem(), velIn = Float32Array.from(await st.read(wgx.gf.buf.vel), f16);
   wgx.dev.queue.writeBuffer(vb, 0, velIn);

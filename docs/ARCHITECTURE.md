@@ -12,7 +12,8 @@ src/main.ts        bundle entry (loads everything below)
 Self-contained modules (no DOM or app state; the Node tests import them directly):
 src/fluid.ts       FFT, FFT2D, SpectralFluid: 2D vorticity Navier–Stokes with audio-band shell forcing
 src/fluidgpu.ts    GpuFluid: the same solver as WebGPU compute shaders in float32, with the substep control
-                   on the GPU (used by the WebGPU backend)
+                   on the GPU (used by the WebGPU backend), on a square, a periodic rectangle, the double
+                   cover of a Möbius or Klein chart, or a (sheared) conformal chart of a curved surface
 src/stirgpu.ts     WebGPU frame encoder, stirred passes, plate field, grains, tracers, shared surface and lens
                    rendering. FluidLink adapts GpuFluid to the SpectralFluid interface.
 src/aggregationgpu.ts  WebGPU finite-volume drift, workgroup FFT, implicit solve and density reduction
@@ -27,6 +28,13 @@ src/midi.ts        MIDI logic with no DOM: parsing, control classification, mapp
                    the deck performance engine (MidiPerform)
 src/desktop.ts     the only place the page and the desktop app differ: saving a file (download or Save
                    dialog) and window full screen
+src/domain.ts      surface charts: arc-length maps, automatic aspects, chemistry grid sizes, repeats, and
+                   the flow domain matched to a chart (flowDomain)
+src/metric.ts      corner tensors J g⁻¹ and J of the base surfaces for Laplace–Beltrami diffusion, and the
+                   surface metric (E, F, G) in chart coordinates (chartMetric)
+src/conformal.ts   ConformalChart: conformal coordinates of a chart (two harmonic functions, Q1 elements,
+                   FFT-preconditioned CG), the static fields of the surface flow and the chart resampling table
+src/geometry.ts    WGSL of the 3D surfaces (parametrizations, mesh strips)
 src/leaf.ts        loads the modules above and puts their exports on the global scope (console, tests)
 
 The app, in load order:
@@ -44,6 +52,16 @@ src/vj.ts          VJ overlay and pop-out window
 src/rec.ts         video recording (live take): canvas crop + audio tap → MediaRecorder
 src/lens.ts        view lens: mirrors, kaleidoscope, rotate/spin, twist, bulge as a last screen pass
 src/lab.ts         hidden Stirred comparison harness, timed recording and offline frame capture
+src/kickcapture.ts Band-filtered waveform, centered RMS and simplified capture points
+src/kickcaptureui.ts Reference audio selection, decoding, overlays and capture controls
+src/kickmotion.ts  Cumulative motion and integrated angular speed at a given song time
+src/bands.ts       Shared frequency ranges, shell defaults and wavenumber limits
+src/kicktargets.ts Grouped kick targets, bounds, defaults and mode hints
+src/kickmod.ts     Song-time trigger lookup, bank validation and envelope math
+src/kickeditor.ts  Parameter routes and interactive envelope graph
+src/kicksections.ts Section timeline, scope selection and local envelope editing
+src/kickpresets.ts  Built-in multi-parameter kick presets
+src/kickbank.ts    Type management, kick selection and assignment
 src/studio.ts      Studio: per-song automation lanes and the editable kick track
 
 build.py           bundles src/main.ts with esbuild into index.html
@@ -105,7 +123,27 @@ when a new field has replaced the one measured.
    The CPU encodes only the substeps the last read-back u_max calls for, plus a margin. When more would be
    needed, the fluid runs slower than real time for that frame ("time dilation") instead of going
    unstable. The panel shows the resulting speed (`speed` on the solver) when it falls below 97%.
+   On WebGPU in Stirred mode, a non-square chemistry chart gets a flow of the same proportions
+   (`flowDomain` in `domain.ts`, `syncFlow` in `gpu.ts`): a periodic rectangle of area (2π)², so chemistry
+   cells stay square in flow units, on an NX × NY grid of powers of two near the flow grid's cell density.
+   A matched Möbius or Klein chart is the first half (Klein) or quarter (Möbius) of a periodic double cover.
+   After each substep a spectral projection keeps the vorticity odd under the cover's glide reflection
+   (and, for the strip, under the reflection that makes its edges free-slip walls), so the cover holds
+   exactly the flows of the surface. Forcing and jog vortices are scaled to make up for the projection.
+   With **Surface flow** (on by default where surface diffusion is available) the flow is solved on the
+   curved surface itself: `ConformalChart` (`conformal.ts`, built on the CPU once per surface and cached in
+   `gpu.ts`) finds conformal coordinates of the chart or its cover, in which the metric is e^{2φ}(dX² + dY²)
+   on a periodic lattice, sheared on the knots. The solver's prognostic variable becomes the vorticity
+   density q = e^{2φ}ω, so the Poisson solve stays diagonal; the conformal factor, the curvature and their
+   gradients enter pointwise as static fields (`rowsInvM`, `colsMidM`). A final pass (`chart`) resamples the
+   flow onto a grid of the chemistry chart's cover with Catmull-Rom weights and the chart Jacobian, so the
+   passes that read the flow see chart velocities on the rectangle's own layout.
+   Changing the chart rebuilds the solver from rest. Other modes and WebGL2 use the square.
 4. **Upload.** WebGL2 receives a 64² velocity and vorticity texture. WebGPU reads the GPU fluid buffer directly.
+   Every WebGPU pass that reads the flow shares one sampler (`FLOW` in `stirgpu.ts`) whose grid size, the
+   chart's share of the flow domain and the displacement scale are pipeline constants. On a twisted chart
+   the vorticity's effect on the kinetics fades out over the last six cells before the seam, where its sign
+   flips.
 5. **Transport (GPU, chemistry grid).** Semi-Lagrangian advection of the chemicals with an RK2 backtrace and
    Catmull–Rom interpolation clamped to the local 2×2 min/max. Bilinear interpolation would add
    numerical diffusion about as large as the chemicals' own and wash out the patterns.
@@ -116,6 +154,18 @@ when a new field has replaced the one measured.
    number of steps, capped at 64. A local reaction clock lets the waves speed the reaction up or
    slow it down. The kill rate (or the model's equivalent) varies with the local vorticity, so the
    pattern takes the shape of the eddies.
+   With surface diffusion enabled, `metric.ts` evaluates the base immersion in cell
+   coordinates, including the arc-length map, and normalizes the area scale to grid units.
+   Each corner stores the three components of the symmetric tensor J g⁻¹ and the
+   area density J. The WebGPU reaction kernel combines four corners per cell into
+   symmetric edge fluxes and signed diagonal fluxes, divided by the cell's mean J.
+   Pure diffusion with a uniform clock conserves area-weighted mass. Source terms,
+   spatially varying reaction clocks and clipping can change it.
+
+   The absolute stencil weight bound relative to the flat stencil sets the number of
+   Euler substeps. Both diffusion and reaction advance by the reciprocal time fraction.
+   Where more than six substeps would be needed, the corner conductances are reduced
+   together. This keeps reciprocal fluxes intact. Shockwave grids stay square; the flow follows step 3.
 8. **Measure.** Pattern coverage is measured every 8 frames; it feeds the optional fill
    limiter and reseeds a dead canvas. NaN guards in the shaders and a reseed on non-finite means
    keep the simulation running.
@@ -159,8 +209,25 @@ when **Stir the sand** is on.
   evaluated every 128 samples in an AudioWorklet. A kick is a fast rise in the low band that the rest
   of the spectrum doesn't share. The median latency is about 28 ms. Without AudioWorklet support, an
   FFT-based detector in `src/audio.ts` is used instead.
-- **Studio** (`src/studio.ts`): when a song loads and Studio is open, a worker runs the same detector over
-  the whole file (fed 10 s mono chunks) and keeps a peak envelope for the waveform. Two hooks in
+- **Kick modulation** uses Studio JSON v6. Edited hits store onset, rise, optional zero-based
+  type slot and optional per-hit routes. The bank stores sorted, nonoverlapping sections with
+  half-open onset intervals, intensity and sparse routes by type. Per-hit routes override section
+  routes, which override type routes independently for each parameter. Legacy pairs use slot zero. The latest kick at song time minus 28 ms determines which
+  routes apply. The simulation and lens use the same per-step response after lane automation. Missing
+  routes fall back to the built-in effects. Color shift adds to the surface tint angle.
+  Accumulating routes and Spin use a cached timeline with prefix sums for completed envelopes and
+  direct evaluation of the most recent five seconds. Spin integrates the exponential segments
+  analytically. Captured shapes use the normal route point format. Reference audio stays in memory.
+- **Studio** (`src/studio.ts`): when a song loads and Studio is open, two workers get the whole file in
+  10 s mono chunks. One runs the same kick detector and keeps a peak envelope for the waveform; the other
+  computes, every 20 ms, the band levels, loudness, brightness and spectral flux that `feat.update` computes
+  live (same 2048-point Blackman spectrum; two real frames per complex FFT). A music lane maps a feature
+  through zero-phase smoothing and the song's 5th–95th percentiles to [Low, High] and adds its points as an
+  offset. The beat grid is estimated from the kick track (autocorrelation with a prior around 128 BPM, a
+  phase-coherence search, then a least-squares fit of kicks near a beat).
+  Recording listens to `input` events from the panel sliders (capture phase); the lanes' own writes are
+  flagged and ignored. A touch ends 0.5 s after the last move with no pointer held, on a stop or on a seek
+  (song time moving unlike the clock), and replaces the lane between its first and last sample. Two hooks in
   `state.ts` connect it to the frame: `hooks.kicks()` (called from `feat.update`) returns the track's kicks
   between the last and the current song time, and replaces the live detector while **Use these kicks** is on;
   `hooks.step(dt)` (called at the start of `step`) writes each lane's value at the song time into its slider
@@ -224,7 +291,8 @@ Everything is stored in `localStorage`:
 | `stp.img.v1`   | the loaded image's mask (grayscale PNG), its name and Invert |
 | `stp.grid.v1`, `stp.flowGrid.v1` | chemistry and flow grid choices (outside presets) |
 | `stp.smoothView.v1` | "Smooth fine grids" |
-| `stp.studio.v1` | Studio lanes, edited kicks and "Use these kicks", per song (name and length) |
+| `stp.studio.v1` | Studio lanes (with music sources), kick bank, edited kicks with optional slot numbers, "Use these kicks" and a hand-set grid, per song (name and length) |
+| `stp.studioSnap.v1` | Studio's Snap setting |
 
 The defaults live in `P0` in `src/state.ts`. They must match the `value` / `checked` attributes in the
 template. `ui.init` also reads the checkboxes back into `prm`, because browsers can restore form

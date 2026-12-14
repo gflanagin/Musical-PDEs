@@ -13,6 +13,9 @@
 // buffers are laid out as readPixels returns a texture (row-major from row 0).
 // ---------------------------------------------------------------------------
 import { RD } from './rd.ts';
+import { surfaceShader, strips, segments } from './geometry.ts';
+import { uniformPath } from './domain.ts';
+import { surfaceMetric, type MetricSettings } from './metric.ts';
 
 // ---- uniform structs: one spec gives the WGSL struct and the packer ----
 // types: f, i, u, v2, v3, v4, a4:N (array<vec4f, N> from flat vec4 data), a3:N (array<vec4f, N> from flat vec3 data)
@@ -52,73 +55,137 @@ const SPEC = {
   claf: layout([['uM','a4:128'], ['uN','i']]),
   sseed: layout([['uSeed','f'], ['uImgOn','f'], ['uInv','f']]),
   sand: layout([['uDt','f'], ['uKap','f'], ['uChi','f'], ['uEps','f'], ['uSeed','f'], ['uStir','f'], ['uSub','i']]),
-  lens: layout([['uRes','v2'], ['uBloom','f'], ['uMir','i'], ['uN','f'], ['uRot','f'], ['uTw','f'], ['uExp','f']]),
+  lens: layout([['uRes','v2'], ['uBloom','f'], ['uMir','i'], ['uN','f'], ['uRot','f'], ['uTw','f'], ['uExp','f'], ['uSpan','v2']]),
+  surface: layout([['res','v2'], ['shape','i'], ['exterior','i'], ['phase','f'], ['fov','f'], ['roll','f'],
+    ['bend','f'], ['tiles','f'], ['tilt','f'], ['distance','f'], ['lobes','f'], ['depth','f'], ['twists','f'],
+    ['displace','f'], ['wind','v2'], ['radius','f'], ['copies','f'], ['clipScale','v2'], ['softness','f'], ['boundary','i'], ['across','f']]),
   trk: layout([['uH','f'], ['uDt','f'], ['uSeed','f'], ['uNG','f'], ['uPush','v2'], ['uSub','i']]),
   pt: layout([['uRes','v2'], ['uT0','v2'], ['uZoom','f'], ['uWs','f'], ['uUs','f'], ['uA','f'], ['uHue','f'],
-    ['uPer','f'], ['uTN','u'], ['uCol','i'], ['uLine','u'], ['uCm','a3:16'], ['uCmN','i']]),
+    ['uPer','f'], ['uTN','u'], ['uCol','i'], ['uLine','u'], ['uCm','a3:16'], ['uCmN','i'], ['uPeriod','f'], ['uBC','i'], ['uStretch','v2']]),
   iseed: layout([['uInv','f'], ['uP','f'], ['uAll','f'], ['uFrame','u']]),
   adv: layout([['uDisp', 'f'], ['uHold', 'f'], ['uInv', 'f'], ['uPush', 'v2']]),
   rd: layout([['uP', 'f'], ['uQ', 'f'], ['uKap', 'f'], ['uWs', 'f'], ['uSg', 'f'], ['uBeta', 'f'], ['uE0', 'f'], ['uImgK', 'f'],
-    ['uQoff', 'f'], ['uInv', 'f'], ['uSteps', 'u'], ['uSS', 'v2'], ['uLo', 'v2'], ['uHi', 'v2']]),
+    ['uQoff', 'f'], ['uInv', 'f'], ['uSteps', 'u'], ['uSS', 'v2'], ['uLo', 'v2'], ['uHi', 'v2'], ['uFraction','f']]),
   splat: layout([['uS', 'a4:8'], ['uCount', 'i'], ['uSS', 'v2']]),
   wave: layout([['uDt', 'f'], ['uC0', 'f'], ['uGam', 'f'], ['uM2', 'f'], ['uAlpha', 'f'], ['uLam', 'f'], ['uWs', 'f'], ['uSrc', 'v4']]),
   wfill: layout([['uMu', 'f'], ['uDt', 'f'], ['uE0', 'f'], ['uRip', 'f'], ['uSS', 'v2'], ['uLo', 'v2'], ['uHi', 'v2']]),
   red: layout([['uPad', 'f']]),
   draw: layout([['uRes', 'v2'], ['uZoom', 'f'], ['uTrOn', 'f'], ['uFocus', 'f'], ['uHue', 'f'], ['uTint', 'v2'], ['uMaterial', 'i'],
     ['uAngle', 'f'], ['uDetail', 'v3'], ['uRelief', 'f'], ['uFlash', 'f'], ['uView', 'i'], ['uWaveVis', 'f'], ['uE0', 'f'],
-    ['uCm', 'a3:16'], ['uCmN', 'i'], ['uVib','f'], ['uFlatSand','i'], ['uMref','f'], ['uCell','f']]),
+    ['uCm', 'a3:16'], ['uCmN', 'i'], ['uVib','f'], ['uFlatSand','i'], ['uMref','f'], ['uCell','f'], ['uPeriod','f'], ['uGeometry','i']]),
 };
 const UBIND = 2304;           // uniform binding size (≥ every struct above)
 
 // ---- shared WGSL ----
 // T: the field's element type (vec2f chemistry, vec4f waves); X: the aux field's (the other one)
-export const HEADER = (T, X) => `
+// Cell centres, including negative indices and corners. Crossing a vertical
+// seam reflects y. A Möbius edge uses even extension (zero normal flux).
+const chart = (bc: number) => `
+const BC = ${bc};
+// Cell-centred rectangular chart. Quotient parity counts edge crossings,
+// including negative indices and backtraces crossing more than one tile.
+fn chartCell(q: vec2i, size: vec2i) -> vec2i {
+  if (size.x==size.y && (size.x & (size.x-1))==0) { return wrap(q,size.x); }
+  if (all(q>=vec2i(0)) && all(q<size)) { return q; }
+  var w = ((q%size)+size)%size;
+  if (BC!=0) {
+    let turns = (q-w)/size;
+    if (((turns.x & 1)!=0) != (BC==4 && (turns.y & 1)!=0)) { w.y = size.y-1-w.y; }
+  }
+  return w;
+}
+fn wrap(q: vec2i, n: i32) -> vec2i {
+  var w = q & vec2i(n-1);
+  if (BC!=0) {
+    if (((q.x & n)!=0) != (BC==4 && (q.y & n)!=0)) { w.y = n-1-w.y; }
+  }
+  return w;
+}
+fn fold(x: vec2f) -> vec2f {
+  var y = fract(x);
+  if (BC!=0 && ((fract(x.x*0.5)>=0.5) != (BC==4 && fract(x.y*0.5)>=0.5))) { y.y = 1.0-y.y; }
+  return y;
+}
+fn delta(x: vec2f, center: vec2f, extent: vec2f) -> vec2f {
+  var d = fract(x-center+0.5)-0.5;
+  if (BC!=0) {
+    let dx = x.x-center.x;
+    d = vec2f(dx,x.y-center.y);
+    var other = vec2f(dx-select(-1.0,1.0,dx>=0.0),x.y+center.y-1.0);
+    if (BC==5) { d.y = fract(d.y+0.5)-0.5; other.y = fract(other.y+0.5)-0.5; }
+    if (dot(other*extent,other*extent)<dot(d*extent,d*extent)) { d = other; }
+  }
+  return d;
+}`;
+// Velocity sampling, shared by every pass that reads the flow. The square flow (FCOV = 0) wraps as the chart does,
+// mirroring v across a reversed seam. A rectangle or double cover matched to the chart (FCOV = 1) is plainly
+// periodic: the chart is its first FX × FY share, so a point past a seam reads the cover's image of it.
+const FLOW = `
+override NVX: i32 = 64; override NVY: i32 = 64;   // velocity grid
+override FX: f32 = 1.0; override FY: f32 = 1.0;    // the chart's share of the flow domain
+override VSX: f32 = 1.0; override VSY: f32 = 1.0;  // chart length per flow length, relative to the square chart
+override FCOV: i32 = 0;
+fn velAt(q: vec2i) -> vec4f {
+  if (FCOV!=0) { return vel[(q.y & (NVY-1))*NVX + (q.x & (NVX-1))]; }
+  let w = wrap(q,NVX); var v = vel[w.y*NVX+w.x];
+  if (BC!=0) {
+    if (w.y!=(q.y & (NVX-1))) { v.y = -v.y; }
+    if (BC==4) { v.y *= smoothstep(0.0,2.0,f32(min(w.y,NVX-1-w.y))); }
+  }
+  return v;
+}
+// bilinear at chart uv, velocity nodes at k/NV (texture(uVel, uv + ½/NV) with LINEAR and REPEAT in WebGL)
+fn velC(uv: vec2f) -> vec4f { let t = uv*vec2f(FX*f32(NVX), FY*f32(NVY)); let fl = floor(t); let f = t - fl; let i = vec2i(fl);
+  return mix(mix(velAt(i), velAt(i + vec2i(1, 0)), f.x), mix(velAt(i + vec2i(0, 1)), velAt(i + vec2i(1, 1)), f.x), f.y); }`;
+export const HEADER = (T, X, bc = 0) => `
 alias T = ${T};
-override NS: i32 = 512;   // this field's side
-override NA: i32 = 256;   // aux field's side
-override NV: i32 = 64;    // velocity side
+override NS: i32 = 512; override NY: i32 = 512;
+override NA: i32 = 256; override AY: i32 = 256;
 override NI: i32 = 512;   // image side
 @group(0) @binding(1) var<storage, read> src: array<${T}>;
 @group(0) @binding(2) var<storage, read_write> dst: array<${T}>;
 @group(0) @binding(3) var<storage, read> vel: array<vec4f>;
 @group(0) @binding(4) var<storage, read> aux: array<${X}>;
 @group(0) @binding(5) var<storage, read> img: array<f32>;
-fn wrap(q: vec2i, n: i32) -> vec2i { return q & vec2i(n - 1); }   // periodic; every side is a power of two
-fn fc(q: vec2i) -> T { let w = wrap(q, NS); return src[w.y*NS + w.x]; }
+${chart(bc)}
+fn fc(q: vec2i) -> T { let w = chartCell(q, vec2i(NS,NY)); return src[w.y*NS + w.x]; }
 fn ax(q: vec2i) -> ${X} { let w = wrap(q, NA); return aux[w.y*NA + w.x]; }
 fn badf(x: f32) -> bool { return (bitcast<u32>(x) & 0x7f800000u) == 0x7f800000u; }   // inf or NaN
 fn bad2(v: vec2f) -> bool { return badf(v.x) || badf(v.y); }
-fn velAt(q: vec2i) -> vec4f { let w = wrap(q, NV); return vel[w.y*NV + w.x]; }
-// texture(uVel, uv) with LINEAR filtering and REPEAT wrapping
-fn velUV(uv: vec2f) -> vec4f { let t = uv*f32(NV) - 0.5; let fl = floor(t); let f = t - fl; let i = vec2i(fl);
-  return mix(mix(velAt(i), velAt(i + vec2i(1, 0)), f.x), mix(velAt(i + vec2i(0, 1)), velAt(i + vec2i(1, 1)), f.x), f.y); }
+${FLOW}
+// vorticity for the kinetics. It is a pseudoscalar: on a twisted cover its sign flips across the chart seam, so
+// fade its effect out over the last few cells before the seam.
+fn omegaC(uv: vec2f) -> f32 {
+  var w = velC(uv).z;
+  if (FCOV!=0 && BC!=0) { let x = fract(uv.x); w *= smoothstep(0.0, 6.0, min(x, 1.0-x)*f32(NS)); }
+  return w;
+}
 fn imgAt(q: vec2i) -> f32 { let w = wrap(q, NI); return img[w.y*NI + w.x]; }
 fn imgUV(uv: vec2f) -> f32 { let t = uv*f32(NI) - 0.5; let fl = floor(t); let f = t - fl; let i = vec2i(fl);
   return mix(mix(imgAt(i), imgAt(i + vec2i(1, 0)), f.x), mix(imgAt(i + vec2i(0, 1)), imgAt(i + vec2i(1, 1)), f.x), f.y); }
 fn th(x: f32) -> f32 { return tanh(clamp(x, -20.0, 20.0)); }   // some backends give NaN for large |x|
 `;
 export const CELL = `@compute @workgroup_size(16, 16) fn main(@builtin(global_invocation_id) g: vec3u) {
-  if (g.x >= u32(NS) || g.y >= u32(NS)) { return; }
+  if (g.x >= u32(NS) || g.y >= u32(NY)) { return; }
   let p = vec2i(g.xy); let pc = vec2f(g.xy) + 0.5; let ix = g.y*u32(NS) + g.x;`;
 
-// Resizing preserves the torus. Average whole cells on reduction and interpolate
-// at the destination cell centres on enlargement. NA is the previous grid side.
+// A separable box at least one source cell wide. Integrating its overlap
+// gives linear interpolation on expanding axes and area filtering on shrinking axes.
 const RESAMPLE = `
-fn oldCell(q: vec2i) -> vec2f { let w=wrap(q,NA); return src[w.y*NA+w.x]; }
 ${CELL}
-  if (NA > NS) {
-    let r = NA/NS;
-    var sum = vec2f(0);
-    for (var y=0; y<r; y++) { for (var x=0; x<r; x++) {
-      sum += oldCell(p*r + vec2i(x,y));
-    } }
-    dst[ix] = sum / f32(r*r);
-  } else {
-    let t = pc*(f32(NA)/f32(NS))-0.5;
-    let q = vec2i(floor(t)); let f = fract(t);
-    dst[ix] = mix(mix(oldCell(q),oldCell(q+vec2i(1,0)),f.x),
-                  mix(oldCell(q+vec2i(0,1)),oldCell(q+vec2i(1,1)),f.x),f.y);
+  let ratio = vec2f(f32(NA),f32(AY))/vec2f(f32(NS),f32(NY));
+  let width = max(ratio,vec2f(1));
+  let lo = pc*ratio-0.5*width; let hi = pc*ratio+0.5*width;
+  var sum = vec2f(0);
+  for (var y=i32(floor(lo.y)); y<i32(ceil(hi.y)); y++) {
+    for (var x=i32(floor(lo.x)); x<i32(ceil(hi.x)); x++) {
+      let a = vec2f(f32(x),f32(y));
+      let weight = min(a+1.0,hi)-max(a,lo);
+      let w = chartCell(vec2i(x,y),vec2i(NA,AY));
+      sum += src[w.y*NA+w.x]*(weight.x*weight.y);
+    }
   }
+  dst[ix] = sum/(width.x*width.y);
 }`;
 
 // Periodic jittered lattice. Keep the integer operations in the same order as fsImgSeed.
@@ -131,17 +198,17 @@ fn hash01(c: vec2u, salt: u32) -> f32 {
 }
 ${CELL}
   var s = src[ix];
-  let n = f32(NS); let k = i32(n/12.0 + 0.5); let spacing = n/f32(k);
+  let n = vec2f(f32(NS),f32(NY)); let k = vec2i(n/12.0 + 0.5); let spacing = n/vec2f(k);
   let c0 = vec2i(floor(pc/spacing));
   for (var j=-1; j<=1; j++) { for (var i=-1; i<=1; i++) {
-    let c = vec2u((c0 + vec2i(i,j) + vec2i(k)) % vec2i(k));
+    let c = vec2u(chartCell(c0 + vec2i(i,j),k));
     let center = (vec2f(c)+0.5+0.6*(vec2f(hash01(c,1u),hash01(c,2u))-0.5))*spacing;
     var m = imgUV(center/n);
     if (u.uInv > 0.5) { m = 1.0-m; }
     m = smoothstep(0.4,0.8,m);
     if (m <= 0.0 || hash01(c,u.uFrame+7u) >= u.uP*m) { continue; }
     if (u.uAll < 0.5 && COV(fc(vec2i(center))) > 0.5) { continue; }
-    let d = (fract((pc-center)/n+0.5)-0.5)*n;
+    let d = delta(pc/n,center/n,n)*n;
     let w = 1.0-smoothstep(2.75,5.0,length(d));
     if (w>0.0) { s = SPL(s,w,d); }
   } }
@@ -152,7 +219,7 @@ const PUSH = `fn phB(x: vec2f) -> f32 { let y = x - 0.5; let fl = floor(y); let 
   return mix(mix(ax(i).x, ax(i + vec2i(1, 0)).x, f.x), mix(ax(i + vec2i(0, 1)).x, ax(i + vec2i(1, 1)).x, f.x), f.y); }
 fn push(pc: vec2f) -> vec2f {
   if (u.uPush.x == 0.0) { return vec2f(0.0); }
-  let x = pc*f32(NA)/f32(NS);
+  let x = pc*f32(NA)/vec2f(f32(NS),f32(NY));
   let gr = 0.5*vec2f(phB(x + vec2f(1, 0)) - phB(x - vec2f(1, 0)), phB(x + vec2f(0, 1)) - phB(x - vec2f(0, 1)));
   let d = u.uPush.x*gr; let L = length(d); let Lm = u.uPush.y;
   if (badf(L)) { return vec2f(0.0); }
@@ -162,8 +229,8 @@ fn push(pc: vec2f) -> vec2f {
 
 // RK2 backtrace, image hold, shockwave push and clamped Catmull-Rom resampling.
 const ADV = `
-fn vel2(pc: vec2f) -> vec2f { var v = velUV(pc/f32(NS) + 0.5/f32(NV)).xy;
-  if (u.uHold > 0.0) { var m = imgUV(pc/f32(NS)); if (u.uInv > 0.5) { m = 1.0 - m; } v *= 1.0 - u.uHold*m; }
+fn vel2(pc: vec2f) -> vec2f { let uv=pc/vec2f(f32(NS),f32(NY)); var v = velC(uv).xy;
+  if (u.uHold > 0.0) { var m = imgUV(uv); if (u.uInv > 0.5) { m = 1.0 - m; } v *= 1.0 - u.uHold*m; }
   return v; }
 ${PUSH}
 fn cr(pc: vec2f) -> T {
@@ -176,15 +243,16 @@ fn cr(pc: vec2f) -> T {
   return clamp(r, min(min(s0, s1), min(s2, s3)), max(max(s0, s1), max(s2, s3)));
 }
 ${CELL}
-  let pm = pc - 0.5*u.uDisp*vel2(pc);
-  dst[ix] = cr(pc - u.uDisp*vel2(pm) - push(pc));
+  let scale = vec2f(f32(NS)*VSX,f32(NY)*VSY)/sqrt(f32(NS*NY));
+  let pm = pc - 0.5*u.uDisp*scale*vel2(pc);
+  dst[ix] = cr(pc - scale*(u.uDisp*vel2(pm) + push(pc)));
 }`;
 // onset seeds (fsSplat)
 const SPLAT = `${CELL}
-  var s = fc(p); let n = vec2f(f32(NS));
+  var s = fc(p); let n = vec2f(f32(NS),f32(NY));
   for (var i = 0; i < 8; i++) { if (i >= u.uCount) { break; }
     let S = u.uS[i];
-    let d = (fract(pc/n - S.xy + 0.5) - 0.5)*n;
+    let d = delta(pc/n,S.xy,n)*n;
     let m = (1.0 - smoothstep(0.55*S.z, S.z, length(d)))*abs(S.w);
     if (S.w > 0.0) { s = SPL(s, m, d); } else { s = mix(s, u.uSS, m); }
   }
@@ -195,31 +263,63 @@ const SPLAT = `${CELL}
 // threads owns the same 4 cells of the region every step, so their local kill rate and reaction clock (which depend
 // only on the flow, waves and image, fixed within a frame) are computed once and kept in registers.
 const SR = 32, KS = 4, TS = SR - 2 * KS, SR2 = SR * SR;
-const RDK = `
+// Corner quadrature for div(J g^-1 grad)/J. Each corner supplies half
+// of two edge fluxes and one signed diagonal flux. Neighbours share the
+// same conductance, including across the chart seam. Binding 6 is otherwise
+// the reduction scratch buffer, unused during reaction steps.
+const METRIC = `
+@group(0) @binding(6) var<storage, read_write> metricCorners: array<vec4f>;
+struct Rates { kinetics: vec2f, axis: vec4f, diag: vec4f }
+fn rates(q: vec2i, raw: vec2i, kinetics: vec2f) -> Rates {
+  let row = NS+1;
+  let i = q.y*row+q.x;
+  let sw = metricCorners[i]; let se = metricCorners[i+1];
+  let nw = metricCorners[i+row]; let ne = metricCorners[i+row+1];
+  let factor = 2.0/(sw.w+se.w+nw.w+ne.w);
+  var axis = factor*vec4f(se.x+ne.x,sw.x+nw.x,nw.y+ne.y,sw.y+se.y);
+  var diag = factor*vec4f(ne.z,-nw.z,-se.z,sw.z);
+  // Ghost rows run backwards on the other sheet and at a reflecting edge.
+  if (BC!=0 && q.y!=((raw.y%NY)+NY)%NY) {
+    axis = axis.xywz;
+    diag = diag.zwxy;
+  }
+  return Rates(kinetics,axis,diag);
+}`;
+const RDK = (metric:boolean) => `
+${metric ? METRIC : 'struct Rates { kinetics: vec2f }'}
 const TS = ${TS}; const KS = ${KS}; const SR = ${SR}; const SR2 = ${SR2};
 var<workgroup> Tt: array<vec2f, ${2 * SR2}>;
 // load cell i of the region; returns its (local kill rate, reaction clock)
-fn setup(i: u32, ox: i32, oy: i32) -> vec2f {
-  let q = wrap(vec2i(ox + i32(i % u32(SR)), oy + i32(i / u32(SR))), NS);
+fn setup(i: u32, ox: i32, oy: i32) -> Rates {
+  let raw = vec2i(ox + i32(i % u32(SR)), oy + i32(i / u32(SR)));
+  let q = chartCell(raw,vec2i(NS,NY));
   Tt[i] = src[q.y*NS + q.x];
   let pc = vec2f(q) + 0.5;
-  let w = velUV(pc/f32(NS) + 0.5/f32(NV)).z;
+  let uv = pc/vec2f(f32(NS),f32(NY));
+  let w = omegaC(uv);
   var ql = u.uQ + u.uKap*th(w*u.uWs);
-  if (u.uImgK > 0.0) { var m = imgUV(pc/f32(NS)); if (u.uInv > 0.5) { m = 1.0 - m; } ql = mix(ql, u.uQoff, u.uImgK*(1.0 - m)); }
+  if (u.uImgK > 0.0) { var m = imgUV(uv); if (u.uInv > 0.5) { m = 1.0 - m; } ql = mix(ql, u.uQoff, u.uImgK*(1.0 - m)); }
   var sl = u.uSg;
   if (u.uBeta > 0.0) {
-    let e = aux[(q.y*NA/NS)*NA + q.x*NA/NS].z;
+    let e = aux[(q.y*NA/NY)*NA + q.x*NA/NS].z;
     let boost = u.uBeta*min(1.0, sqrt(max(e, 0.0)/u.uE0));
     if (!badf(boost)) { sl = clamp(u.uSg + boost, 0.0, 1.0); }
   }
-  return vec2f(ql, sl);
+  return ${metric ? 'rates(q,raw,vec2f(ql,sl*u.uFraction))' : 'Rates(vec2f(ql,sl))'};
 }
 // step s for cell i (read half r, write half wo), inside the region still valid after this step
-fn cell(i: u32, s: u32, r: u32, wo: u32, k: vec2f) {
+fn cell(i: u32, s: u32, r: u32, wo: u32, coeff: Rates) {
   let tx = i % u32(SR); let ty = i / u32(SR);
   if (tx > s && tx < u32(SR) - 1u - s && ty > s && ty < u32(SR) - 1u - s) {
     let c = Tt[r + i];
-    let lap = Tt[r + i + 1u] + Tt[r + i - 1u] + Tt[r + i + u32(SR)] + Tt[r + i - u32(SR)] - 4.0*c;
+    let k = coeff.kinetics;
+    ${metric ? `
+    let p = r+i; let north = p+u32(SR); let south = p-u32(SR);
+    let lap = coeff.axis.x*(Tt[p+1u]-c) + coeff.axis.y*(Tt[p-1u]-c)
+            + coeff.axis.z*(Tt[north]-c) + coeff.axis.w*(Tt[south]-c)
+            + coeff.diag.x*(Tt[north+1u]-c) + coeff.diag.y*(Tt[north-1u]-c)
+            + coeff.diag.z*(Tt[south+1u]-c) + coeff.diag.w*(Tt[south-1u]-c);`
+    : 'let lap = Tt[r + i + 1u] + Tt[r + i - 1u] + Tt[r + i + u32(SR)] + Tt[r + i - u32(SR)] - 4.0*c;'}
     var n = c + k.y*(DL(lap, u.uP, k.x) + R(c, u.uP, k.x));
     if (bad2(n)) { n = u.uSS; }
     Tt[wo + i] = clamp(n, u.uLo, u.uHi);
@@ -229,7 +329,7 @@ fn store(i: u32, r: u32, ox: i32, oy: i32) {
   let tx = i32(i % u32(SR)); let ty = i32(i / u32(SR));
   if (tx >= KS && tx < KS + TS && ty >= KS && ty < KS + TS) {
     let gx = ox + tx; let gy = oy + ty;
-    if (gx < NS && gy < NS) { dst[gy*NS + gx] = Tt[r + i]; }
+    if (gx < NS && gy < NY) { dst[gy*NS + gx] = Tt[r + i]; }
   }
 }
 // each of the 256 threads owns cells li + 256·j, j = 0..3 (written out: no per-thread arrays)
@@ -249,8 +349,8 @@ fn store(i: u32, r: u32, ox: i32, oy: i32) {
 // shockwave (fsWave): this field is the wave (vec4), aux the chemistry (vec2)
 const WAVE = `
 fn cc(q0: vec2i) -> f32 { let q = wrap(q0, NS);
-  let b = WM(aux[(q.y*NA/NS)*NA + q.x*NA/NS]);
-  let w = velUV((vec2f(q) + 0.5)/f32(NS) + 0.5/f32(NV)).z;
+  let b = WM(aux[(q.y*AY/NS)*NA + q.x*NA/NS]);
+  let w = omegaC((vec2f(q) + 0.5)/f32(NS));
   return u.uC0*clamp(1.0 - u.uAlpha*(b + u.uLam*th(w*u.uWs)), 0.15, 1.6); }
 ${CELL}
   let s = fc(p);
@@ -258,7 +358,7 @@ ${CELL}
   let c = cc(p); let c2 = c*c;
   let cE = cc(p + vec2i(1, 0)); let cW = cc(p - vec2i(1, 0)); let cN = cc(p + vec2i(0, 1)); let cS = cc(p - vec2i(0, 1));
   let lap = 0.5*((cE*cE + c2)*(fE - s.x) + (cW*cW + c2)*(fW - s.x) + (cN*cN + c2)*(fN - s.x) + (cS*cS + c2)*(fS - s.x));
-  let n = vec2f(f32(NS)); let d = (fract(pc/n - u.uSrc.xy + 0.5) - 0.5)*n;
+  let n = vec2f(f32(NS)); let d = delta(pc/n,u.uSrc.xy,n)*n;
   let srcv = u.uSrc.z*exp(-dot(d, d)/(u.uSrc.w*u.uSrc.w));
   var psi = s.y + u.uDt*(lap - u.uGam*s.y - u.uM2*s.x + srcv);
   var phi = s.x + u.uDt*psi;
@@ -272,7 +372,7 @@ const WFILL = `
 fn ph(q: vec2i) -> f32 { return ax(q).x; }
 ${CELL}
   let s = fc(p);
-  let q = p*NA/NS; let wv = ax(q);
+  let q = p*NA/vec2i(NS,NY); let wv = ax(q);
   var a = min(1.0, sqrt(max(wv.z, 0.0)/u.uE0));
   if (u.uRip > 0.0) { a = clamp(wv.x*u.uRip, -1.0, 1.0); }
   var sg = u.uMu; if (u.uRip > 0.0) { sg = u.uMu*sign(a); }
@@ -288,7 +388,7 @@ ${CELL}
 const RED = `
 @group(0) @binding(6) var<storage, read_write> blk: array<vec4f>;
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) g: vec3u) {
-  let nb = u32(NS/8); if (g.x >= nb || g.y >= nb) { return; }
+  let nb = u32(NS/8); if (g.x >= nb || g.y >= u32(NY/8)) { return; }
   let p = vec2i(g.xy)*8; var s = vec4f(0.0);
   for (var j = 0; j < 8; j++) { for (var i = 0; i < 8; i++) { let c = src[(p.y + j)*NS + p.x + i]; let h = H(c); s += vec4f(h, h*h, c.x, COV(c)); } }
   blk[g.y*nb + g.x] = s/64.0;
@@ -304,12 +404,14 @@ fn weights(x: f32) -> vec4f {
   return vec4f(x*(-0.5+x*(1.0-0.5*x)),1.0+x*x*(-2.5+1.5*x),x*(0.5+x*(2.0-1.5*x)),x*x*(-0.5+0.5*x));
 }
 fn velocity(x: vec2f) -> vec2f {
-  let t = fract(x)*f32(NV); let i0 = vec2i(floor(t)); let f = fract(t);
+  var t = select(fract(x),x,BC!=0)*f32(NVX);
+  if (FCOV!=0) { t = x*vec2f(FX*f32(NVX), FY*f32(NVY)); }
+  let i0 = vec2i(floor(t)); let f = fract(t);
   let wx = weights(f.x); let wy = weights(f.y); var v = vec2f(0);
   for (var j=0; j<4; j++) { for (var i=0; i<4; i++) {
     v += wx[i]*wy[j]*velAt(i0+vec2i(i-1,j-1)).xy;
   } }
-  return v;
+  return v*vec2f(VSX,VSY);
 }`;
 
 const TRACK = `
@@ -318,12 +420,13 @@ ${PUSH}
 ${CELL}
   let s = src[ix]; var x = s.xy; let h = u.uH/f32(u.uSub);
   for (var i=0; i<u.uSub; i++) { x += h*velocity(x+0.5*h*velocity(x)); }
-  x += push(fract(x)*f32(NS))/u.uNG;
+  x = fold(x);
+  x += push(x*f32(NS))/u.uNG;
   var age = s.z + u.uDt; var life = s.w;
   if (age>life || bad2(x) || life<=0.0) {
     x = rnd(g.xy,1u); age = 0.0; life = mix(2.0,6.0,rnd(g.xy,2u).x);
   }
-  dst[ix] = vec4f(fract(x),age,life);
+  dst[ix] = vec4f(fold(x),age,life);
 }`;
 
 // Plate coordinates repeat every two units. Sum amplitudes within each shell before squaring.
@@ -374,10 +477,11 @@ ${CELL}
     let z = rnd(g.xy,u32(3+2*k)); let a = 6.2831853*z.y;
     let xi = sqrt(-2.0*log(max(z.x,1e-7)))*vec2f(cos(a),sin(a));
     x += dr + sqrt(2.0*u.uKap*(max(f.x,0.0)+u.uEps)*h)*xi;
+    if (BC!=0) { x = 2.0*fold(x*0.5); }
   }
   if (u.uStir!=0.0) { x += u.uStir*velocity(x*0.5); }
   if (bad2(x)) { x = 2.0*rnd(g.xy,1u); }
-  dst[ix] = vec4f(2.0*fract(x*0.5),s.z+u.uDt,s.w);
+  dst[ix] = vec4f(2.0*fold(x*0.5),s.z+u.uDt,s.w);
 }`;
 
 const FULLSCREEN = `@vertex fn vs(@builtin(vertex_index) vi: u32) -> @builtin(position) vec4f {
@@ -410,7 +514,7 @@ fn rot(p: vec2f, a: f32) -> vec2f {
     let t = abs(fract(atan2(p.y,p.x)/a)*a-0.5*a)-0.25*a;
     p = length(p)*vec2f(cos(t),sin(t));
   }
-  let uv = 0.5 + rot(p,u.uRot)*vec2f(h,-h)/u.uRes;
+  let uv = 0.5 + rot(p,u.uRot)*vec2f(h,-h)/u.uSpan;
   var color = textureSampleLevel(picture,linear,uv,0.0).rgb;
   if (u.uBloom>0.0) {
     var glow = vec3f(0);
@@ -435,10 +539,10 @@ ${CMAP}
 @group(0) @binding(1) var<storage,read> prev: array<vec4f>;
 @group(0) @binding(2) var<storage,read> curr: array<vec4f>;
 @group(0) @binding(3) var<storage,read> vel: array<vec4f>;
-override NV: i32 = 64;
-fn velAt(q: vec2i) -> vec4f { let w = q & vec2i(NV-1); return vel[w.y*NV+w.x]; }
+override NVX: i32 = 64; override NVY: i32 = 64; override FX: f32 = 1.0; override FY: f32 = 1.0;
+fn velAt(q: vec2i) -> vec4f { return vel[(q.y & (NVY-1))*NVX + (q.x & (NVX-1))]; }
 fn sampleFlow(x: vec2f) -> vec4f {
-  let t=x*f32(NV); let i=vec2i(floor(t)); let f=fract(t);
+  let t=x*vec2f(FX*f32(NVX), FY*f32(NVY)); let i=vec2i(floor(t)); let f=fract(t);
   return mix(mix(velAt(i),velAt(i+vec2i(1,0)),f.x),mix(velAt(i+vec2i(0,1)),velAt(i+vec2i(1,1)),f.x),f.y);
 }
 struct Point { @builtin(position) pos: vec4f, @location(0) color: vec3f };
@@ -446,10 +550,19 @@ struct Point { @builtin(position) pos: vec4f, @location(0) color: vec3f };
   let id = vi >> u.uLine; let b = curr[id]; var p = b.xy;
   if (u.uLine==1u && (vi & 1u)==0u) {
     let a = prev[id]; let d = a.xy-b.xy;
-    if (b.z>=a.z) { p += d-floor(d+0.5); }
+    if (b.z>=a.z) {
+      if (u.uBC==0) { p += d-floor(d+0.5); }
+      else if (all(abs(d)<vec2f(0.5))) { p += d; }
+    }
   }
   let t = u.uT0+vec2f(f32(tile%u.uTN),f32(tile/u.uTN));
-  let xy = (p+t*u.uPer-0.5)*u.uZoom*min(u.uRes.x,u.uRes.y)*2.0/u.uRes;
+  var xy = (p+t*u.uPer-0.5)*u.uZoom*min(u.uRes.x,u.uRes.y)*2.0/u.uRes*u.uStretch;
+  if (u.uPeriod>0.0) { xy = (p+t*u.uPer-0.5)*2.0/u.uPeriod; }
+  if (u.uBC!=0) {
+    xy = p*2.0/u.uPer-1.0;
+    // The two-sheet picture has only half a screen of samples per chart.
+    xy.x = (xy.x+1.0)*ceil(0.5*u.uRes.x)/u.uRes.x-1.0;
+  }
   var c = vec3f(1);
   if (u.uCol>0) {
     let v = sampleFlow(b.xy);
@@ -521,19 +634,25 @@ fn shadeSurface(pc: vec2f, b: f32, c: f32, gain: f32, fwc: f32) -> vec3f {
   return col;
 }`;
 
-const DRAW = (M) => `
-override NS: i32 = 512; override NA: i32 = 256; override NV: i32 = 64;
+// Draw both sheets side by side. Hardware filtering (including displacement
+// mipmaps) then sees the correct neighbours across the reversed seam.
+const atlas = `
+fn chartUV(p: vec2f) -> vec2f {
+  return vec2f(fract(2.0*p.x),select(p.y,1.0-p.y,p.x>=0.5));
+}`;
+const DRAW = (M, bc: number) => `
+override NY: i32 = 512;
+override NS: i32 = 512; override NA: i32 = 256;
 @group(0) @binding(1) var<storage, read> chem: array<vec2f>;
 @group(0) @binding(3) var<storage, read> vel: array<vec4f>;
 @group(0) @binding(4) var<storage, read> wav: array<vec4f>;
 @group(0) @binding(2) var trail: texture_2d<f32>;
 ${SPEC.draw.wgsl}
 ${M.wgsl}
-fn wrap(q: vec2i, n: i32) -> vec2i { return q & vec2i(n - 1); }   // periodic; every side is a power of two
-fn fc(q: vec2i) -> vec2f { let w = wrap(q, NS); return chem[w.y*NS + w.x]; }
-fn velAt(q: vec2i) -> vec4f { let w = wrap(q, NV); return vel[w.y*NV + w.x]; }
-fn velUV(uv: vec2f) -> vec4f { let t = uv*f32(NV) - 0.5; let fl = floor(t); let f = t - fl; let i = vec2i(fl);
-  return mix(mix(velAt(i), velAt(i + vec2i(1, 0)), f.x), mix(velAt(i + vec2i(0, 1)), velAt(i + vec2i(1, 1)), f.x), f.y); }
+${chart(bc)}
+${atlas}
+fn fc(q: vec2i) -> vec2f { let w = chartCell(q, vec2i(NS,NY)); return chem[w.y*NS + w.x]; }
+${FLOW}
 fn bil(pc: vec2f) -> vec2f { let q = pc - 0.5; let fl = floor(q); let f = q - fl; let i = vec2i(fl);
   return mix(mix(fc(i), fc(i + vec2i(1, 0)), f.x), mix(fc(i + vec2i(0, 1)), fc(i + vec2i(1, 1)), f.x), f.y); }
 ${CMAP}
@@ -542,15 +661,17 @@ ${SURFACE}
 ${FULLSCREEN}
 @fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let fcd = vec2f(pos.x, u.uRes.y - pos.y);      // gl_FragCoord (origin bottom left)
-  let n = vec2f(f32(NS));
-  let uv = (fcd - 0.5*u.uRes)/min(u.uRes.x, u.uRes.y)/u.uZoom + 0.5;
+  let n = vec2f(f32(NS),f32(NY));
+  var uv = (fcd - 0.5*u.uRes)/min(u.uRes.x, u.uRes.y)/u.uZoom*(min(n.x,n.y)/n) + 0.5;
+  if (u.uPeriod>0.0) { uv = (fcd/u.uRes-0.5)*u.uPeriod+0.5; }
+  if (BC!=0) { uv = chartUV(fcd/u.uRes); }
   let pc = fract(uv)*n;
   let b = heightAt(pc);
   let c = smoothstep(HS.x, HS.y, b);
   let fwc = fwidthFine(c);   // (GLSL fwidth: implementation-defined; fine is closer to WebGL here)
   // relief per chemistry cell (a smoothed draw's cell spans uCell of them), so smoothing keeps the slopes
   var chem = vec3f(0.0); if (u.uView < 2) { chem = shadeSurface(pc, b, c, HS.z/max(u.uCell, 1.0), fwc); }
-  let w = velUV(fract(uv) + 0.5/f32(NV)).z;
+  let w = velC(fract(uv)).z;
   let tw = tanh(clamp(0.35*w, -20.0, 20.0));
   let flow = mix(vec3f(0.10, 0.55, 0.95), vec3f(0.98, 0.35, 0.30), 0.5 + 0.5*tw)*min(1.0, abs(tw)*1.4);
   var bg = vec3f(0.025, 0.03, 0.05);
@@ -563,7 +684,9 @@ ${FULLSCREEN}
     if (!((bitcast<u32>(ring) & 0x7f800000u) == 0x7f800000u)) { col += u.uWaveVis*0.28*vec3f(0.55, 0.85, 1.0)*ring*ring; }
   }
   if (u.uTrOn > 0.0) {
-    let tr = 1.0-exp(-max(textureLoad(trail,vec2i(pos.xy),0).rgb,vec3f(0)));
+    let trailRes = vec2f(textureDimensions(trail));
+    let pixel = select(pos.xy/u.uRes*trailRes,chartUV(pos.xy/u.uRes)*vec2f(ceil(0.5*trailRes.x),trailRes.y),BC!=0);
+    let tr = 1.0-exp(-max(textureLoad(trail,min(vec2i(pixel),vec2i(trailRes)-1),0).rgb,vec3f(0)));
     col = select(1.0-(1.0-col)*(1.0-tr),bg*0.6+tr,u.uView==3);
   } else if (u.uView == 3) { col = bg*0.6; }
   if (any(col != col)) { col = vec3f(0.0); }
@@ -573,12 +696,15 @@ ${FULLSCREEN}
     let r = mix(0.5*length(u.uRes)/min(u.uRes.x, u.uRes.y) + 0.15, 0.45, u.uFocus);
     col *= 1.0 - 0.60*smoothstep(r - 0.15, r + 0.15, d);
   }
-  let v = fcd/u.uRes - 0.5; col *= 1.0 - 0.35*dot(v, v);
-  return vec4f(pow(max(col, vec3f(0.0)), vec3f(0.9)), 1.0);
+  let v = fcd/u.uRes - 0.5;
+  if (u.uPeriod==0.0) { col *= 1.0 - 0.35*dot(v, v); }
+  return vec4f(pow(max(col, vec3f(0.0)), vec3f(0.9)), select(1.0,c,u.uGeometry!=0));
 }`;
 
 // Both additional modes use the same camera, lighting and palette as stirred chemistry.
-const FIELD_DRAW = (sand: boolean) => `
+const FIELD_DRAW = (sand: boolean, bc: number) => `
+${chart(bc)}
+${atlas}
 override NS: i32 = 256; override NA: i32 = 256; override NV: i32 = 64;
 @group(0) @binding(1) var<storage,read> field: array<vec4f>;
 @group(0) @binding(2) var trail: texture_2d<f32>;
@@ -594,7 +720,12 @@ fn sampleField(p: vec2f) -> vec4f {
   return mix(mix(cellAt(i),cellAt(i+vec2i(1,0)),f.x),mix(cellAt(i+vec2i(0,1)),cellAt(i+vec2i(1,1)),f.x),f.y);
 }
 fn heightAt(p: vec2f) -> f32 {
-  ${sand ? `let q = clamp(vec2i(p),vec2i(0),vec2i(u.uRes)-1);
+  ${sand ? `var q = clamp(vec2i(p),vec2i(0),vec2i(u.uRes)-1);
+  if (u.uPeriod>0.0) { q = vec2i(fract(p/u.uRes)*u.uRes)%vec2i(u.uRes); }
+  if (BC!=0) {
+    let size = vec2f(ceil(0.5*u.uRes.x),u.uRes.y);
+    q = min(vec2i(fold((floor(p)+0.5)/size)*size),vec2i(size)-1);
+  }
   let pixel = vec2i(q.x,i32(u.uRes.y)-1-q.y);
   return 1.0-exp(-max(textureLoad(trail,pixel,0).r,0.0));` :
   `return log(1.0+max(sampleField(p).z,0.0))/log(1.0+u.uMref);`}
@@ -602,8 +733,14 @@ fn heightAt(p: vec2f) -> f32 {
 ${SURFACE}
 ${FULLSCREEN}
 @fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
-  let fcd = vec2f(pos.x,u.uRes.y-pos.y);
-  let uv = (fcd-0.5*u.uRes)/min(u.uRes.x,u.uRes.y)/u.uZoom+0.5;
+  var fcd = vec2f(pos.x,u.uRes.y-pos.y);
+  var uv = (fcd-0.5*u.uRes)/min(u.uRes.x,u.uRes.y)/u.uZoom+0.5;
+  if (u.uPeriod>0.0) { uv = (fcd/u.uRes-0.5)*u.uPeriod+0.5; }
+  if (BC!=0) {
+    let sheet = chartUV(fcd/u.uRes);
+    fcd = sheet*vec2f(ceil(0.5*u.uRes.x),u.uRes.y);
+    uv = ${sand ? 'sheet*2.0' : 'sheet*vec2f(0.5,select(1.0,0.5,BC==4))'};
+  }
   ${sand ? `
   var bg = vec3f(0.028,0.03,0.04);
   if (u.uVib>0.0) {
@@ -629,7 +766,8 @@ ${FULLSCREEN}
   col *= 1.0+u.uFlash*0.35;`}
   if (any(col!=col)) { col = vec3f(0); }
   let v = fcd/u.uRes-0.5;
-  return vec4f(pow(max(col*(1.0-0.35*dot(v,v)),vec3f(0)),vec3f(0.9)),1);
+  if (u.uPeriod==0.0) { col *= 1.0-0.35*dot(v,v); }
+  return vec4f(pow(max(col,vec3f(0)),vec3f(0.9)),select(1.0,${sand ? 't' : 'tone'},u.uGeometry!=0));
 }`;
 
 const COMPUTE = new Set(['trk', 'iseed', 'adv', 'splat', 'rd', 'wave', 'wfill']);
@@ -638,7 +776,9 @@ export const STIR_PASSES = new Set([...COMPUTE, 'draw', 'claf', 'clad', 'sand', 
 export class StirGPU {
   declare dev: GPUDevice;
   declare imageSide: number;
-  declare ngs: number; declare nw: number; declare nfl: number;
+  declare ngs: number; declare rows: number; declare nw: number; declare nfl: number;
+  // the flow's grid and how the chemistry chart sits in it (pipeline constants of every pass that reads it)
+  declare flow: { NVX: number, NVY: number, FX: number, FY: number, VSX: number, VSY: number, FCOV: number };
   declare smooth: boolean; declare disp: GPUBuffer | null;   // "Smooth fine grids": box-filtered copy of the chemistry for the draw
   declare plate: GPUBuffer;
   declare plateSide: number;
@@ -646,9 +786,23 @@ export class StirGPU {
   declare side: number;
   declare trail: GPUTexture;
   declare picture: GPUTexture;
+  private pathBuffers = new Map<Float32Array,GPUBuffer>();
+  private metric: {key:string,buffer:GPUBuffer,substeps:number,limited:boolean} | null = null;
+  declare depth: GPUTexture;
+  declare projected: GPUTexture;
+  declare wideProjected: GPUTexture;
+  declare wideDepth: GPUTexture;
+  declare clampSampler: GPUSampler;
   declare levels: GPUTextureView[];
   declare sampler: GPUSampler;
   declare needsLens: () => boolean;
+  declare surfacePeriod: () => number;
+  declare continuous: () => boolean;
+  declare outputSize: string;
+  declare boundary: () => number;
+  declare stripSampler: GPUSampler;
+  declare repeatSampler: GPUSampler;
+  declare copies: number;
   declare chem: { s: GPUBuffer[], cur: number };
   declare wave: { s: GPUBuffer[], cur: number };
   declare vel: GPUBuffer; declare img: GPUBuffer; declare blk: GPUBuffer;
@@ -665,7 +819,8 @@ export class StirGPU {
 
   constructor(dev: GPUDevice, o: { ngs: number, imageSide?: number, nw: number, nfl: number, vel: GPUBuffer, ctx?: GPUCanvasContext, format?: GPUTextureFormat }) {
     for (const n of [o.ngs, o.nw, o.nfl]) if (n & (n - 1)) throw new Error('StirGPU: grid sides must be powers of two (periodic wrap is a bitmask)');
-    this.dev = dev; this.ngs = o.ngs; this.nw = o.nw; this.nfl = o.nfl; this.vel = o.vel;
+    this.dev = dev; this.ngs = this.rows = o.ngs; this.nw = o.nw; this.nfl = o.nfl; this.vel = o.vel;
+    this.flow = { NVX: o.nfl, NVY: o.nfl, FX: 1, FY: 1, VSX: 1, VSY: 1, FCOV: 0 };
     this.ctx = o.ctx || null; this.format = o.format || 'rgba8unorm';
     const S = GPUBufferUsage.STORAGE, CS = GPUBufferUsage.COPY_SRC, CD = GPUBufferUsage.COPY_DST;
     const mk = (size, label, usage = S | CS | CD) => dev.createBuffer({ size, usage, label });
@@ -697,23 +852,26 @@ export class StirGPU {
   }
 
   // ---- pipelines (compiled on first use, per kinetics) ----
-  pipe(id, kin, fmt?: GPUTextureFormat, side = this.ngs) {
-    const key = side + ':' + id + ':' + (id === 'trk' ? this.side : kin) + ':' + (fmt || '');
+  pipe(id, kin, fmt?: GPUTextureFormat, side = this.ngs, rows = this.rows) {
+    const bc = this.boundary?.() || 0;
+    const curved = id==='rd' && !!this.metric;
+    const key = side + 'x' + rows + ':' + id + ':' + (id === 'trk' ? this.side : kin) + ':' + (fmt || '') + ':' + bc + (curved ? ':surface' : '');
     let p = this.pipes.get(key);
     if (p) return p;
-    const M = RD[kin], dev = this.dev, n = { NS: this.ngs, NA: this.nw, NV: this.nfl, NI: this.imageSide };
+    const M = RD[kin], dev = this.dev, n = { NS: this.ngs, NY: this.rows, AY: this.nw, NA: this.nw, ...this.flow, NI: this.imageSide };
     if (id === 'draw' || id === 'clad' || id === 'crowd') {
-      const module = dev.createShaderModule({ code: id === 'draw' ? DRAW(M) : FIELD_DRAW(id === 'clad'), label: 'draw ' + kin });
+      const module = dev.createShaderModule({ code: id === 'draw' ? DRAW(M,bc) : FIELD_DRAW(id === 'clad',bc), label: 'draw ' + kin });
       p = dev.createRenderPipeline({ layout: dev.createPipelineLayout({ bindGroupLayouts: [this.ld] }),
-        vertex: { module, entryPoint: 'vs' }, fragment: { module, entryPoint: 'fs', targets: [{ format: fmt }], constants: { NS: id === 'draw' ? side : Number(kin), NA: this.nw, NV: this.nfl } },
+        vertex: { module, entryPoint: 'vs' }, fragment: { module, entryPoint: 'fs', targets: [{ format: fmt }], constants: { ...(id === 'draw' ? { NS:side, NY:rows, ...this.flow } : { NS:Number(kin), NV: this.nfl }), NA: this.nw } },
         primitive: { topology: 'triangle-list' } });
     } else {
       const wave = id === 'wave' || id === 'advw';
-      const body = { trk: TRACK, iseed: IMAGE, adv: ADV, advw: ADV, splat: SPLAT, rd: RDK, wave: WAVE, wfill: WFILL, red: RED }[id];
+      const body = id==='rd' ? RDK(curved) :
+        { trk: TRACK, iseed: IMAGE, adv: ADV, advw: ADV, splat: SPLAT, wave: WAVE, wfill: WFILL, red: RED }[id];
       const L = SPEC[id === 'advw' ? 'adv' : id];
-      const code = HEADER(wave || id === 'trk' ? 'vec4f' : 'vec2f', wave ? 'vec2f' : 'vec4f') + L.wgsl + (id === 'adv' || id === 'advw' || id === 'trk' ? '' : M.wgsl) + body;
+      const code = HEADER(wave || id === 'trk' ? 'vec4f' : 'vec2f', wave ? 'vec2f' : 'vec4f',bc) + L.wgsl + (id === 'adv' || id === 'advw' || id === 'trk' ? '' : M.wgsl) + body;
       const module = dev.createShaderModule({ code, label: id + ' ' + kin });
-      const c = id === 'trk' ? { ...n, NS: this.side } : wave ? { NS: this.nw, NA: this.ngs, NV: this.nfl, NI: this.imageSide } : n;
+      const c = id === 'trk' ? { ...n, NS: this.side, NY:this.side } : wave ? { NS: this.nw, NY:this.nw, NA: this.ngs, AY:this.rows, ...this.flow, NI: this.imageSide } : n;
       p = dev.createComputePipeline({ layout: dev.createPipelineLayout({ bindGroupLayouts: [this.lc] }),
         compute: { module, entryPoint: 'main', constants: c } });
     }
@@ -748,15 +906,24 @@ export class StirGPU {
     return g;
   }
   setVel(b: GPUBuffer) { this.vel = b; this.groups.clear(); }
+  // a new flow (grid or chart placement): its constants are compiled into the passes
+  setFlow(b: GPUBuffer, flow: StirGPU['flow']) {
+    this.flush();
+    this.flow = { ...flow }; this.nfl = flow.NVX;
+    this.pipes.clear();
+    this.setVel(b);
+  }
 
   // A two-field compute pass with optional auxiliary storage, sharing the frame's uniform arena.
-  kernel(name, body, spec, params, src, dst, aux, side, auxSide, gx = side/16, gy = side/16) {
-    const key = name + ':' + side + ':' + auxSide;
+  kernel(name, body, spec, params, src, dst, aux, side, auxSide, gx = side/16, gy = side/16, rows = side, auxRows = auxSide) {
+    // Spectral kernels keep their periodic indexing on the covering grid.
+    const bc = name === 'sand' || name === 'resample' ? this.boundary?.() || 0 : 0;
+    const key = name + ':' + side + 'x' + rows + ':' + auxSide + 'x' + auxRows + ':' + bc;
     if (!this.pipes.has(key)) {
-      const module = this.dev.createShaderModule({ label: name, code: HEADER(name === 'resample' ? 'vec2f' : 'vec4f','vec4f') + spec.wgsl + body });
+      const module = this.dev.createShaderModule({ label: name, code: HEADER(name === 'resample' ? 'vec2f' : 'vec4f','vec4f',bc) + spec.wgsl + body });
       this.pipes.set(key, this.dev.createComputePipeline({
         layout: this.dev.createPipelineLayout({ bindGroupLayouts: [this.lc] }),
-        compute: { module, constants: { NS: side, NA: auxSide, NV: this.nfl, NI: this.imageSide } }
+        compute: { module, constants: { NS: side, NY:rows, NA: auxSide, AY:auxRows, ...this.flow, NI: this.imageSide } }
       }));
     }
     const off = this.uni(spec,params);
@@ -795,18 +962,19 @@ export class StirGPU {
     const cp = this.compute();
     cp.setPipeline(this.pipe(pid, kin));
     cp.setBindGroup(0, this.group(F.s[F.cur], F.s[1 - F.cur], A.s[A.cur]), [off]);
-    cp.dispatchWorkgroups(Math.ceil(n / 16), Math.ceil(n / 16));
+    cp.dispatchWorkgroups(Math.ceil(n / 16), Math.ceil((wave || id==='trk' ? n : this.rows) / 16));
     F.cur = 1 - F.cur;
   }
   flushRd() {
     const p = this.pend; this.pend = null; if (!p) return;
     const F = this.chem, A = this.wave, pipe = this.pipe('rd', p.kin);
-    for (let left = p.n; left > 0; left -= KS) {
-      const off = this.uni(SPEC.rd, p.params, { uSteps: Math.min(KS, left) });
+    const substeps = this.metric?.substeps ?? 1;
+    for (let left = p.n*substeps; left > 0; left -= KS) {
+      const off = this.uni(SPEC.rd, p.params, { uSteps: Math.min(KS, left), uFraction:1/substeps });
       const cp = this.compute();
       cp.setPipeline(pipe);
-      cp.setBindGroup(0, this.group(F.s[F.cur], F.s[1 - F.cur], A.s[A.cur]), [off]);
-      cp.dispatchWorkgroups(Math.ceil(this.ngs / TS), Math.ceil(this.ngs / TS));
+      cp.setBindGroup(0, this.group(F.s[F.cur], F.s[1 - F.cur], A.s[A.cur],this.metric?.buffer), [off]);
+      cp.dispatchWorkgroups(Math.ceil(this.ngs / TS), Math.ceil(this.rows / TS));
       F.cur = 1 - F.cur;
     }
   }
@@ -832,7 +1000,7 @@ export class StirGPU {
         '@fragment fn fs() -> @location(0) vec4f { return vec4f(0); }' : POINTS });
       const blend: GPUBlendComponent = fade ? { srcFactor: 'zero', dstFactor: 'constant' } : { srcFactor: 'one', dstFactor: 'one' };
       this.pipes.set(kind, this.dev.createRenderPipeline({ layout: 'auto',
-        vertex: { module, constants: fade ? {} : { NV: this.nfl } },
+        vertex: { module, constants: fade ? {} : { NVX: this.flow.NVX, NVY: this.flow.NVY, FX: this.flow.FX, FY: this.flow.FY } },
         primitive: { topology: fade ? 'triangle-list' : kind },
         fragment: { module, targets: [{ format: 'rgba16float', blend: { color: blend, alpha: blend } }] } }));
     }
@@ -866,9 +1034,15 @@ export class StirGPU {
   }
 
   // Build only the levels read by the three glow taps (2, 3.5, 5).
-  lensSource(w, h) {
-    if (this.picture?.width !== w || this.picture.height !== h) {
+  lensSource(w, h, output = [w,h]) {
+    const key = output.join('x');
+    if (this.picture?.width !== w || this.picture.height !== h || this.outputSize !== key) {
+      this.outputSize = key;
       this.picture?.destroy();
+      this.depth?.destroy(); this.depth = null;
+      this.projected?.destroy(); this.projected = null;
+      this.wideProjected?.destroy(); this.wideProjected = null;
+      this.wideDepth?.destroy(); this.wideDepth = null;
       const mipLevelCount = Math.min(6, 1 + Math.floor(Math.log2(Math.max(w,h))));
       this.picture = this.dev.createTexture({ size: [w,h], mipLevelCount, format: 'rgba8unorm',
         usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
@@ -887,18 +1061,89 @@ export class StirGPU {
         fragment: { module, targets: [{ format: fmt }] } }));
     }
     const pipe = this.pipes.get(key);
-    const entries: GPUBindGroupEntry[] = [{ binding: 1, resource: src }, { binding: 2, resource: this.sampler }];
-    if (params) entries.push({ binding: 0, resource: { buffer: this.arena, offset: this.uni(SPEC.lens, params), size: UBIND } });
+    this.clampSampler ||= this.dev.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear' });
+    const entries: GPUBindGroupEntry[] = [{ binding: 1, resource: src },
+      { binding: 2, resource: params?.surface ? this.clampSampler : this.sampler }];
+    if (params) entries.push({ binding: 0, resource: { buffer: this.arena,
+      offset: this.uni(SPEC.lens, params, { uSpan: params.uSpan || params.uRes }), size: UBIND } });
     const rp = this.encoder().beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', clearValue: [0,0,0,1], storeOp: 'store' }] });
     rp.setPipeline(pipe); rp.setBindGroup(0, this.dev.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries }));
     rp.draw(3); rp.end();
   }
+  surface(params, view: GPUTextureView, fmt: GPUTextureFormat, span = params.res, size = params.res) {
+    const key = 'surface:'+fmt;
+    if (!this.pipes.has(key)) {
+      const module = this.dev.createShaderModule({ label: key, code: SPEC.surface.wgsl + surfaceShader });
+      this.pipes.set(key, this.dev.createRenderPipeline({ layout: 'auto', vertex: { module },
+        primitive: { topology: 'triangle-strip' },
+        depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
+        fragment: { module, targets: [{ format: fmt }] } }));
+    }
+    const pipe = this.pipes.get(key);
+    const depthKey = span[0] > params.res[0] ? 'wideDepth' : 'depth';
+    this[depthKey] ||= this.dev.createTexture({ size, format: 'depth24plus', usage: GPUTextureUsage.RENDER_ATTACHMENT });
+    this.repeatSampler ||= this.dev.createSampler({ addressModeU: 'repeat', addressModeV: 'repeat',
+      magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear' });
+    this.stripSampler ||= this.dev.createSampler({ addressModeU: 'repeat', addressModeV: 'mirror-repeat',
+      magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear' });
+    const periodic = params.shape === 2 || params.shape === 6 || params.boundary === 5;
+    const path = params.path ?? uniformPath;
+    let pathBuffer = this.pathBuffers.get(path);
+    if (!pathBuffer) {
+      pathBuffer = this.dev.createBuffer({ label:'inverse arc length', size:path.byteLength,
+        usage:GPUBufferUsage.STORAGE, mappedAtCreation:true });
+      new Float32Array(pathBuffer.getMappedRange()).set(path);
+      pathBuffer.unmap();
+      this.pathBuffers.set(path,pathBuffer);
+    }
+    const offset = this.uni(SPEC.surface, params, { copies: params.continuous ? 1 : this.copies || 1, across:params.across || 1,
+      clipScale: [params.res[0]/span[0], params.res[1]/span[1]] });
+    const rp = this.encoder().beginRenderPass({
+      colorAttachments: [{ view, loadOp: 'clear', clearValue: [0,0,0,1], storeOp: 'store' }],
+      depthStencilAttachment: { view: this[depthKey].createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'discard' }
+    });
+    rp.setPipeline(pipe);
+    rp.setBindGroup(0, this.dev.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [
+      { binding: 0, resource: { buffer: this.arena, offset, size: UBIND } },
+      { binding: 1, resource: this.picture.createView() }, { binding: 2, resource: periodic ? this.repeatSampler : params.boundary===4 ? this.stripSampler : this.sampler },
+      { binding: 3, resource: { buffer:pathBuffer } }
+    ] }));
+    const density = params.displace ? 2 : 1;
+    rp.draw(2*(segments*density+1), strips*density); rp.end();
+  }
   lens(params, target?: GPUTextureView) {
     if (!this.picture) return;
-    if (params.uBloom) for (let i = 1; i < this.levels.length; i++)
+    const output = target || this.ctx.getCurrentTexture().createView();
+    const fmt = target ? 'rgba8unorm' : this.format;
+    let source = this.picture;
+    if (params.surface || params.uBloom) for (let i = 1; i < this.levels.length; i++)
       this.screenPass(this.levels[i-1], this.levels[i], 'rgba8unorm');
-    this.screenPass(this.picture.createView(), target || this.ctx.getCurrentTexture().createView(),
-      target ? 'rgba8unorm' : this.format, params);
+    if (params.surface) {
+      // Lens rotation is an inverse sample transform. Apply its inverse to
+      // the camera projection before any mirror folds or radial effects.
+      const surface = { ...params.surface, roll: params.surface.roll - params.uRot };
+      if (!params.uBloom && !params.uMir && !params.uTw && params.uExp === 1) {
+        this.surface(surface, output, fmt);
+        this.flush(); return;
+      }
+      // Twist and kaleidoscope preserve radius. Pinch can increase it only
+      // up to the corner radius. Cover that entire disk with real geometry.
+      const wide = params.uTw !== 0 || params.uExp < 1 || params.uMir === 4;
+      const diameter = Math.ceil(Math.hypot(...params.uRes)) + 2;
+      const side = Math.min(diameter, this.dev.limits.maxTextureDimension2D);
+      const span = wide ? [diameter, diameter] : surface.res;
+      const size = wide ? [side, side] : surface.res;
+      const key = wide ? 'wideProjected' : 'projected';
+      this[key] ||= this.dev.createTexture({ size, format: 'rgba8unorm',
+        mipLevelCount: this.levels.length, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+      source = this[key];
+      const level = (baseMipLevel: number) => source.createView({ baseMipLevel, mipLevelCount: 1 });
+      this.surface(surface, level(0), 'rgba8unorm', span, size);
+      params = { ...params, uRot: 0, uSpan: span };
+      if (params.uBloom) for (let i = 1; i < this.levels.length; i++)
+        this.screenPass(level(i-1), level(i), 'rgba8unorm');
+    }
+    this.screenPass(source.createView(), output, fmt, params);
     this.flush();
   }
   // the picture into the canvas (or into `target`, a texture view of format fmt, for tests); ends the frame
@@ -906,23 +1151,34 @@ export class StirGPU {
     this.flushRd();
     if (!target && !this.ctx) { this.flush(); return; }
     const post = !target && this.needsLens?.();
-    const view = target || (post ? this.lensSource(params.uRes[0], params.uRes[1]) : this.ctx.getCurrentTexture().createView());
+    const period = post && this.surfacePeriod?.() || 0;
+    this.copies = period ? Math.max(1, Math.round(1/(period*params.uZoom))) : 1;
+    // Keep long charts detailed even when the window is much narrower than the field.
+    const output = params.uRes;
+    if (period && kind==='draw' && this.continuous?.()) {
+      const max = this.dev.limits.maxTextureDimension2D;
+      const sheets = this.boundary?.() ? 2 : 1;
+      params = {...params,uRes:[Math.min(max,Math.max(output[0],this.ngs*sheets)),Math.min(max,Math.max(256,this.rows))]};
+    }
+    const view = target || (post ? this.lensSource(params.uRes[0], params.uRes[1],output) : this.ctx.getCurrentTexture().createView());
     // smoothing: with more than ~1.4 chemistry cells per screen pixel, draw a 2^j-box-averaged copy
     // (2^j ≈ cells per pixel; every kinetics' H is linear, so this is the pixel average of H)
-    let side = this.ngs, cell = 1;
+    let side = this.ngs, rows = this.rows, cell = 1;
     if (kind === 'draw' && (params.smooth ?? this.smooth)) {
-      const k = this.ngs / (params.uZoom * Math.min(params.uRes[0], params.uRes[1]));
-      const j = Math.min(Math.log2(this.ngs / 64), Math.max(0, Math.floor(Math.log2(k) + 0.5)));
+      const k = period ? Math.min(this.ngs/params.uRes[0],this.rows/params.uRes[1])
+        : Math.min(this.ngs,this.rows) / (params.uZoom * Math.min(params.uRes[0], params.uRes[1]));
+      const j = Math.min(Math.floor(Math.log2(Math.min(this.ngs,this.rows)/64)), Math.round(Math.log2(k)));
       if (j >= 1) {
-        side = this.ngs >> j; cell = 1 << j;
-        const size = (this.ngs / 2) ** 2 * 8;
+        side = this.ngs >> j; rows = this.rows >> j; cell = 1 << j;
+        const size = this.ngs*this.rows*2;
         if (this.disp?.size !== size) { this.disp?.destroy(); this.disp = this.dev.createBuffer({ label: 'disp', size, usage: GPUBufferUsage.STORAGE }); }
-        this.kernel('resample', RESAMPLE, SPEC.red, {}, this.chem.s[this.chem.cur], this.disp, this.wave.s[this.wave.cur], side, this.ngs, Math.ceil(side / 16), Math.ceil(side / 16));
+        this.kernel('resample', RESAMPLE, SPEC.red, {}, this.chem.s[this.chem.cur], this.disp, this.wave.s[this.wave.cur], side, this.ngs, Math.ceil(side / 16), Math.ceil(rows / 16), rows, this.rows);
         field = this.disp;
       }
     }
-    const pipe = this.pipe(kind, kin, post ? 'rgba8unorm' : fmt || this.format, side);
-    const off = this.uni(SPEC.draw, params, { uCell: cell });
+    const pipe = this.pipe(kind, kin, post ? 'rgba8unorm' : fmt || this.format, side, rows);
+    // Only intermediate pictures can use alpha as a height channel.
+    const off = this.uni(SPEC.draw, params, { uCell: cell, uPeriod: period, uGeometry: post ? 1 : 0 });
     field ||= this.chem.s[this.chem.cur];
     const key = 'draw' + this.bid(field) + ',' + this.bid(this.vel) + ',' + this.bid(this.wave.s[this.wave.cur]);
     let g = this.groups.get(key);
@@ -950,17 +1206,17 @@ export class StirGPU {
   measure(kin, cb) {
     if (this.redBusy || this.lost) return false;
     this.flushRd();
-    const off = this.uni(SPEC.red, {}), cp = this.compute(), nb = this.ngs / 8;
+    const off = this.uni(SPEC.red, {}), cp = this.compute(), nb = this.ngs / 8, nbY = this.rows / 8;
     cp.setPipeline(this.pipe('red', kin));
     cp.setBindGroup(0, this.group(this.chem.s[this.chem.cur], this.chem.s[1 - this.chem.cur], this.wave.s[this.wave.cur]), [off]);
-    cp.dispatchWorkgroups(Math.ceil(nb / 8), Math.ceil(nb / 8));
+    cp.dispatchWorkgroups(Math.ceil(nb / 8), Math.ceil(nbY / 8));
     this.encoder().copyBufferToBuffer(this.blk, 0, this.redStage, 0, this.blk.size);
     const stage = this.redStage;
     this.redBusy = true;
     this.after.push(() => {
       stage.mapAsync(GPUMapMode.READ).then(() => {
         if (this.redStage !== stage || this.lost) { stage.unmap(); return; }
-        const b = new Float32Array(this.redStage.getMappedRange()), n = nb * nb;
+        const b = new Float32Array(this.redStage.getMappedRange()), n = nb * nbY;
         let m = 0, m2 = 0, cv = 0;
         for (let i = 0; i < n; i++) { m += b[4 * i]; m2 += b[4 * i + 1]; cv += b[4 * i + 3]; }
         this.redStage.unmap(); this.redBusy = false;
@@ -971,39 +1227,62 @@ export class StirGPU {
   }
 
   // ---- state ----
-  private resample(src: GPUBuffer, oldSide: number) {
-    this.kernel('resample', RESAMPLE, SPEC.red, {}, src, this.chem.s[0], this.wave.s[0], this.ngs, oldSide);
+  private resample(src: GPUBuffer, oldSide: number, oldRows = oldSide) {
+    this.kernel('resample', RESAMPLE, SPEC.red, {}, src, this.chem.s[0], this.wave.s[0], this.ngs, oldSide, Math.ceil(this.ngs/16), Math.ceil(this.rows/16), this.rows, oldRows);
     this.chem.cur = 0;
     this.flush();
   }
 
-  resizeChem(n: number) {
-    if (n === this.ngs || this.lost) return;
-    if (![512,1024,2048].includes(n)) throw Error('Unsupported chemistry grid');
+  setMetric(settings:MetricSettings | null) {
+    const key = settings && JSON.stringify([this.ngs,this.rows,settings]);
+    if ((this.metric?.key ?? null) === key || this.lost) return this.metric;
     this.flush();
-    const { chem, ngs, blk, redStage } = this;
+    this.groups.clear();
+    this.metric?.buffer.destroy();
+    this.metric=null;
+    if (settings) {
+      const buffer=this.dev.createBuffer({label:'surface metric',size:16*(this.ngs+1)*(this.rows+1),
+        usage:GPUBufferUsage.STORAGE,mappedAtCreation:true});
+      const {substeps,limited}=surfaceMetric(settings,this.ngs,this.rows,new Float32Array(buffer.getMappedRange()));
+      buffer.unmap();
+      this.metric={key,buffer,substeps,limited};
+    }
+    return this.metric;
+  }
+
+  resizeChem(n: number, height = n) {
+    if ((n === this.ngs && height === this.rows) || this.lost) return;
+    if (![n,height].every(x=>Number.isInteger(x) && x>=32 && x%16===0) || n*height>2048**2) throw Error('Unsupported chemistry grid');
+    this.flush();
+    this.setMetric(null);
+    const { chem, ngs, rows, blk, redStage } = this;
     const make = (size: number, label: string) => this.dev.createBuffer({ label, size,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
-    this.ngs = n;
-    this.chem = { s: [make(n*n*8,'chem0'), make(n*n*8,'chem1')], cur: 0 };
-    this.blk = make((n/8)**2*16,'blk');
+    this.ngs = n; this.rows = height;
+    this.disp?.destroy(); this.disp = null;
+    if (this.pipes.size > 128) this.pipes.clear();
+    this.chem = { s: [make(n*height*8,'chem0'), make(n*height*8,'chem1')], cur: 0 };
+    this.blk = make(n*height/4,'blk');
     this.redStage = this.dev.createBuffer({size:this.blk.size,usage:GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
     this.redBusy = false;
-    this.resample(chem.s[chem.cur], ngs);
+    this.resample(chem.s[chem.cur], ngs, rows);
     this.groups.clear();
     for (const b of [...chem.s, blk, redStage]) b.destroy();
   }
 
   // chemistry from RGBA float data (as the WebGL texture uploads it: .xy used)
-  setChem(rgba: Float32Array) {
+  setChem(rgba: Float32Array, width = Math.sqrt(rgba.length/4)) {
     this.flush();
-    const n2 = rgba.length / 4, side = Math.sqrt(n2);
-    if (!Number.isInteger(side) || side > this.ngs || (side & (side-1))) throw Error('Invalid seed size');
+    const n2 = rgba.length / 4, height = n2/width;
+    if (!Number.isInteger(width) || !Number.isInteger(height) || width<=0 || height<=0) throw Error('Invalid seed size');
     const d = new Float32Array(2 * n2);
     for (let i = 0; i < n2; i++) { d[2 * i] = rgba[4 * i]; d[2 * i + 1] = rgba[4 * i + 1]; }
-    if (side !== this.ngs) {
-      this.dev.queue.writeBuffer(this.chem.s[1], 0, d);
-      this.resample(this.chem.s[1], side);
+    if (width !== this.ngs || height !== this.rows) {
+      const temp = d.byteLength > this.chem.s[1].size;
+      const src = temp ? this.dev.createBuffer({size:d.byteLength,usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST}) : this.chem.s[1];
+      this.dev.queue.writeBuffer(src,0,d);
+      this.resample(src,width,height);
+      if (temp) { src.destroy(); this.groups.clear(); }
     } else for (const b of this.chem.s) this.dev.queue.writeBuffer(b, 0, d);
   }
   setWave(rgba: Float32Array) { for (const b of this.wave.s) this.dev.queue.writeBuffer(b, 0, rgba); }
@@ -1017,7 +1296,7 @@ export class StirGPU {
     return out;
   }
   // chemistry as RGBA (z = 0, w = 1, as the WebGL texture after a reaction step) and the wave field (tests)
-  async readChem() { this.flushRd(); const n2 = this.ngs * this.ngs, c = await this.read(this.chem.s[this.chem.cur]), o = new Float32Array(4 * n2);
+  async readChem() { this.flushRd(); const n2 = this.ngs * this.rows, c = await this.read(this.chem.s[this.chem.cur]), o = new Float32Array(4 * n2);
     for (let i = 0; i < n2; i++) { o[4 * i] = c[2 * i]; o[4 * i + 1] = c[2 * i + 1]; o[4 * i + 3] = 1; } return o; }
   async readWave() { this.flushRd(); return this.read(this.wave.s[this.wave.cur]); }   // (flush first: a batch moves .cur)
 }
@@ -1031,9 +1310,12 @@ export class FluidLink {
   declare urms: number; declare wrms: number; declare umax: number; declare nsub: number;
   declare speed: number; declare lastT: number;
   declare did: boolean; declare ring: { c: GPUBuffer, v: GPUBuffer, busy: boolean }[];
-  constructor(gf, st: StirGPU) {
-    this.gf = gf; this.st = st; this.n = gf.n;
-    const n2 = gf.n * gf.n; this.u = new Float64Array(n2); this.v = new Float64Array(n2); this.w = new Float64Array(n2);
+  declare nx: number; declare ny: number; declare map: [number, number];
+  // map: the chemistry chart's share of the flow domain (½ along a cover), for jog positions given in chart terms.
+  // u, v, w are what the chemistry reads (a surface flow: resampled onto the chart's cover, ox × oy)
+  constructor(gf, st: StirGPU, map: [number, number] = [1, 1]) {
+    this.gf = gf; this.st = st; this.n = gf.n; this.nx = gf.ox; this.ny = gf.oy; this.map = map;
+    const n2 = gf.ox * gf.oy; this.u = new Float64Array(n2); this.v = new Float64Array(n2); this.w = new Float64Array(n2);
     this.urms = 0; this.wrms = 0; this.umax = 0; this.nsub = 1; this.did = false; this.speed = 1; this.lastT = 0;
     const R = GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST;
     this.ring = [0, 1, 2].map(() => ({ c: st.dev.createBuffer({ size: 64, usage: R }), v: st.dev.createBuffer({ size: n2 * 16, usage: R }), busy: false }));
@@ -1043,7 +1325,7 @@ export class FluidLink {
   setShells(s) { this.gf.setShells(s); }
   kickBand(b) { this.gf.kickBand(b); }
   reset() { this.gf.reset(); this.u.fill(0); this.v.fill(0); this.w.fill(0); this.urms = this.wrms = this.umax = 0; }
-  addVortex(x0, y0, wpk, sigma) { this.gf.addVortex(x0, y0, wpk, sigma); }
+  addVortex(x0, y0, wpk, sigma) { this.gf.addVortex(x0 * this.map[0], y0 * this.map[1], wpk, sigma); }
   advance(T, amps, gain) {
     this.gf.advance(T, amps, gain, this.st.encoder()); this.did = true; this.lastT = T;
     this.st.after.push(() => this.gf.afterSubmit());   // the substep cap's GPU timing
@@ -1055,7 +1337,7 @@ export class FluidLink {
     const T = this.lastT, gf = this.gf;
     const r = this.ring.find((x) => !x.busy); if (!r) return;
     const e = this.st.encoder();
-    e.copyBufferToBuffer(this.gf.buf.ctrl, 0, r.c, 0, 64); e.copyBufferToBuffer(this.gf.buf.vel, 0, r.v, 0, r.v.size);
+    e.copyBufferToBuffer(this.gf.buf.ctrl, 0, r.c, 0, 64); e.copyBufferToBuffer(this.gf.outBuf, 0, r.v, 0, r.v.size);
     r.busy = true;
     this.st.after.push(() => {
       Promise.all([r.c.mapAsync(GPUMapMode.READ), r.v.mapAsync(GPUMapMode.READ)]).then(() => {

@@ -62,6 +62,9 @@ button.pri{background:var(--acc);color:#04121a;border-color:transparent;font-wei
 .ro div{font-size:11px;color:var(--dim)}.ro b{display:block;color:var(--ink);font:600 15px "Inter Tight",sans-serif;font-variant-numeric:tabular-nums}
 #map{width:100%;height:170px;display:block;margin-top:6px}
 .row{display:grid;grid-template-columns:86px 1fr 52px;align-items:center;gap:8px;margin:6px 0}
+#flowGrid{min-width:0}
+#flowStatus{color:var(--dim);white-space:nowrap}
+#flowStatus.slow{color:#ffd678}
 .opt .row{grid-template-columns:104px 1fr 44px}
 .row.sw{grid-template-columns:18px 92px 1fr 52px}.row.sw.wide{grid-template-columns:18px 128px 1fr 44px}.row.sw input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:var(--acc)}
 .row.btn{grid-template-columns:84px 1fr 44px auto}.row.btn button{min-height:28px;padding:3px 8px;font-size:11.5px;border-radius:999px;white-space:nowrap}
@@ -70,6 +73,11 @@ input[type=range]{width:100%;accent-color:var(--acc);height:28px}
 .chk{display:flex;align-items:center;gap:8px;margin:6px 0;font-size:13px;min-height:28px}.chk input{width:18px;height:18px;flex:none;margin:0;accent-color:var(--acc)}
 .chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}.chips button{min-height:30px;padding:4px 9px;font-size:12px;border-radius:999px}
 .sub2{font-size:11.5px;color:var(--dim);margin:10px 0 2px}
+#geoBands summary{cursor:pointer;font-size:12px;padding:6px 0}
+#geoRoutes .row{grid-template-columns:60px minmax(0,1fr) 68px}
+#geoRoutes select,#geoRoutes input{width:100%;min-width:0;box-sizing:border-box}
+#geoRoutes input{background:transparent;color:inherit;border:1px solid var(--line);border-radius:4px;padding:4px}
+#geoRoutes input:disabled{opacity:.35}
 .seg{display:grid;grid-template-columns:1fr 1fr;gap:0;border:1px solid var(--line);border-radius:10px;overflow:hidden;margin:2px 0 6px}
 .seg button{border:0;border-radius:0;min-height:34px;padding:6px 8px;font-size:12.5px;background:transparent;color:var(--dim)}
 .seg button+button{border-left:1px solid var(--line)}
@@ -93,8 +101,8 @@ body:not([data-kin=gs]) .kgs,body:not([data-kin=bru]) .kbru{display:none}
 
   <div class="gsonly">
   <div class="row"><label for="kin-sel">Kinetics</label><select id="kin-sel" style="grid-column:span 2"><option value="gs" selected>Gray–Scott</option></select></div>
-  <div class="row"><label for="chemGrid">Chemistry grid</label><select id="chemGrid" style="grid-column:span 2" disabled>
-    <option value="auto">Auto</option><option value="512">512²</option><option value="1024">1024²</option><option value="2048">2048²</option>
+  <div class="row"><label for="chemGrid">Cell budget</label><select id="chemGrid" style="grid-column:span 2" disabled>
+    <option value="auto">Auto</option><option value="256">256²</option><option value="512">512²</option><option value="1024">1024²</option><option value="2048">2048²</option>
   </select></div>
   <div id="gridStatus" role="status" style="font-size:12px;opacity:.78;margin:0 0 8px">Checking graphics support…</div>
   <label class="chk" title="Average the chemistry cells under each screen pixel when the grid is finer than the screen (WebGPU)"><input type="checkbox" id="smoothView" disabled> Smooth fine grids</label>
@@ -138,10 +146,9 @@ body:not([data-kin=gs]) .kgs,body:not([data-kin=bru]) .kbru{display:none}
   <section class="blk sec" data-sec="flow">
     <h2 class="sec-h"><button class="sec-t" aria-expanded="true"><span>Flow and reaction</span><span class="car" aria-hidden="true">▾</span></button></h2>
     <div class="sec-body">
-      <div class="row"><label for="flowGrid">Flow grid</label><select id="flowGrid" style="grid-column:span 2" disabled title="Changing resolution restarts the flow. Larger grids require more GPU time.">
+      <div class="row"><label for="flowGrid">Flow grid</label><select id="flowGrid" disabled title="Changing resolution restarts the flow. Larger grids require more GPU time.">
         <option value="64">64²</option><option value="128">128²</option><option value="256">256²</option><option value="512">512² · High load</option>
-      </select></div>
-      <div id="flowStatus" role="status" hidden style="font-size:12px;opacity:.78;margin:0 0 8px"></div>
+      </select><output id="flowStatus" aria-label="Actual flow speed" aria-live="off" title="Percentage of requested flow speed">100%</output></div>
       <div class="row"><label for="eddyScale">Vortex scale</label><input type="range" id="eddyScale" min="0.5" max="2" step="0.05" value="1"><output id="eddyScalev"></output></div>
       <div class="row"><label for="stir">Stir gain</label><input type="range" id="stir" min="0" max="3" step="0.05" value="3"><output id="stirv"></output></div>
       <div class="row"><label for="flow">Flow speed</label><input type="range" id="flow" min="0" max="3" step="0.05" value="2"><output id="flowv"></output></div>
@@ -207,6 +214,48 @@ body:not([data-kin=gs]) .kgs,body:not([data-kin=bru]) .kbru{display:none}
       <div class="row sw"><span></span><label for="bloom">Bloom</label><input type="range" id="bloom" min="0" max="1" step="0.05" value="0"><output id="bloomv"></output></div>
     </div>
     <div id="lensSec">
+      <div class="sub2">Geometry</div>
+      <div class="row"><label for="geoPreset">Preset</label><select id="geoPreset" style="grid-column:span 2"><option value="">Custom</option></select></div>
+      <div class="row"><label for="geoShape">Surface</label><select id="geoShape" style="grid-column:span 2"><option value="0">Flat</option><option value="1">Cylinder</option><option value="2">Torus</option><option value="3">Sphere</option><option value="4">Möbius strip</option><option value="5">Klein bottle</option><option value="6">Torus knot</option></select></div>
+      <div class="row"><label for="geoCamera">Camera</label><select id="geoCamera" style="grid-column:span 2"><option value="0">Interior</option><option value="1">Exterior</option></select></div>
+      <div class="row"><label for="geoSpeed">Speed</label><input type="range" id="geoSpeed" min="-90" max="90" step="1" value="9"><output id="geoSpeedv"></output></div>
+      <div class="row"><label for="geoTravel">Path offset</label><input type="range" id="geoTravel" min="-360" max="360" step="1" value="0"><output id="geoTravelv"></output></div>
+      <div class="row"><label for="geoFov">Field of view</label><input type="range" id="geoFov" min="35" max="125" step="1" value="75"><output id="geoFovv"></output></div>
+      <div class="row"><label for="geoRoll">Roll</label><input type="range" id="geoRoll" min="-180" max="180" step="1" value="0"><output id="geoRollv"></output></div>
+      <div class="row"><label for="geoBend">Bend radius</label><input type="range" id="geoBend" min="1.5" max="9" step="0.1" value="3"><output id="geoBendv"></output></div>
+      <div class="row"><label for="geoKnot">Knot</label><select id="geoKnot" style="grid-column:span 2"><option value="0">Trefoil (2, 3)</option><option value="1">Cinquefoil (2, 5)</option><option value="2">Torus (3, 4)</option><option value="3">Torus (3, 5)</option></select></div>
+      <div class="gsonly" id="domainControls">
+        <div class="sub2">Simulation domain</div>
+        <div class="row"><label for="domainMode">Grid shape</label><select id="domainMode" style="grid-column:span 2">
+          <option value="auto">Automatic rectangle</option><option value="custom">Custom aspect</option><option value="square">Legacy square</option>
+        </select></div>
+        <div class="row" hidden><label for="domainRatio">Width / height</label><input id="domainRatio" type="number" min="0.125" max="64" step="any" value="3" style="width:100%"></div>
+        <div id="domainInfo" class="sub2"></div>
+        <div id="metricControls" hidden>
+          <label class="chk"><input id="metricDiffusion" type="checkbox" checked> Surface diffusion</label>
+          <div id="metricInfo" role="status" style="font-size:12px;opacity:.8"></div>
+          <label class="chk"><input id="metricFlow" type="checkbox" checked> Surface flow</label>
+          <div id="flowInfo" role="status" style="font-size:12px;opacity:.8"></div>
+        </div>
+      </div>
+      <div class="row"><label for="geoTiles">Along path</label><input type="range" id="geoTiles" min="1" max="20" step="1" value="1"><output id="geoTilesv"></output></div>
+      <div class="row"><label for="geoAcross">Around tube</label><input type="range" id="geoAcross" min="1" max="8" step="1" value="1"><output id="geoAcrossv"></output></div>
+      <div class="row"><label for="geoRadius">Tube radius</label><input type="range" id="geoRadius" min="0.15" max="0.8" step="0.01" value="0.46"><output id="geoRadiusv"></output></div>
+      <div class="row"><label for="geoLobes">Lobes</label><input type="range" id="geoLobes" min="2" max="12" step="1" value="5"><output id="geoLobesv"></output></div>
+      <div class="row"><label for="geoDepth">Lobe depth</label><input type="range" id="geoDepth" min="0" max="0.5" step="0.01" value="0"><output id="geoDepthv"></output></div>
+      <div class="row"><label for="geoTwists">Tube twist</label><input type="range" id="geoTwists" min="-6" max="6" step="1" value="0"><output id="geoTwistsv"></output></div>
+      <div class="row"><label for="geoDisplace">Displacement</label><input type="range" id="geoDisplace" min="-0.9" max="0.9" step="0.01" value="0"><output id="geoDisplacev"></output></div>
+      <div class="row"><label for="geoSoft">Smoothing</label><input type="range" id="geoSoft" min="0" max="3" step="0.1" value="1.2"><output id="geoSoftv"></output></div>
+      <div class="row"><label for="geoBC">Boundaries</label><select id="geoBC" style="grid-column:span 2"><option value="1">Match surface</option><option value="0">Periodic + mirrored view</option></select></div>
+      <div class="row"><label for="geoTilt">Orbit tilt</label><input type="range" id="geoTilt" min="-90" max="90" step="1" value="32"><output id="geoTiltv"></output></div>
+      <div class="row"><label for="geoDistance">Distance</label><input type="range" id="geoDistance" min="0.65" max="2" step="0.01" value="1"><output id="geoDistancev"></output></div>
+      <details id="geoBands" hidden>
+        <summary>Geometry by audio band</summary>
+        <label><input type="checkbox" id="geoAudio" checked> Enable band modulation</label>
+        <div class="sub2">Choose a destination and its signed offset at full level. Offsets add together before kick envelopes.</div>
+        <div id="geoRoutes"></div>
+      </details>
+      <div id="geoNote" class="hint">3D surfaces require WebGPU.</div>
       <div class="sub2">Lens</div>
       <div class="row sw" data-mode="gs"><span></span><label for="zoom">Zoom</label><input type="range" id="zoom" min="-4" max="2" step="0.05" value="-1"><output id="zoomv"></output></div>
       <div class="row sw" data-mode="mfg"><span></span><label for="mzoom">Zoom</label><input type="range" id="mzoom" min="-4" max="2" step="0.05" value="-1"><output id="mzoomv"></output></div>
@@ -515,6 +564,40 @@ body[data-theme] #rec.on{background:#b3261e;border-color:#e0453a;color:#fff}
 #studio .st-sp{flex:1}
 #studio .st-dim{color:var(--dim)}
 #studio .st-chk{display:flex;align-items:center;gap:5px;color:var(--dim)}
+#studio:has(#ke:not([hidden])){max-height: min(65vh, calc(100vh - 105px))}
+#ke:not([hidden]){display:grid;grid-template-columns:170px minmax(0,1fr);gap:10px;border-bottom:1px solid var(--line);padding:5px 0 10px;margin-bottom:8px}
+#ke .kb-head{grid-column:1/-1;margin:0}
+#ke .kb-head input[type=text]{background:#ffffff0d;border:1px solid var(--line);border-radius:6px;width:150px;padding:4px 7px}
+#kbColor{padding:0;width:30px;height:24px;background:none;border:none;cursor:pointer}
+#keList{max-height:194px;overflow:auto}
+#studio #kbTools{gap:5px;margin:4px 0 8px}
+#kbTypes{display:flex;flex-wrap:wrap;gap:4px}
+#studio #kbTools button,#studio #kbTools select{min-height:25px;padding:3px 7px}
+#kbTypes button{max-width:154px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#kbTypes button[aria-pressed=true]{border-color:currentColor}
+#kbCount{min-width:78px}
+#studio [popover]:not(:popover-open){display:none}
+#ksBar{border-top:1px solid var(--line);padding-top:5px}
+#ksFields:not([hidden]){display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+#ksFields input[type=color]{width:24px;height:23px;padding:0;border:none;background:none;cursor:pointer}
+#ke #ksName{width:115px}
+#ke #ksGain{width:57px}
+#ke #ksStatus{color:var(--dim)}
+#studio #ksRow{align-items:center}
+#ksRow button{min-height:24px;padding:2px 8px;font-size:12px}
+#keFeedback{display:flex;align-items:center;gap:8px;margin:2px 0 6px}
+#keFeedback button{flex:none;color:#7fe0ff}
+#keValue{white-space:nowrap;min-width:98px;font-variant-numeric:tabular-nums;color:#ffd678}
+#keAdd{margin:8px 0;width:100%;min-width:0}
+#keAdd optgroup,#ksPreset optgroup{background:#111824;color:#97dcf4}
+#keAdd option,#ksPreset option{color:var(--ink)}
+#keList button{overflow-wrap:anywhere}
+#ke button,#ke select,#ke input[type=number]{min-height:26px;padding:3px 7px;font-size:12px}
+#ke input[type=number]{width:72px;border-radius:6px;background:#ffffff0d;border:1px solid var(--line)}
+#keList label{display:flex;align-items:center;gap:5px;margin-bottom:3px}
+#keList button{flex:1;text-align:left}
+#keList button[aria-pressed=true],#stEditKick[aria-expanded=true]{color:#ffd678;background:#ffd6781c;border-color:#ffd67888}
+#keGraph{display:block;width:100%;height:145px;touch-action:none;cursor:crosshair;background:#05081085;border-radius:7px;margin-bottom:5px}
 #stRows{overflow-y:auto;min-height:0}
 #studio .st-row{display:grid;grid-template-columns:170px minmax(0,1fr);gap:8px;align-items:stretch;margin-bottom:4px}
 #studio .st-row canvas{width:100%;display:block;border-radius:6px;background:rgba(255,255,255,.035);touch-action:none;cursor:crosshair}
@@ -528,6 +611,17 @@ body[data-theme] #rec.on{background:#b3261e;border-color:#e0453a;color:#fff}
 #studio .st-back,#studio .st-x{font-size:11px;padding:2px 6px}
 #studio .st-back{align-self:flex-start;margin-top:3px;width:auto}
 #studio .st-back[hidden]{display:none}
+#studio .st-grp{display:flex;align-items:center;gap:4px}
+#studio .st-grp button{padding:4px 7px}
+#stBpm{width:72px;font-size:12px;padding:3px 5px}
+#stArm[aria-pressed=true]{background:#c0392b;border-color:#e74c3c;color:#fff}
+#studio .st-src{font-size:11px;padding:2px 6px;width:auto}
+#studio .st-src[aria-pressed=true]{border-color:var(--accent,#ff9a3c);color:var(--accent,#ff9a3c)}
+#studio .st-set{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;padding:2px 0 6px 178px;font-size:12px}
+#studio .st-set label{display:flex;align-items:center;gap:6px}
+#studio .st-set input[type=range]{width:110px}
+#studio .st-set output{min-width:38px;color:var(--dim)}
+#studio .st-set select,#studio .st-set button{font-size:12px;padding:3px 8px;width:auto}
 #stEmpty{margin:6px 0 2px 178px;line-height:1.4}
 body.studio #panel{max-height:calc(100% - 46vh - 120px)}
 body.bare #studio,body.vj #studio{display:none}
@@ -565,19 +659,101 @@ body.rec #recMask{outline-color:#e0453a}
     <b>Studio</b><span id="stSong" class="st-dim"></span>
     <select id="stAdd" aria-label="Add an automation lane"></select>
     <label class="st-chk" title="The kicks below drive the picture instead of live detection"><input type="checkbox" id="stUseKicks" checked> Use these kicks</label>
+    <button id="stEditKick" aria-controls="ke" aria-expanded="false">Kick editor</button>
     <button id="stKickReset" hidden title="Forget your kick edits and use the analysed kicks">Reset kicks</button>
     <button id="stBackAll" hidden title="Sliders moved by hand follow their lanes again"></button>
-    <span id="stMsg" class="st-dim" role="status"></span>
     <span class="st-sp"></span>
     <button id="stZoomOut" aria-label="Zoom out" title="Zoom out (or scroll on the timeline)">−</button><button id="stZoomIn" aria-label="Zoom in" title="Zoom in (or scroll on the timeline)">+</button><button id="stFit" title="Show the whole song">Fit</button>
     <button id="stExport" title="Save this song's lanes and kicks as a file">Export</button><button id="stImport" title="Load lanes and kicks from a file">Import</button>
     <button id="stClose" aria-label="Close Studio" title="Close (S)">×</button>
     <input type="file" id="stFile" accept=".json,application/json" hidden>
   </div>
+  <div class="st-bar">
+    <span class="st-grp"><span class="st-dim">Grid</span><input type="number" id="stBpm" min="40" max="250" step="0.01" aria-label="Tempo in BPM"><span class="st-dim">BPM</span><button id="stTap" title="Tap along from the first beat of a bar (while paused: put the bar line at the playhead)">Tap</button><button id="stNudgeL" aria-label="Move the grid earlier" title="Move the grid 10 ms earlier (Shift: one beat)">◂</button><button id="stNudgeR" aria-label="Move the grid later" title="Move the grid 10 ms later (Shift: one beat)">▸</button><button id="stGridAuto" hidden title="Use the tempo estimated from the kicks again">Auto</button></span>
+    <label class="st-chk" title="Points and kicks snap to the grid (hold Alt while dragging to place freely)">Snap <select id="stSnap"><option value="0">Off</option><option value="4">Bar</option><option value="1">Beat</option><option value="0.5">1/2</option><option value="0.25">1/4</option><option value="0.125">1/8</option></select></label>
+    <button id="stArm" aria-pressed="false" title="Record slider moves (by hand or MIDI) into lanes while the song plays">● Arm</button>
+    <span id="stMsg" class="st-dim" role="status"></span>
+  </div>
   <div id="stRows">
+    <div id="ke" hidden>
+      <div class="st-bar kb-head">
+        <b>Editing</b><select id="kbEdit" aria-label="Edit kick type"></select>
+        <input id="kbColor" type="color" aria-label="Marker color" title="Timeline marker color">
+        <input id="kbName" type="text" maxlength="32" aria-label="Kick type name">
+        <button id="kbNew">+ Type</button><button id="kbCopy">Duplicate</button>
+        <button id="kbDelete" title="Move these kicks to slot 1 and delete the type">Delete type</button>
+        <select id="ksPreset" aria-label="Load kick preset" title="Replace all envelopes for this kick type in the selected scope"></select>
+        <button id="ksUndo" hidden>Undo preset</button>
+        <span id="kbPlaying" class="st-dim"></span>
+      </div>
+      <div id="ksBar" class="st-bar kb-head">
+        <b>Apply to</b><select id="ksScope" aria-label="Envelope scope"></select>
+        <span id="ksFields" hidden>
+          <input type="color" id="ksColor" aria-label="Section color">
+          <input type="text" id="ksName" aria-label="Section name" maxlength="32">
+          <label>Start <input type="number" id="ksStart" step="0.001"> s</label>
+          <label>End <input type="number" id="ksEnd" step="0.001"> s</label>
+          <label>Intensity <input type="number" id="ksGain" min="0" max="200" step="5"> %</label>
+          <button id="ksDelete">Delete section</button>
+        </span>
+        <button id="ksReset" hidden>Clear overrides</button><span id="ksStatus"></span>
+      </div>
+      <div>
+        <label class="st-chk"><input id="keOn" type="checkbox"> Custom envelopes</label>
+        <label class="st-chk" title="Mute built-in kick pulses, low-band boosts and jumps. Audio bands and Studio lanes keep running."><input id="keOnly" type="checkbox"> Custom kicks only</label>
+        <select id="keAdd" aria-label="Add kick parameter"></select>
+        <div id="keList"></div>
+      </div>
+      <div>
+        <div id="keFeedback"><button id="keTest" hidden title="Preview just this view envelope once, even while paused">Test view</button>
+          <output id="keValue" hidden></output><span id="keNote" class="st-dim"></span></div>
+        <div id="keDetail" hidden>
+          <div class="st-bar">
+            <select id="keMode" aria-label="Modulation mode"><option value="target">Target</option><option value="add">Add</option><option value="multiply">Multiply</option><option value="accumulate">Accumulate</option></select>
+            <label><span id="keLabel">Peak</span> <input type="number" step="any" id="keAmount"></label>
+            <label>Length <input type="number" min="10" max="5000" id="keMs"> ms</label>
+            <select id="kePreset" aria-label="Apply envelope shape"></select>
+            <button id="keCopy">Copy shape</button><button id="kePaste">Paste</button>
+            <span class="st-sp"></span><button id="keRemove">Remove</button>
+          </div>
+          <div class="st-bar" id="kcBar">
+            <select id="kcView" aria-label="Waveform overlay"><option value="">Audio overlay off</option><option value="both">Wave + envelope</option><option value="wave">Waveform</option><option value="env">Envelope</option></select>
+            <select id="kcSource" aria-label="Reference audio"><option value="song">Selected kick</option><option value="sample" disabled>Sample</option></select>
+            <button id="kcImport">Import sample</button><input type="file" id="kcFile" accept="audio/*,.wav,.flac,.mp3" hidden>
+            <button id="kcFit" title="Set length to the sample or distance to the next hit">Fit length</button>
+            <button id="kcCapture" title="Replace this curve with the reference amplitude envelope">Capture</button>
+            <button id="kcUndo" hidden>Undo capture</button>
+            <span id="kcStatus" class="st-dim" role="status"></span>
+          </div>
+          <div class="st-bar" id="kcSettings" hidden>
+            <select id="kcBand" aria-label="Frequency band"><option value="0,0">Full range</option><option value="20,160">Sub + bass</option><option value="40,300">Kick body</option><option value="160,1600">Harmonics</option><option value="1600,10000">Click</option><option value="custom">Custom Hz</option></select>
+            <span id="kcRange" hidden><input type="number" id="kcLo" min="0" max="20000" value="40" aria-label="Low cutoff"> – <input type="number" id="kcHi" min="1" max="24000" value="300" aria-label="High cutoff"> Hz</span>
+            <label>Offset <input id="kcOffset" type="number" step="1" value="0"> ms</label>
+            <label>Smooth <input id="kcSmooth" type="number" min="1" max="150" value="8"> ms</label>
+            <label>Gain <input id="kcGain" type="number" min="0.1" max="5" step="0.1" value="1"> ×</label>
+            <select id="kcDetail" aria-label="Capture detail"><option value=".06">Few points</option><option value=".025" selected>Balanced</option><option value=".01">Detailed</option></select>
+          </div>
+          <canvas id="keGraph" aria-label="Kick envelope over time"></canvas>
+          <span class="st-dim">Click to add · Drag to move · Double-click to delete · Shift/Alt-drag between points to bend · <span id="keEnd">End returns to base</span></span>
+        </div>
+      </div>
+    </div>
     <div class="st-row"><div class="st-head"><div class="st-name"><b>Song</b><span class="st-dim">click to seek · scroll to zoom</span></div></div><canvas id="stRuler" height="54"></canvas></div>
+    <div class="st-row" id="ksRow" hidden>
+      <div class="st-head"><div class="st-name"><b>Sections</b><span class="st-dim">Drag to draw or resize</span></div><button id="ksAdd" title="Add a section at the playhead">+ Add</button></div>
+      <canvas id="ksTrack" height="34" title="Drag empty space to create a section. Drag a section to move it or an edge to resize. Hold Alt to ignore snapping."></canvas>
+    </div>
     <div class="st-row"><div class="st-head"><div class="st-name"><b>Kicks</b><span id="stKickInfo" class="st-dim"></span></div></div><canvas id="stKicks" height="54" title="Click to add a kick · drag to move it (up/down: strength) · double-click to delete"></canvas></div>
-    <p id="stEmpty" class="st-dim">Add a lane with “+ Lane…” to automate a slider over the song. Click to add points, drag them, double-click to delete, Alt- or Shift-drag between two points to curve that segment.</p>
+    <div class="st-bar" id="kbTools" hidden>
+      <span id="kbCount"></span>
+      <select id="kbSelect" aria-label="Select kicks">
+        <option value="">Select…</option><option value="all">All kicks</option><option value="type">All of edited type</option>
+        <option value="2">Every 2nd</option><option value="4">Every 4th</option><option value="8">Every 8th</option><option value="clear">Clear</option>
+      </select>
+      <span class="st-dim">Assign</span><span id="kbTypes"></span>
+      <span class="st-dim">Shift for range · Ctrl to toggle · 1–9 to assign</span>
+    </div>
+    <p id="stEmpty" class="st-dim">Add a lane with “+ Lane…” to automate a slider over the song. Click to add points, drag them, double-click to delete, Alt- or Shift-drag between two points to curve that segment. ♪ makes a lane follow the music; ● Arm records your slider moves.</p>
   </div>
 </section>
 <div id="recMenu" role="dialog" aria-label="Recording options" hidden>

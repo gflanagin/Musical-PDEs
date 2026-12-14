@@ -1,7 +1,13 @@
 import './rec.ts';   // load order: the previous module first (see src/main.ts)
 import { sections } from './music.ts';
-import { $ } from './config.ts';
-import { prm, sim } from './state.ts';
+import { $, clamp } from './config.ts';
+import { geometryBand, response } from './sim.ts';
+import { hooks, prm, sim } from './state.ts';
+import { geometryControls } from './geomusic.ts';
+import { geometryTargets } from './kicktargets.ts';
+import { knots, knotPaths, bottlePath, domainPlan } from './domain.ts';
+import { compatibleMetric } from './metric.ts';
+import { syncDomain } from './gpu.ts';
 import { wgActive, wgx, P, bindTex, canvas, gl, renderReady, mfg, pass, prog, setUniforms, tex, vao } from './gpu.ts';
 import { last } from './boot.ts';
 import { rec } from './rec.ts';
@@ -62,20 +68,63 @@ void main(){
     const s = document.querySelector(`section[data-sec="${HOME[prm.mode] || 'view'}"] > .sec-body`);
     if (s) { s.insertBefore(sec, s.querySelector(':scope > [data-sec="trk"]')); home = prm.mode; }   // above Flow tracers
     sec.querySelectorAll('[data-mode]').forEach((r) => (r.hidden = r.dataset.mode !== prm.mode));   // each mode's own Zoom
+    showGeometry();
   }
-  // the identity map (nothing to do)
-  const idle = () => !(on.mir || (on.rot && st.rot) || (on.spin && st.spin) || (on.tw && st.tw) || (on.bul && st.bul) || (on.kick && st.kick));
-  wgx.needsLens = () => !sim.hold && (!idle() || ((prm.mode !== 'gs' || prm.view < 2) && prm.bloom > 0));
+  // Use the same effective values to schedule the WebGPU post-pass and to draw it.
+  function view() {
+    const base = on.bul ? st.bul : 0;
+    const bulge = response('bulge', base, base + (on.kick ? st.kick * (sim.pulse || 0) : 0));
+    const twist = response('twist', on.tw ? st.tw : 0);
+    const rot = response('rotate', on.rot ? st.rot : 0);
+    const bloom = prm.mode !== 'gs' || prm.view < 2 ? response('bloom', prm.bloom) : 0;
+    return { bulge, twist, rot, bloom, active: !!((wgActive() && geo.Shape) || on.mir || rot || (on.spin && st.spin) || twist || bulge || bloom) };
+  }
+  wgx.needsLens = () => !sim.hold && view().active;
+  wgx.boundary = () => geo.BC && (geo.Shape === 4 || geo.Shape === 5) ? geo.Shape : 0;
+  wgx.surfacePeriod = () => !sim.hold && (geo.Shape === 2 || geo.Shape === 6 || wgx.boundary()) ? (prm.mode === 'cla' ? 2 : 1) : 0;
   function apply(dt) {
     place();
-    const bloom = prm.mode !== 'gs' || prm.view < 2 ? prm.bloom : 0;
-    if (!renderReady() || (idle() && !bloom) || sim.hold || (prm.mode === 'mfg' && !mfg)) return;
+    if (gpuAvailable !== wgActive()) showGeometry();
+    const { bulge, twist, rot, bloom, active } = view();
+    if (!renderReady() || !active || sim.hold || (prm.mode === 'mfg' && !mfg)) return;
     st.phase = on.spin ? (st.phase + st.spin * dt) % 360 : 0;
     const W = canvas.width, H = canvas.height;
     const D = Math.PI / 180;
-    const params = { uBloom: bloom, uRes: [W, H], uMir: on.mir ? st.mir : 0, uN: st.n, uRot: ((on.rot ? st.rot : 0) + st.phase) * D,
-      uTw: on.tw ? st.tw * D : 0, uExp: Math.pow(2, (on.bul ? st.bul : 0) + (on.kick ? st.kick * (sim.pulse || 0) : 0)) };
-    if (wgActive()) return wgx.st.lens(params);
+    const params = { uBloom: bloom, uRes: [W, H], uMir: on.mir ? st.mir : 0, uN: st.n, uRot: (rot + st.phase) * D,
+      uTw: twist * D, uExp: Math.pow(2, bulge) };
+    if (wgActive()) {
+      if (!geo.Shape) return wgx.st.lens(params);
+      const offsets = music.offsets(geometryBand);
+      function value(id:keyof typeof geometryTargets) {
+        const {min,max} = geometryTargets[id];
+        const base = clamp(geo[id.slice(3)]+(offsets[id] || 0),min,max);
+        // Speed curves are integrated exactly on the kick timeline. Only
+        // free-running speed and live band changes advance the local clock.
+        if (id==='geoSpeed') {
+          if (hooks.monitor===id) hooks.reading={base,result:base+(hooks.motion?.geoSpeed || 0)};
+          return base;
+        }
+        return response(id,base);
+      }
+      phase = (phase + value('geoSpeed') * dt / 360) % 2;
+      const exterior = geo.Camera===1, knot = geo.Shape===6, loop = knot || geo.Shape===2;
+      const plan = wgx.domain();
+      const tiles = loop || plan.active ? Math.round(value('geoTiles')) : 1;
+      const tube = loop || geo.Shape===1;
+      return wgx.st.lens({ ...params, surface: {
+        res: params.uRes, shape: geo.Shape, exterior: geo.Camera, phase: (phase+value('geoTravel')/360)%2,
+        fov: value('geoFov')*D, roll: (value('geoRoll')%360)*D,
+        bend: geo.Shape===2 ? value('geoBend') : geo.Bend,
+        tiles: plan.twisted ? (plan.active ? Math.min(19,2*Math.floor(tiles/2)+1) : 1) : tiles,
+        across: plan.transverse, continuous: plan.active,
+        tilt: (exterior ? value('geoTilt') : geo.Tilt)*D, distance: exterior ? value('geoDistance') : geo.Distance,
+        lobes: tube ? Math.round(value('geoLobes')) : geo.Lobes, depth: tube ? value('geoDepth') : geo.Depth,
+        twists: tube ? Math.round(value('geoTwists')) : geo.Twists, displace: value('geoDisplace'),
+        wind: knots[geo.Knot], radius: knot ? value('geoRadius') : geo.Radius,
+        path: knot ? knotPaths[geo.Knot].inverse : geo.Shape===5 ? bottlePath.inverse : undefined,
+        softness: value('geoSoft'), boundary: wgx.boundary()
+      } });
+    }
     applyGL(params);
   }
   function applyGL(params) {
@@ -98,6 +147,73 @@ void main(){
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
   // ---- controls ----
+  let phase = 0, gpuAvailable = false;
+  const domainMode = $('domainMode'), ratio = $('domainRatio');
+  const geo = { Shape: 0, Camera: 0, Speed: 0, Fov: 0, Roll: 0, Bend: 0, Tiles: 0, Tilt: 0, Distance: 0,
+    Knot: 0, Radius: 0, Lobes: 0, Depth: 0, Twists: 0, Displace: 0, Soft: 0, BC: 0, Travel: 0, Across: 1 };
+  wgx.domain = () => domainPlan(geo,prm.mode==='gs' ? domainMode.value : 'square',
+    clamp(+ratio.value || 1,.125,64),geo.Across);
+  wgx.metricSettings = plan => {
+    const available = plan.active && compatibleMetric(geo,plan.along,plan.transverse);
+    $('metricControls').hidden=!plan.active;
+    $('metricDiffusion').disabled=!available;
+    $('metricInfo').textContent=available ? 'Grid diffusion' :
+      'Grid diffusion. Set both repeat counts to 1 for surface diffusion.';
+    if (!available || !$('metricDiffusion').checked) return null;
+    const {Shape,Bend,Knot,Radius}=geo;
+    return {Shape,Bend,Knot,Radius,along:plan.along};
+  };
+  $('metricDiffusion').onchange=syncDomain;
+  // the flow on the surface itself (a conformal chart; same availability as surface diffusion)
+  wgx.flowMetric = plan => {
+    const available = plan.active && compatibleMetric(geo,plan.along,plan.transverse) && geo.Shape!==0;
+    $('metricFlow').disabled=!available;
+    if (!available || !$('metricFlow').checked) return null;
+    const {Shape,Bend,Knot,Radius}=geo;
+    return {Shape,Bend,Knot,Radius,along:plan.along};
+  };
+  $('metricFlow').onchange=syncDomain;
+  const music = geometryControls(geo,()=>{phase=0; syncDomain();});
+  domainMode.onchange=()=>{showGeometry(); syncDomain();};
+  ratio.onchange=()=>{ratio.value=String(clamp(+ratio.value || 1,.125,64)); syncDomain();};
+  function showGeometry() {
+    gpuAvailable = wgActive();
+    $('geoShape').disabled = !gpuAvailable;
+    $('geoPreset').disabled = !gpuAvailable;
+    $('geoNote').hidden = gpuAvailable;
+    const enabled = gpuAvailable && geo.Shape !== 0;
+    const knot = geo.Shape === 6, loop = geo.Shape === 2 || knot, tube = loop || geo.Shape === 1;
+    const plan = wgx.domain();
+    $('domainControls').hidden=!gpuAvailable || prm.mode!=='gs';
+    ratio.closest('.row').hidden=domainMode.value!=='custom';
+    $('zoom').closest('.row').hidden=prm.mode!=='gs' || (gpuAvailable && (plan.active || plan.twisted));
+    const odd = plan.active && plan.twisted;
+    $('geoTiles').step=odd ? '2' : '1';
+    $('geoTiles').max=odd ? '19' : '20';
+    if (odd && geo.Tiles!==plan.along) {
+      geo.Tiles=plan.along; $('geoTiles').value=String(geo.Tiles); $('geoTilesv').textContent=String(geo.Tiles);
+    }
+    const visible = { Bend: geo.Shape === 2, Tiles: loop || odd, Across: plan.active && geo.Shape!==4,
+      Knot: knot, Radius: knot, BC: geo.Shape===4 || geo.Shape===5,
+      Tilt: geo.Camera === 1, Distance: geo.Camera === 1, Lobes: tube, Depth: tube, Twists: tube };
+    $('geoCamera').options[0].textContent = geo.Shape === 4 ? 'Follow strip' : geo.Shape === 5 ? 'Follow bottle' : 'Interior';
+    for (const key of Object.keys(geo)) {
+      if (key !== 'Shape') $('geo'+key).closest('.row').hidden = !enabled || visible[key] === false;
+    }
+    music.refresh(enabled);
+  }
+  for (const key of Object.keys(geo)) {
+    const el = $('geo'+key), out = $('geo'+key+'v');
+    const update = () => {
+      geo[key] = +el.value;
+      if (out) out.textContent = el.value + (key === 'Speed' ? '°/s' :
+        ['Roll','Tilt','Fov','Travel'].includes(key) ? '°' : key === 'Distance' ? '×' : '');
+      if (key === 'Shape' || key === 'Camera' || key==='BC') showGeometry();
+    };
+    el.addEventListener('input', update); el.addEventListener('change', update); update();
+    if (['Shape','Bend','Radius','Knot','Tiles','Across','BC'].includes(key)) el.addEventListener('change',syncDomain);
+  }
+  showGeometry();
   const bind = (id, key, fmt, parse = parseFloat) => {
     const el = $(id), out = $(id + 'v');
     const set = () => { st[key] = parse(el.value); if (out) out.textContent = fmt(st[key]); };

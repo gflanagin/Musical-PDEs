@@ -4,6 +4,7 @@ import './gpu.ts';   // load order: the previous module first (see src/main.ts)
 import { SpectralFluid } from './fluid.ts';
 import { RD, RD_IDS } from './rd.ts';
 import { drive } from './music.ts';
+import { VORTEX_MAX, CLUSTER_MAX } from './bands.ts';
 import { NFL, SHELLS } from './config.ts';
 import { audio } from './audio.ts';
 import { cmapData } from './shaders.ts';
@@ -22,8 +23,8 @@ export let fluid: any = new SpectralFluid({ n: NFL, shells: SHELLS, rng: () => r
 export function setFluid(f) { fluid = f; }   // src/gpu.ts: the GPU fluid while the WebGPU backend runs the stirred mode
 export const velData = new Float32Array(NFL * NFL * 4);
 export const spatialMaps = [
-  { id: 'eddy', mode: 'gs', label: 'Vortex', max: Math.floor(NFL / 3) },
-  { id: 'cluster', mode: 'mfg', label: 'Cluster', max: 28 },
+  { id: 'eddy', mode: 'gs', label: 'Vortex', max: VORTEX_MAX },
+  { id: 'cluster', mode: 'mfg', label: 'Cluster', max: CLUSTER_MAX },
 ];
 export const spatialIds = spatialMaps.flatMap(({id}) => [id + 'Scale', ...SHELLS.map((_, i) => id + 'K' + i)]);
 export const P0 = { stir: 3.0, flow: 2.0, rLo: 60, rHi: 600, pulse: true, flowPulse: true, stirHi: 3.0, flowHi: 3.0, waves: false, showWaves: false, beta: 600, wfill: 12, wrip: false, wpush: 120, pfix: false, ptau: 0.15, mode: 'gs', mtau: 7, meps: 0.5, mon: 0.5, mcomp: true, mtopk: 2, mcap: false, mlam2: 0.005, mpulse: true, mwaves: false, mwshow: false, mwpush: 120, mwspeed: 0.8, mzoom: 0.5, mview: 0, cmap: 0, material: 0, motion: 0, lighting: 0, relief: 1, multiScale: 0, curvature: 0, occlusion: 0, bloom: 0, btop: false, btopk: 2, gain: [1, 1, 1, 1, 1, 1], alphaMax: 1.5, wspeed: 0.8, kap: 0.0025, zoom: 0.5, view: 0, audioFK: true, splats: true, guard: false, persist: false, turing: false, kin: 'gs', swirl: 1, drive: 0,

@@ -31,6 +31,14 @@ export const BAR = { eps: 0.02, tau: 0.016, Du: 0.2 };
 // (1 + iα)Δ is stable for 8D ≤ 2/(1 + α²), so α ≤ 1.78 at D = 0.06; the α slider stops at 1.6.
 export const CGL = { tau: 0.02, D: 0.06 };
 
+// CPU seeds use the same cell identifications as the GPU stencil.
+export function seedIndex(x:number,y:number,w:number,h:number,bc:number) {
+  const flipX = bc!==0 && (Math.floor(x/w)&1)!==0;
+  const flipY = bc===4 && (Math.floor(y/h)&1)!==0;
+  const row = ((y%h)+h)%h;
+  return (flipX!==flipY ? h-1-row : row)*w + ((x%w)+w)%w;
+}
+
 export const RD = {
   gs: {
     name: 'Gray–Scott', P: ['F', 'k'], lbl: ['F (feed)', 'k (kill)'],
@@ -54,13 +62,13 @@ export const RD = {
     sub: 'Gray–Scott chemicals carried by a 2D Navier–Stokes flow. Audio bands force the flow; loudness and brightness set F and k.',
     eq: 'a<sub>t</sub> + u·∇a = D<sub>a</sub>Δa − ab² + F(1−a)<br>b<sub>t</sub> + u·∇b = D<sub>b</sub>Δb + ab² − (F+k)b',
     music: 'Brightness (spectral centroid) sets the feed rate F; loudness sets how far k sits from the saddle-node curve k = √F/2 − F. The map shows the curve, named regimes and the live point.',
-    seed(n, p, q, rnd) {
-      const d = new Float32Array(n * n * 4);
-      for (let i = 0; i < n * n; i++) { d[4 * i] = 1; d[4 * i + 3] = 1; }
+    seed(n, p, q, rnd, h=n, bc=0) {
+      const d = new Float32Array(n * h * 4);
+      for (let i = 0; i < n * h; i++) { d[4 * i] = 1; d[4 * i + 3] = 1; }
       for (let s = 0; s < 40; s++) {
-        const cx = rnd() * n | 0, cy = rnd() * n | 0, r = 3 + rnd() * 8 | 0;
+        const cx = rnd() * n | 0, cy = rnd() * h | 0, r = 3 + rnd() * 8 | 0;
         for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) {
-          const i = (((cy + y) % n + n) % n) * n + (((cx + x) % n + n) % n);
+          const i = seedIndex((cx+x)|0,(cy+y)|0,n,h,bc);
           d[4 * i] = 0.5 + 0.02 * rnd(); d[4 * i + 1] = 0.25 + 0.02 * rnd();
         }
       }
@@ -106,9 +114,9 @@ fn SPL(s: vec2f, m: f32, d: vec2f) -> vec2f { return vec2f(mix(s.x, 0.5, m), max
     sub: 'Brusselator chemicals carried by a 2D Navier–Stokes flow: Turing spots and stripes that the eddies switch on and off. Loudness sets B, brightness the wavelength.',
     eq: 'u<sub>t</sub> + v·∇u = sD<sub>u</sub>Δu + γ(A − (B+1)u + u²w)<br>w<sub>t</sub> + v·∇w = sD<sub>w</sub>Δw + γ(Bu − u²w)',
     music: 'Loudness sets B from just below the Turing threshold B<sub>c</sub> = (1 + A√(D<sub>u</sub>/D<sub>w</sub>))² (only eddies that the ω swing lifts past it form stripes) to just past the Hopf line B<sub>H</sub> = 1 + A² (dense, high-contrast patterns). Brightness sets the diffusion scale s: the wavelength goes as √s, so bright music gives finer patterns. A = 2, D<sub>w</sub>/D<sub>u</sub> = 8.',
-    seed(n, p, q, rnd) {
-      const d = new Float32Array(n * n * 4), [u0, v0] = this.ss(p, q);
-      for (let i = 0; i < n * n; i++) { d[4 * i] = u0 * (1 + 0.1 * (rnd() - 0.5)); d[4 * i + 1] = v0 * (1 + 0.1 * (rnd() - 0.5)); d[4 * i + 3] = 1; }
+    seed(n, p, q, rnd, h=n, bc=0) {
+      const d = new Float32Array(n * h * 4), [u0, v0] = this.ss(p, q);
+      for (let i = 0; i < n * h; i++) { d[4 * i] = u0 * (1 + 0.1 * (rnd() - 0.5)); d[4 * i + 1] = v0 * (1 + 0.1 * (rnd() - 0.5)); d[4 * i + 3] = 1; }
       return d;
     },
     glsl: `
@@ -151,16 +159,16 @@ fn SPL(s: vec2f, m: f32, d: vec2f) -> vec2f { return vec2f(s.x + 1.5*KA*m, s.y);
     sub: 'An excitable medium (Barkley) carried by a 2D Navier–Stokes flow: onsets launch waves, and the flow tears them into spirals. Loudness sets the excitability, brightness the band width.',
     eq: 'u<sub>t</sub> + v·∇u = Δu + ε<sup>−1</sup>u(1−u)(u − (w+b)/a)<br>w<sub>t</sub> + v·∇w = u − w',
     music: 'Loudness lowers the threshold b (more excitable: faster waves, tighter spirals); quiet parts raise it until waves can barely travel. Brightness lowers a: thinner bands. Each onset excites a spot, and the stirring breaks the rings into spirals. The curve is where a pulse stops propagating in this discretization. ε = 0.02.',
-    seed(n, p, q, rnd) {
+    seed(n, p, q, rnd, h=n, bc=0) {
       // a few broken fronts: an excited strip with a refractory strip behind it; the free ends curl into spirals
-      const d = new Float32Array(n * n * 4);
-      for (let i = 0; i < n * n; i++) d[4 * i + 3] = 1;
+      const d = new Float32Array(n * h * 4);
+      for (let i = 0; i < n * h; i++) d[4 * i + 3] = 1;
       for (let s = 0; s < 8; s++) {
-        const cx = rnd() * n, cy = rnd() * n, th = 2 * Math.PI * rnd(), L = 40 + 80 * rnd(), ex = Math.cos(th), ey = Math.sin(th);
+        const cx = rnd() * n, cy = rnd() * h, th = 2 * Math.PI * rnd(), L = 40 + 80 * rnd(), ex = Math.cos(th), ey = Math.sin(th);
         for (let y = -70; y <= 70; y++) for (let x = -70; x <= 70; x++) {
           const al = x * ex + y * ey, pe = -x * ey + y * ex;
           if (Math.abs(al) > L / 2 || pe < -16 || pe > 4) continue;
-          const i = ((((cy + y) | 0) % n + n) % n) * n + ((((cx + x) | 0) % n + n) % n);
+          const i = seedIndex((cx+x)|0,(cy+y)|0,n,h,bc);
           if (pe >= 0) d[4 * i] = 1; else { d[4 * i] = 0; d[4 * i + 1] = 0.8; }
         }
       }
@@ -206,13 +214,14 @@ fn SPL(s: vec2f, m: f32, d: vec2f) -> vec2f { return vec2f(max(s.x, m), s.y); }`
     sub: 'A complex Ginzburg–Landau field carried by a 2D Navier–Stokes flow: rotating spirals that break into defect turbulence on loud parts. Shown is Re A.',
     eq: 'A<sub>t</sub> + v·∇A = A + (1 + iα)ΔA − (1 + iβ)|A|²A',
     music: 'Loudness moves β across the Benjamin–Feir line 1 + αβ = 0: before it, spirals and phase waves; past it, defects multiply into turbulence. Brightness sets α. The colors show Re A, so spiral arms are the phase fronts; onsets drop a pair of phase defects.',
-    seed(n, p, q, rnd) {
+    seed(n, p, q, rnd, h=n, bc=0) {
       // smooth random field (bicubic-ish from a 24² lattice): many defects at once, which then coarsen
-      const m = 24, cu = new Float64Array(m * m), cv = new Float64Array(m * m), d = new Float32Array(n * n * 4);
-      for (let i = 0; i < m * m; i++) { const th = 2 * Math.PI * rnd(); cu[i] = 0.4 * Math.cos(th); cv[i] = 0.4 * Math.sin(th); }
-      const at = (a, X, Y) => a[((Y % m + m) % m) * m + ((X % m + m) % m)];
-      for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
-        const fx = x * m / n, fy = y * m / n, X = Math.floor(fx), Y = Math.floor(fy);
+      const m = Math.max(2,Math.round(24*Math.sqrt(n/h))), my = Math.max(2,Math.round(24*Math.sqrt(h/n)));
+      const cu = new Float64Array(m * my), cv = new Float64Array(m * my), d = new Float32Array(n * h * 4);
+      for (let i = 0; i < m * my; i++) { const th = 2 * Math.PI * rnd(); cu[i] = 0.4 * Math.cos(th); cv[i] = 0.4 * Math.sin(th); }
+      const at = (a, X, Y) => a[seedIndex(X,Y,m,my,bc)];
+      for (let y = 0; y < h; y++) for (let x = 0; x < n; x++) {
+        const fx = x * m / n, fy = y * my / h, X = Math.floor(fx), Y = Math.floor(fy);
         const sx = fx - X, sy = fy - Y, wx = sx * sx * (3 - 2 * sx), wy = sy * sy * (3 - 2 * sy), i = 4 * (y * n + x);
         for (const [a, c] of [[cu, 0], [cv, 1]] as [Float64Array, number][])
           d[i + c] = rdLerp(rdLerp(at(a, X, Y), at(a, X + 1, Y), wx), rdLerp(at(a, X, Y + 1), at(a, X + 1, Y + 1), wx), wy);

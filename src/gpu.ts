@@ -5,8 +5,11 @@ import './shaders.ts';   // load order: the previous module first (see src/main.
 import { RD } from './rd.ts';
 import { createAggregation } from './aggregationgpu.ts';
 import { createMFGGPU } from './mfg.ts';
-import { GpuFluid } from './fluidgpu.ts';
+import { GpuFluid, SQUARE, flowGrid as flowCells, type FlowShape, type SurfaceFlow } from './fluidgpu.ts';
+import { ConformalChart, coverMetric } from './conformal.ts';
+import { chartMetric, type MetricSettings } from './metric.ts';
 import { FluidLink, StirGPU } from './stirgpu.ts';
+import { flowDomain, gridSize } from './domain.ts';
 import { CLA, ClaPlate } from './chladni.ts';
 import { $, NFL, NGS, NW, clamp, ema } from './config.ts';
 import { CMAP_GLSL, FS_ADV, FS_CLAD, FS_CLAF, FS_PT, FS_SAND, FS_SANDSEED, FS_TRK, FS_WRED, FS_ZERO, HEAD, SURFACE_GLSL, VS, VS_PT, fsDraw, fsImgSeed, fsRD, fsRed, fsSplat, fsWFill, fsWave } from './shaders.ts';
@@ -96,11 +99,12 @@ export function initGL() {
 }
 export const wgx: any = { want: !['webgl','webgl2'].includes(new URLSearchParams(location.search).get('gpu')), on: false, st: null, gf: null, link: null, cpu: null, canvas: null };
 export const renderReady = () => glOK || wgx.on;
-export const chemSide = () => wgx.on ? wgx.st.ngs : NGS;
+// Equivalent square side keeps normalized advection and seed area independent of aspect.
+export const chemSide = () => wgx.on ? Math.sqrt(wgx.st.ngs*wgx.st.rows) : NGS;
 const grid = $('chemGrid'), gridKey = 'stp.grid.v1';
 let pref = new URLSearchParams(location.search).get('grid');
 try { pref ??= localStorage.getItem(gridKey); } catch {}
-if (!['512','1024','2048'].includes(pref)) pref = 'auto';
+if (!['256','512','1024','2048'].includes(pref)) pref = 'auto';
 // "Smooth fine grids" (WebGPU draw only; like the grid choices, kept outside presets)
 const smoothView = $('smoothView'), smoothKey = 'stp.smoothView.v1';
 try { smoothView.checked = localStorage.getItem(smoothKey) === '1'; } catch {}
@@ -115,26 +119,75 @@ try {
   const saved = Number(localStorage.getItem(flowKey));
   if (flowSizes.includes(saved)) flowSide = saved;
 } catch {}
-flowGrid.addEventListener('change', () => {
-  const n = Number(flowGrid.value);
-  if (!wgx.on || !flowSizes.includes(n) || n === wgx.gf.n) return;
-  const { dev, st, gf: old, link: previous } = wgx;
+// The flow for the current chart (stirred mode only; the other modes and the WebGL page keep the square): a
+// periodic rectangle of the chart's aspect, or the double cover of a matched Möbius or Klein chart.
+// With "Surface flow", the flow lives on a conformal chart of the surface itself (src/conformal.ts, built once per
+// surface and cached) and is resampled onto a grid of the chemistry chart's cover, which the samplers read as the
+// rectangle's own grid (velocities already in chart terms: VS = 1).
+const charts = new Map<string, ConformalChart>(), surfaceFlows = new Map<string, { metric: SurfaceFlow, shape: FlowShape }>();
+function conformalFor(set: MetricSettings, cover: number, ratio: number) {
+  const key = JSON.stringify([set.Shape, set.Bend, set.Knot, set.Radius, set.along, cover]);
+  let c = charts.get(key);
+  if (!c) {
+    const { metric, Lx, Ly } = coverMetric(chartMetric(set), cover), aspect = ratio * Lx / Ly;
+    // 2¹⁴ nodes: β to ~1e-3, the conformal modulus to ~1e-9, a few hundred ms once per surface
+    const lx = Math.min(10, Math.max(4, Math.round(Math.log2(Math.sqrt(16384 * aspect))))), mx = 1 << lx, my = Math.max(16, 16384 / mx);
+    c = new ConformalChart(metric, Lx, Ly, mx, my);
+    if (charts.size > 8) charts.clear();
+    charts.set(key, c);
+  }
+  return { c, key };
+}
+function flowFor(plan): { shape: FlowShape, flow: StirGPU['flow'], map: [number, number], metric?: SurfaceFlow, key: string, chart?: ConformalChart } {
+  const n = flowSide, ratio = plan?.ratio ?? 1, cover = plan?.cover ?? 0;
+  const set: MetricSettings | null = plan ? wgx.flowMetric?.(plan) : null;
+  if (!set && (!plan || (Math.abs(ratio - 1) < 1e-6 && !cover)))
+    return { shape: SQUARE(n), flow: { NVX: n, NVY: n, FX: 1, FY: 1, VSX: 1, VSY: 1, FCOV: 0 }, map: [1, 1], key: 'square' };
+  const d = flowDomain(ratio, cover), [cx, cy] = flowCells(n, d.sx, d.sy);
+  if (!set) return { shape: { nx: cx, ny: cy, sx: d.sx, sy: d.sy, sym: cover },
+    flow: { NVX: cx, NVY: cy, FX: d.fx, FY: d.fy, VSX: d.vsx, VSY: d.vsy, FCOV: 1 }, map: [d.fx, d.fy], key: 'rect' };
+  const { c, key: ck } = conformalFor(set, cover, ratio), key = ck + ':' + n;
+  let sf = surfaceFlows.get(key);
+  if (!sf) {
+    const [nx, ny] = flowCells(n, c.sx, c.sy), F = c.fields(nx, ny);
+    sf = { shape: { nx, ny, sx: c.sx, sy: c.sy, sym: cover, gam: c.gam }, metric: { coef: F.coef, nuc: F.nuc, mx: cx, my: cy,
+      table: c.table(cx, cy, nx, ny), toIndex: (u, v) => { const q = c.toFlow(u * c.Lx, v * c.Ly); return { a: q.a, b: q.b, beta: q.beta }; } } };
+    if (surfaceFlows.size > 8) surfaceFlows.clear();
+    surfaceFlows.set(key, sf);
+  }
+  return { ...sf, flow: { NVX: cx, NVY: cy, FX: d.fx, FY: d.fy, VSX: 1, VSY: 1, FCOV: 1 }, map: [d.fx, d.fy], key, chart: c };
+}
+const sameShape = (a: FlowShape, b: FlowShape) =>
+  a.nx === b.nx && a.ny === b.ny && a.sym === b.sym && Math.abs(a.sx - b.sx) < 1e-9 && Math.abs(a.sy - b.sy) < 1e-9
+  && Math.abs((a.gam ?? 0) - (b.gam ?? 0)) < 1e-12;
+// Rebuild the GPU fluid when its domain changes. The new flow starts at rest and spins up under the forcing.
+function syncFlow(plan) {
+  const want = flowFor(plan), { dev, st, gf: old, link: previous } = wgx;
+  wgx.surfaceChart = want.chart ?? null;
+  if (old.n === flowSide && sameShape(old.shape, want.shape) && (wgx.flowKey ?? 'square') === want.key) {
+    const f = st.flow, g = want.flow;
+    if (!Object.keys(g).every(k => Math.abs(f[k] - g[k]) < 1e-9)) st.setFlow(old.outBuf, g);
+    return;
+  }
   st.flush();
-  const gf = new GpuFluid(dev, { n, shells: old.shells, rng: () => randomFor('fluid') });
-  const link = new FluidLink(gf, st);
-  // NV is a specialization constant in velocity sampling and tracer shaders.
-  st.nfl = n;
-  st.pipes.clear();
-  st.setVel(gf.buf.vel);
-  Object.assign(wgx, { gf, link });
-  setFluid(link);
+  const gf = new GpuFluid(dev, { n: flowSide, ...want.shape, metric: want.metric, shells: old.shells, rng: () => randomFor('fluid') });
+  const link = new FluidLink(gf, st, want.map);
+  st.setFlow(gf.outBuf, want.flow);
+  Object.assign(wgx, { gf, link, flowKey: want.key });
+  if (fluid === previous) setFluid(link);
   for (const b of Object.values(old.buf) as GPUBuffer[]) b.destroy();
   if (old.ts) { old.ts.q.destroy(); old.ts.res.destroy(); for (const r of old.ts.ring) if (!r.busy) r.b.destroy(); }
   for (const r of previous.ring) {
     if (!r.busy) { r.c.destroy(); r.v.destroy(); }
   }
+}
+flowGrid.addEventListener('change', () => {
+  const n = Number(flowGrid.value);
+  if (!wgx.on || !flowSizes.includes(n) || n === wgx.gf.n) return;
   flowSide = n;
+  syncDomain();
   try { localStorage.setItem(flowKey, String(n)); } catch {}
+  showGrid();
 });
 function showGrid() {
   smoothView.disabled = !wgx.on;
@@ -143,15 +196,38 @@ function showGrid() {
   flowGrid.value = String(wgx.on ? wgx.gf.n : NFL);
   grid.disabled = !wgx.on;
   grid.value = wgx.on ? pref : String(NGS);
+  const dims = wgx.on ? wgx.st.ngs+' × '+wgx.st.rows : NGS+'²';
   $('gridStatus').textContent = renderReady()
-    ? (wgx.on ? 'WebGPU' : 'WebGL 2') + ' · ' + chemSide() + '²' + (chemSide() === 2048 ? ' · High GPU load' : '')
+    ? (wgx.on ? 'WebGPU' : 'WebGL 2') + ' · ' + dims + (chemSide() > 1536 ? ' · High GPU load' : '')
     : 'Graphics unavailable';
   $('nogl').hidden = renderReady();
+}
+export function syncDomain() {
+  if (!wgx.on) return;
+  if (wgx.link) syncFlow(prm.mode==='gs' ? wgx.domain?.() : null);
+  if (prm.mode!=='gs') return;
+  const plan = wgx.domain?.();
+  const budget = pref==='auto' ? wgx.autoGrid : Number(pref);
+  const [w,h] = gridSize(budget,plan?.ratio || 1);
+  wgx.st.resizeChem(w,h);
+  const metric = wgx.st.setMetric(plan ? wgx.metricSettings(plan) : null);
+  if (metric) $('metricInfo').textContent =
+    'Base surface · '+metric.substeps+' substeps'+(metric.limited ? ' · Diffusion limited in compressed regions' : '');
+  const g = wgx.gf;
+  $('domainInfo').textContent = w+' × '+h+' cells · '+(w/h).toFixed(2)+':1'+
+    (plan?.active ? ' · '+plan.along+' × '+plan.transverse+' repeats' : '')+
+    (g.nx!==g.ny || g.sym || g.metric ? ' · flow '+g.nx+' × '+g.ny+(g.sym ? ' double cover' : '') : '');
+  const c = wgx.surfaceChart as ConformalChart | null;
+  $('flowInfo').textContent = !plan?.active ? '' : c && g.metric
+    ? 'Conformal chart · '+(c.sx*c.Ly/(c.sy*c.Lx)).toFixed(2)+':1'+(Math.abs(c.gam) > 1e-6 ? ' · shear '+c.gam.toFixed(2) : '')
+      +' · distortion '+((c.distortion-1)*100).toFixed(2)+'%'
+    : 'Flat flow on the chart';
+  showGrid();
 }
 grid.addEventListener('change', () => {
   if (!wgx.on) return;
   pref = grid.value;
-  wgx.st.resizeChem(pref === 'auto' ? wgx.autoGrid : Number(pref));
+  syncDomain();
   try { localStorage.setItem(gridKey, pref); } catch {}
   showGrid();
 });
@@ -237,7 +313,13 @@ export function pourSand(fromImage) {
 // the trail buffer fades by e^{−dt/τ} each frame (τ = 0: cleared), then the particles are added to it
 export function trailFade(dt, tau) {
   const W = canvas.width, H = canvas.height;
-  if (wgActive()) return wgx.st.fade(W, H, tau > 0 && !parts.fresh ? Math.exp(-dt / tau) : 0);
+  if (wgActive()) {
+    const period = wgx.surfacePeriod?.() || 0;
+    const chart = wgx.boundary?.() || period;
+    if (wgx.trailPeriod !== chart) parts.fresh = true;
+    wgx.trailPeriod = chart;
+    return wgx.st.fade(W, H, tau > 0 && !parts.fresh ? Math.exp(-dt / tau) : 0);
+  }
   if (!trail.t || trail.w !== W || trail.h !== H) {
     if (trail.t) { gl.deleteTexture(trail.t); gl.deleteFramebuffer(trail.f); }
     trail.t = tex(W, H, gl.RGBA16F, gl.HALF_FLOAT, gl.NEAREST); trail.f = gl.createFramebuffer(); trail.w = W; trail.h = H;
@@ -253,12 +335,19 @@ export function trailFade(dt, tau) {
 // draw the particles into the trail buffer, one copy per tile of period per that the view shows
 export function partDraw(o) {
   const W = canvas.width, H = canvas.height, mn = Math.min(W, H), per = parts.per;
-  const x0 = 0.5 - 0.5 * W / mn / o.zoom, x1 = 0.5 + 0.5 * W / mn / o.zoom, y0 = 0.5 - 0.5 * H / mn / o.zoom, y1 = 0.5 + 0.5 * H / mn / o.zoom;
+  const period = wgActive() && wgx.surfacePeriod?.() || 0;
+  const st = wgActive() && prm.mode==='gs' && !period && wgx.st;
+  const short = st && Math.min(st.ngs,st.rows);
+  const uStretch = st ? [st.ngs/short,st.rows/short] : [1,1];
+  const dx = (period || W / mn / o.zoom / uStretch[0]) * .5, dy = (period || H / mn / o.zoom / uStretch[1]) * .5;
+  const center = wgActive() && wgx.boundary?.() ? per/2 : .5;
+  const x0 = center - dx, x1 = center + dx, y0 = center - dy, y1 = center + dy;
   const i0 = Math.floor(x0 / per), j0 = Math.floor(y0 / per), nx = Math.floor(x1 / per) - i0 + 1, ny = Math.floor(y1 / per) - j0 + 1;
   const uniforms = { uRes: [W, H], uT0: [i0, j0], uZoom: o.zoom, uPer: per, uWs: 1 / (1.5 * (fluid.wrms || 1) + 1e-3), uUs: 1 / (1.5 * (fluid.urms || 1) + 1e-3),
     uA: o.a, uPt: o.pt || 1, uHue: o.hue || 0, uW: parts.n, uTN: nx, uCol: o.col || 0, uCm: sim.cm.a, uCmN: sim.cm.n };
   if (wgActive()) {
-    wgx.st.points(uniforms, nx * ny, o.line && !parts.fresh);
+    const uBC = wgx.boundary?.() || 0;
+    wgx.st.points({ ...uniforms, uPeriod: period, uBC, uStretch }, uBC ? 1 : nx * ny, o.line && !parts.fresh);
     parts.fresh = false; return;
   }
   const pr = P.pt; gl.useProgram(pr.p); gl.bindVertexArray(vao);
@@ -276,17 +365,17 @@ export function partDraw(o) {
 // Brightness is normalized so a uniform cloud has about the same overall light whatever the count, zoom and trail:
 // a pixel is crossed ≈ ρ·v·τ times per trail length (ρ tracers per px², v px per frame, τ in frames), so each
 // tracer adds trA·1.5/(ρ (1 + v τ)), and the trail sum stays O(trA)
-export function tracerStep(dt, T) {
+export function tracerStep(dt, T, {zoom, wavePush, push, trailTime, brightness}) {
   const side = prm.trN;
   if (parts.kind !== 'trk' || parts.n !== side || (wgActive() ? wgx.st.side !== side || parts.s.length : !parts.s.length)) partAlloc(side, 'trk');
   const H = T / (2 * Math.PI), umax = fluid.umax || 3 * (fluid.urms || 0);
   const nsub = clamp(Math.ceil(Math.abs(H) * umax * fluid.n), 1, 8);
-  const pushK = prm.trPush && prm.waves && prm.wpush ? prm.wpush * dt * prm.wspeed * NW / Math.sqrt(WAVE.e0 / 2) : 0;
-  pass(P.trk, { uH: H, uDt: dt, uSeed: randomFor('tracers') * 1e4, uNG: NGS, uPush: [pushK, 3 * prm.wpush * dt], uSub: nsub }, parts);
-  trailFade(dt, prm.trTau);
-  const tilePx = prm.zoom * Math.min(canvas.width, canvas.height), rho = side * side / (tilePx * tilePx);
-  const vPx = (fluid.urms || 0.5) * Math.abs(H) * tilePx, tauF = prm.trTau / Math.max(dt, 1e-3);
-  partDraw({ zoom: prm.zoom, a: prm.trA * 1.5 / (rho * (1 + vPx * tauF)), col: prm.trCol, line: true, hue: sim.hue });
+  const pushK = prm.trPush && prm.waves ? wavePush : 0;
+  pass(P.trk, { uH: H, uDt: dt, uSeed: randomFor('tracers') * 1e4, uNG: chemSide(), uPush: [pushK, 3 * push * dt], uSub: nsub }, parts);
+  trailFade(dt, trailTime);
+  const tilePx = zoom * Math.min(canvas.width, canvas.height), rho = side * side / (tilePx * tilePx);
+  const vPx = (fluid.urms || 0.5) * Math.abs(H) * tilePx, tauF = trailTime / Math.max(dt, 1e-3);
+  partDraw({ zoom, a: brightness * 1.5 / (rho * (1 + vPx * tauF)), col: prm.trCol, line: true, hue: sim.hue });
 }
 
 // ---- image (logo) input: a mask m ∈ [0,1] on the chemistry tile ----
@@ -389,9 +478,11 @@ export function measureWave(dt) {
 
 export function reseed() {
   if (!renderReady()) return;
-  const [p, q] = chooseFK(false), d = RD[prm.kin].seed(NGS, p, q, () => randomFor('reseed'));
-  if (glOK) for (const s of state) { gl.bindTexture(gl.TEXTURE_2D, s.t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, NGS, NGS, 0, gl.RGBA, gl.FLOAT, d); }
-  if (wgx.on) wgx.st.setChem(d);
+  const [p, q] = chooseFK(false);
+  const [w,h] = wgx.on ? gridSize(NGS,wgx.st.ngs/wgx.st.rows) : [NGS,NGS];
+  const d = RD[prm.kin].seed(w, p, q, () => randomFor('reseed'), h, wgx.on ? wgx.boundary?.() || 0 : 0);
+  if (glOK && w===NGS && h===NGS) for (const s of state) { gl.bindTexture(gl.TEXTURE_2D, s.t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, NGS, NGS, 0, gl.RGBA, gl.FLOAT, d); }
+  if (wgx.on) wgx.st.setChem(d,w);
   clearWave();
   if (prm.img && imgS.has && prm.mode === 'gs') imgSeed();   // a reseed (R, a new song) redraws the image too
 }
@@ -404,6 +495,7 @@ export function wgSync() {
   const active = wgActive();
   if (wgx.canvas) wgx.canvas.hidden = !active;
   if (!wgx.link) return;
+  if (active) syncDomain();
   mfg = active ? wgx.crowd : wgx.glCrowd;
   const want = active ? wgx.link : wgx.cpu;
   if (fluid !== want) { want.setShells(fluid.shells); setFluid(want); }
@@ -464,6 +556,9 @@ async function initWebGPU() {
     if (flowSide === NFL) { gf.setOmegaHat(fluid.wr, fluid.wi); gf.copyPhases(fluid.bands); }
     if (glOK) { gl.bindFramebuffer(gl.FRAMEBUFFER, state[chem.cur].f); const b = new Float32Array(NGS * NGS * 4); gl.readPixels(0, 0, NGS, NGS, gl.RGBA, gl.FLOAT, b); st.setChem(b); }
     st.needsLens = () => wgx.needsLens?.();
+    st.surfacePeriod = () => wgx.surfacePeriod?.() || 0;
+    st.continuous = () => prm.mode==='gs' && !!wgx.domain?.().active;
+    st.boundary = () => wgx.boundary?.() || 0;
     st.clearWave();
     const crowd = createAggregation(st, surfaceParams, mfg?.read().m);  // transfer the current density once
     st.flush();

@@ -7,6 +7,20 @@ const fftSpec = layout([['axis','u'],['sign','f']]);
 const driftSpec = layout([['dt','f'],['dx','f'],['limit','f'],['pressure','f'],['wk','f'],['cap','f'],['pushC','f']]);
 const solveSpec = layout([['bands','a3:6'],['mob','v3'],['dt','f'],['an','v3'],['nu','f'],['lam','f'],['stab','f']]);
 const redSpec = layout([['pad','f']]);
+const coverSpec = layout([['shape','i']]);
+// Orthogonal projection onto the deck-invariant fields. The Klein chart
+// occupies half of the FFT torus. Reflecting both free edges of the strip
+// also halves the y interval. Averaging the orbit preserves total mass.
+const COVER = `
+${CELL}
+  let other = p.x+NS/2;
+  let y = -1-p.y;
+  var v = 0.5*(src[ix]+fc(vec2i(other,y)));
+  if (u.shape==4) {
+    v = 0.25*(src[ix]+fc(vec2i(p.x,y))+fc(vec2i(other,NS/2+y))+fc(vec2i(other,NS/2+p.y)));
+  }
+  dst[ix] = v;
+}`;
 
 // One workgroup per line. Each thread owns one butterfly, operating on two
 // complex fields. The entire transform stays in shared memory between barriers.
@@ -107,6 +121,15 @@ export function createAggregation(gpu: StirGPU, surfaceParams, initial?: Float32
   const stats=buffer('density stats',NR*NR);
   const stage=dev.createBuffer({size:stats.size,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
   let xc=0, generation=0, busy=false;
+  let projected = 0;
+  function project() {
+    const shape = gpu.boundary?.() || 0;
+    if (shape && shape !== projected) {
+      gpu.kernel('cover', COVER, coverSpec, {shape}, B, A, roots, N, N);
+      gpu.encoder().copyBufferToBuffer(A,0,B,0,B.size);
+    }
+    projected = shape;
+  }
   const {st, push, reseed, advance, setPush, updateStats}=mfgController(upload,measure,step);
   function fft(src,work,dst,sign) {
     gpu.kernel('fft',FFT,fftSpec,{axis:0,sign},src,work,roots,N,N,N,1);
@@ -119,6 +142,8 @@ export function createAggregation(gpu: StirGPU, surfaceParams, initial?: Float32
       nu:MFG.nu,lam:MFG.lam,stab:st.A},A,X[1-xc],X[xc],N,N);
     xc=1-xc;
     fft(X[xc],A,B,1);
+    projected = 0;
+    project();
   }
   function upload(m) {
     generation++;
@@ -131,6 +156,7 @@ export function createAggregation(gpu: StirGPU, surfaceParams, initial?: Float32
     solve(0);
   }
   function step(dt) {
+    project();
     gpu.kernel('drift',DRIFT,driftSpec,{dt,dx:2*Math.PI/N,limit:MFG.clampC,pressure:MFG.opt.lam2,
       wk:push.k,cap:push.cap,pushC:MFG.pushC},B,A,gpu.wave.s[gpu.wave.cur],N,gpu.nw);
     fft(A,B,A,-1);
@@ -154,6 +180,7 @@ export function createAggregation(gpu: StirGPU, surfaceParams, initial?: Float32
     });
   }
   function draw(canvas,o) {
+    project();
     gpu.draw(N,{uRes:[canvas.width,canvas.height],uZoom:o.zoom,...surfaceParams(o.hue),uFlash:o.flash,
       uMref:st.mref,uView:o.view,uCm:o.cm.a,uCmN:o.cm.n,uWaveVis:o.wave?1:0,uE0:o.e0||40},
       undefined,undefined,'crowd',B);

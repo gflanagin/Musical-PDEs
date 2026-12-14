@@ -290,7 +290,7 @@ they stay inside the ranges the stability checks cover.
 After the substeps, $(u,v,\omega)$ are synthesized on the $64^2$ grid and uploaded as a
 half-precision texture. The chemistry and wave shaders sample it with periodic bilinear
 interpolation. Texel centres are aligned so that chemistry cell $\bX$ reads the fluid at
-$\bx = 2\pi\bX/N_c$. Within a frame the velocity is frozen.
+$\bx = 2\pi\bX/N_c$. Within a frame the velocity is frozen. Surface charts on WebGPU use a rectangle or a double cover instead (Section~\ref{sec:cover}).
 
 %===============================================================================================
 \section{Gray--Scott chemistry}\label{sec:gs}
@@ -661,6 +661,120 @@ $512^2$ grid. The chemistry is transported before the waves step, so $\bxi$ uses
 $\phi$. Being oscillatory, the push moves the pattern back and forth as a ring passes; each pass goes
 through the clamped Catmull--Rom interpolation, so large $P$ smears the pattern (coverage on hardcore.wav:
 $70\%$ at $P=150$ vs $69\%$ without, $20\%$ at $P = 600$).
+
+%===============================================================================================
+\section{Surface charts}\label{sec:surface}
+%===============================================================================================
+
+With a torus, torus knot, M\"obius strip or Klein bottle in a matched domain (WebGPU, stirred mode), the
+chemistry lives on one rectangular chart of the surface, $N_x\times N_y$ cells. Its physical aspect $r$ is the
+surface's length over its width or mean tube circumference (divided by the number of repeats along, times the
+number around). The chart has area $(2\pi)^2$, $2\pi\sqrt r\times2\pi/\sqrt r$, so chemistry cells are as large in
+flow units as on the square.
+
+\subsection{Laplace--Beltrami diffusion}
+In chart coordinates $\xi$ with metric $g$ of the base immersion (arc-length parametrized along the path),
+diffusion is $\Delta_g f = J^{-1}\partial_i(J g^{ij}\partial_j f)$, $J=\sqrt{\det g}$, scaled so the mean cell
+area is one. Each cell corner stores $(Jg^{11},Jg^{22},Jg^{12},J)$. A corner contributes half of the two edge
+fluxes through it and a signed diagonal flux from $Jg^{12}$; their sum is divided by the mean $J$ of the cell's
+corners. The weights are symmetric, so pure diffusion conserves $\sum J f$. The number of substeps is the
+largest row sum relative to the flat five-point stencil, at most six (beyond that the corner conductances
+are scaled down together). Across a reversed seam the corner data are copied with $Jg^{12}$ negated.
+
+\subsection{Flow on a rectangle or a double cover}\label{sec:cover}
+The flow is the solver of Section~\ref{sec:fluid} on $[0,2\pi s_x)\times[0,2\pi s_y)$ with an
+$N_x\times N_y$ grid (powers of two, each at most 512, chosen near the flow grid's cells per $(2\pi)^2$ with
+nearly square cells). Index $(i,j)$ has wavenumber $\bk = (i/s_x,\,j/s_y)$; the $2/3$ rule acts per axis on the
+indices; the CFL bound uses $k_{\max} = |(\lfloor N_x/3\rfloor/s_x,\ \lfloor N_y/3\rfloor/s_y)|$; shell $b$
+forces the lattice points with $\bigl||\bk|-k_b\bigr|<\tfrac12$. For a plain rectangle $s_x=\sqrt r$, $s_y=1/\sqrt r$.
+
+A twisted chart of length $L$ and width $W$ identifies $(x,y)\sim(x+L,\,W-y)$. The Klein bottle's chart is also
+periodic in $y$; the M\"obius strip's has edges $y=0,W$. Both are quotients of a torus $\T$ by a group $G$:
+\begin{center}
+\begin{tabular}{lll}
+surface & cover $\T$ & $G$ (besides the identity) \\ \hline
+Klein bottle & $[0,2L)\times[0,W)$ & $\sigma(x,y)=(x+L,\,-y)$ \\
+M\"obius strip & $[0,2L)\times[0,2W)$ & $\rho(x,y)=(x,-y)$,\ $\sigma(x,y)=(x+L,\,W-y)$,\ $\rho\sigma$
+\end{tabular}
+\end{center}
+The chart is the first half (quarter) of the cover. Every non-identity element except the translation
+$\rho\sigma$ reverses orientation, and the vorticity of a flow on the quotient satisfies
+$\omega\circ\gamma = \det(D\gamma)\,\omega$. Under $\rho$ this makes $\psi$ odd in $y$, so $v=\omega=0$ on
+$y=0,W$: free-slip walls. Navier--Stokes commutes with every $\gamma$, so the solution stays in the subspace
+of such fields; after each substep the solver projects onto it to stop round-off growing out of it,
+$\hat\omega \leftarrow |G|^{-1}\sum_{\gamma}\det(D\gamma)\,\widehat{\omega\circ\gamma}$. On the cover's lattice
+($\bk=(i,j)$ indices, $N_x,N_y$ even) this is
+\[
+\text{Klein: } \hat\omega_{i,j}\leftarrow\tfrac12\bigl(\hat\omega_{i,j}-(-1)^i\hat\omega_{i,-j}\bigr),\qquad
+\text{M\"obius: } \hat\omega_{i,j}\leftarrow\tfrac{1+(-1)^{i+j}}{4}\bigl(\hat\omega_{i,j}-\hat\omega_{i,-j}\bigr).
+\]
+A random forcing keeps a fraction $1/|G|$ of its energy under the projection, so the shell amplitudes are
+multiplied by $\sqrt{|G|}$; a jog vortex placed in the chart is multiplied by $|G|$, which the projection
+shares with its images. On the cover $s_x=2\sqrt r$, and $s_y=1/\sqrt r$ (Klein) or $2/\sqrt r$ (M\"obius).
+
+The chemistry reads the cover at the chart's coordinates, so a backtrace across the seam reads the cover's
+image of the point and the velocity is continuous there. Displacements in chart cells are
+$T\,u\,N_{x}/(2\pi s_x f_x)$ along the chart ($f_x$ the chart's share of the cover, $\tfrac12$ or $1$) and
+likewise across. The vorticity-dependent kill rate (Section~\ref{sec:gs}) and wave speed use $\omega$ in the
+chart's orientation, which flips at the seam; their $\omega$ is multiplied by $\sstep(0,6,d)$ with $d$ the
+distance to the seam in cells.
+
+A thin tube (aspect $r\gg1$) has transverse wavenumbers in multiples of $\sqrt r$, so the shells with
+$k_b<\sqrt r$ force only modes with $k_y=0$: parallel shear flows around the tube, exact steady solutions
+of the Euler terms with no nonlinear transfer. On the trefoil ($r\approx14$) they carry nearly all of the
+kinetic energy.
+
+\subsection{Flow on the surface}\label{sec:surfaceflow}
+With \emph{Surface flow} the flow is solved on the base surface rather than on the flat chart.
+
+\paragraph{Conformal chart.} Let $(s,t)\in[0,L_x)\times[0,L_y)$ be the coordinates of the chart, or of its cover
+($L_x=2$ for the Klein bottle and M\"obius strip, $L_y=2$ for the strip), with metric $g$ periodic in both. Two
+harmonic functions with linear parts,
+\[
+X = s + f,\qquad Z = t + h,\qquad \Delta_g X = \Delta_g Z = 0,\quad f,h \text{ periodic},
+\]
+span the harmonic 1-forms of the torus, so the harmonic conjugate of $X$ is $Y=pX+\sigma Z$. Since
+$\langle\star dX,dX\rangle=0$ and $\int\langle\star dX,dZ\rangle\,dA=\int dX\wedge dZ=L_xL_y$, the coefficients solve
+\[
+\begin{pmatrix} D(X,X) & D(X,Z)\\ D(X,Z) & D(Z,Z)\end{pmatrix}\begin{pmatrix}p\\ \sigma\end{pmatrix}
+= \begin{pmatrix}0\\ L_xL_y\end{pmatrix},\qquad D(U,V)=\int\langle dU,dV\rangle_g\,dA .
+\]
+In $(X,Y)$ the metric is $e^{2\phi}(dX^2+dY^2)$ and the surface is the plane modulo the lattice spanned by
+$(L_x,pL_x)$ and $(0,\sigma L_y)$: a rectangle when $g$ has a reflection symmetry (torus, every cover), sheared
+by $p$ on a knot. On a grid of that lattice the index coordinates are $(X/L_x,\,Z/L_y)$. Scaled to area
+$(2\pi)^2$ per chart, the flow domain has $s_x = L_x/\sqrt\sigma$, $s_y = L_y\sqrt\sigma$, shear $\gamma = p$
+(wavenumber of index $(i,j)$: $k_y = j/s_y$, $k_x = i/s_x - \gamma k_y$), and $e^{2\phi}$ has mean one. The deck
+transformations of a cover act on $(X,Y)$ as in Section~\ref{sec:cover}, so the same projection applies.
+$f,h$ are bilinear finite elements on a $2^{14}$-node grid (element tensors $\sqrt g\,g^{-1}$ at cell centers),
+solved by conjugate gradients preconditioned with the FFT inverse of the mean-coefficient operator.
+At cell centers $e^{2\phi} = \sqrt g/(\bar A\det\partial(X,Z)/\partial(s,t))$, with $\bar A$ the area per unit
+chart area. The curvature is $K=-\Delta_g\phi$ from central differences on the chart grid. $\phi$, $\nabla\phi$,
+$K$ and $\nabla K$ are mapped to flow units with the chart Jacobian and interpolated to the flow grid, whose
+points are found by Newton's method on the map.
+
+\paragraph{Vorticity equation.} With $\beta=e^{-2\phi}$, $\omega$ the scalar vorticity and $\psi$ the stream
+function ($\omega=-\Delta_g\psi$), the prognostic variable is the vorticity density $q = e^{2\phi}\omega = -\Delta\psi$, so the
+Poisson solve stays diagonal and $\int q\,dX\,dY=\int\omega\,dA=0$ holds mode by mode. The flow's covariant
+components are $(u,v)=(\psi_Y,-\psi_X)$ (the chart velocity is $\beta(u,v)$), and
+\[
+\partial_t q + u\,\omega_X + v\,\omega_Y = \nu\bigl(\Delta\omega + 2Kq + 2(K_Xv - K_Yu)\bigr) - \mu q + F,
+\qquad \omega = \beta q,\quad \nabla\omega = \beta\nabla q + q\nabla\beta,
+\]
+with flat operators of the chart. The viscous term is $e^{2\phi}\nu(\Delta_g\omega + 2\,\mathrm{curl}(K\mathbf u))$, the
+curl of the deformation-tensor viscosity $2\nu\,\mathrm{div}\,\mathrm{Def}\,\mathbf u = \nu(\Delta_H\mathbf u + 2K\mathbf u)$ of a curved
+surface ($\Delta_H$ the Hodge Laplacian). The forcing $F$ is the shell forcing of Section~\ref{sec:fluid} applied
+to $q$. Energy $\tfrac12\int|\mathbf u|^2dA=\tfrac12\int|\nabla\psi|^2\,dX\,dY$ and enstrophy $\int\omega^2dA =
+\int\beta q^2\,dX\,dY$ are conserved by the inviscid terms. With $\Delta\omega = \beta\Delta q + 2\nabla\beta\cdot\nabla q +
+q\Delta\beta$, the viscous term is split into $c\,\nu\Delta q$, backward Euler in Fourier space with
+$c=\max\beta$, and the remainder, explicit with the advection (AB2); $\Delta\beta = 4\beta|\nabla\phi|^2+2K$ by
+Gauss's equation $\Delta\phi=-e^{2\phi}K$. The physical fields come from three inverse transforms per substep,
+$u+iv$, $q_X+iq_Y$ and $q+i\Delta q$. The CFL bound uses the chart speed $\beta|(u,v)|$. A jog vortex of peak
+$\omega_0$ and width $\sigma_0$ at a chart point becomes $q_0 = \omega_0/\beta$ and width $\sigma_0\sqrt\beta$ there.
+
+\paragraph{Back to the chart.} Each frame the flow is resampled onto a grid of the chemistry chart (its cover)
+with Catmull--Rom weights in the flow's index space; the chart velocity is
+$\partial(s,t)/\partial(X,Y)\,\beta(u,v)$ and the vorticity $\beta q$. The passes that read the flow then treat it
+as the rectangle's own grid.
 
 %===============================================================================================
 \section{Audio analysis}\label{sec:audio}

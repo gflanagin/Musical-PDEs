@@ -25,18 +25,17 @@ up with the kicks instead of trailing them.
 
 ## Graphics quality
 
-In Stirred mode, **Chemistry grid** shows which graphics backend and grid size are active.
+In Stirred mode, **Cell budget** sets the maximum number of chemistry cells. The readout shows the actual dimensions.
 **Auto** estimates the resolution your GPU can handle each time you open the page.
-You can choose **512²**, **1024²** or **2048²** on WebGPU. Larger grids allow finer patterns.
+You can choose **256²**, **512²**, **1024²** or **2048²** on WebGPU. Larger grids allow finer patterns.
 Switching resamples the live pattern and saves your preference in this browser.
 The patterns keep their size in grid cells, so a finer grid shows smaller patterns. On WebGPU,
 **Smooth fine grids** (off by default) averages the cells under each screen pixel when the grid is
 finer than the screen, which removes the speckle at 1024² and 2048². This setting is also saved.
 
 **Flow grid** (Flow and reaction, WebGPU) sets the flow resolution. Finer flow grids need more time
-steps per frame. The flow gets as many as fit in its GPU time budget. When that is not enough, a line under
-the menu shows how fast the flow is running compared with real time. In that case the flow reacts
-to the music more slowly, so pick a coarser flow grid.
+steps per frame. The percentage beside the menu shows how much of the requested flow speed the GPU
+can sustain. It turns amber below 97%. If the flow reacts too slowly to the music, try a coarser grid.
 
 WebGL 2 runs at 512² if WebGPU is unavailable. Losing the WebGPU device restarts the
 pattern on WebGL 2 when available. To force WebGL 2, open `index.html?gpu=webgl`.
@@ -85,6 +84,75 @@ Two chemicals react while the flow carries them.
   and by the wave push, drawn with fading trails. They show the streamlines and the mixing. Each
   lives 2–6 s and then reappears somewhere random. You can set the count, trail length, brightness
   and color (white, by speed, or by vorticity).
+- **Geometry** under View applies to all three modes on WebGPU. Choose **Flat** (default),
+  **Cylinder**, **Torus**, **Sphere**, **Möbius strip**, **Klein bottle** or **Torus knot**.
+  The renderer wraps the shaded simulation grid around the surface, then applies the lens effects.
+  Choose **Interior** to travel through the tunnel or look around the sphere. **Exterior** adds
+  orbit tilt and camera distance. Set **Speed** to zero to stop the camera, or use negative
+  values to reverse it. **Field of view** controls perspective and **Roll** rotates the frame.
+  WebGL fallback keeps the flat view.
+  - On torus knots, the pattern and interior camera follow distance along the knot's
+    centerline. On the Klein bottle they follow a meridian through the neck, body and lip.
+    A constant **Speed** gives steady travel along that reference path. The pattern can
+    still stretch around wider sections of the bottle and on the outside of bends.
+  - Pick a **Preset** for a surface, camera and six audio band assignments. Try **Undertow**
+    to tighten the torus bend with the sub band, or **Corkscrew** for a trefoil whose tube
+    opens with the bass. Changing presets resets geometry controls, band assignments and
+    the free-running camera phase. It leaves the Studio kick bank and lens controls alone.
+  - Under **Geometry by audio band**, select one destination per band and enter a signed
+    offset in that control's units. A roll offset of -20 means up to 20 degrees clockwise.
+    The band envelope includes its shared gain and saturates at full level. Offsets to the
+    same control add together before kick curves apply. Uncheck **Enable band modulation**
+    to hear the song without those offsets. Assignments for other surfaces stay dormant.
+    Lobes, twist counts and repeats round to integers to keep the seams closed.
+  - **Path offset** moves the camera along its route, with 360 degrees per lap. **Roll**
+    turns the camera around its viewing direction. Try the **Slipstream** kick preset on
+    a tunnel or **Orbit recoil** in Exterior. Select a 3D surface before using **Test view**.
+  - In WebGPU Stirred mode, **Simulation domain → Automatic rectangle** fits one continuous
+    pattern to a torus or knot, or to a Möbius strip or Klein bottle with **Match surface**.
+    The aspect estimates the length divided by the width or mean tube circumference.
+    **Along path** and **Around tube** repeat the pattern and adjust the automatic aspect.
+    A reversed seam requires an odd count along the path. The strip has reflecting edges
+    and no repeats across its width. The bottle wraps around its tube.
+  - **Surface diffusion** is on by default for these four surfaces in automatic and custom
+    grids. It uses distances on the base surface for all four Stirred reaction models.
+    Switch it off to compare against grid diffusion or to reduce GPU load. Audio, kicks,
+    lobes and displacement change the picture while diffusion follows the base settings.
+    Set both repeats to one for full support. Repeats that place the same pattern on
+    differently curved regions automatically use grid diffusion.
+    The readout shows the number of substeps and warns if extreme compression limits diffusion.
+  - **Custom aspect** sets width divided by height. **Legacy square** restores square grids
+    and whole-copy zoom for tori and knots. Grid dimensions round to 16-cell blocks.
+    Audio and kicks can animate the view without reallocating the grid.
+    Adjust **Field of view** for continuous magnification. A smaller torus
+    **Bend radius** tightens the curve. **Tube radius** changes the width of the knot.
+  - For cylinders, tori and knots, raise **Lobe depth** above zero to shape the tunnel.
+    **Lobes** counts peaks around each cross-section and **Tube twist** spirals them along the path.
+  - **Displacement** deforms the mesh using chemical concentration, crowd density or sand
+    coverage. Negative values reverse the effect. Raise **Smoothing** to soften sharp peaks
+    without blurring the colors. Displacement doubles mesh resolution along each axis.
+  - **Follow strip** rides above the Möbius ribbon. **Follow bottle** traces the Klein
+    bottle's neck, body and rolled rim. Both cameras take two laps to return to their
+    starting orientation. Choose **Exterior** to see the neck pass through the wall.
+  - **Boundaries → Match surface** joins the left and right edges with a vertical flip.
+    Top and bottom wrap on the Klein bottle and reflect on the Möbius strip. One full
+    chart covers the surface, so use **Field of view** for magnification. The bottle's
+    intersecting sheets stay separate in the simulation. Choose **Periodic + mirrored view**
+    for the original periodic simulation and mirrored texture mapping.
+  - Matched boundaries affect chemistry, waves, tracers and sand. Aggregation averages
+    equivalent points on its periodic FFT grid, so switching surfaces can change the pattern.
+    With automatic or custom rectangles the flow runs on a rectangle of the same proportions, so
+    eddies stay round, and on a matched strip or bottle it runs on a double cover: it crosses the
+    twisted seam without a break and slides along the strip's edges. The readout shows the flow
+    grid. Changing surface or repeats restarts the flow, which spins up again within a second or two.
+    Thin tubes such as knots cannot hold the largest eddies across their width, so the low bands
+    drive jets around the tube instead. Legacy square keeps the square flow.
+  - **Surface flow** (on by default, with the same availability as surface diffusion) solves the
+    flow on the curved surface itself: eddies keep their physical size as they move between the
+    outside and inside of a torus or through the bottle's neck, and the surface's curvature enters
+    the viscosity. Its readout shows the surface's conformal proportions, the shear of a knot's
+    chart and the distortion of the computed map. Switching surfaces takes a moment the first time
+    while the chart is computed. Switch it off for the flat flow on the chart.
 - **Lens** (under View; in every mode, under that mode's view section): effects that reshape the
   finished picture without touching the simulation, each a switch with its slider on the same line,
   all off by default. The mode's **Zoom** sits at the top of this group.
@@ -92,7 +160,9 @@ Two chemicals react while the flow carries them.
   **Rotate** by a fixed angle and **Spin** in degrees per second (under the mirrors, if on).
   **Twist** swirls the centre (fading toward the edges). **Pinch ↔ bulge** shrinks or magnifies
   the centre, and **Kick pinch ↔ bulge** does it on each kick. Points that fall off the screen show
-  it mirrored, so the edges never go black. Recordings include the lens.
+  a mirrored image in Flat mode. On 3D surfaces, Rotate and Spin turn the camera.
+  Twist, Pinch and Kaleidoscope sample a wider view of the same scene. Only the
+  Mirror controls deliberately reflect that view. Recordings include the lens.
 
 #### Image
 
@@ -206,12 +276,126 @@ song (matched by file name and length) and comes back when you load it again.
   drag a kick to move it (up and down changes its strength), double-click it to delete it. While **Use
   these kicks** is on, this track drives the kick effects instead of the live detector. **Reset kicks**
   goes back to the kicks as found.
+- **Kick editor** lets you draw an independent response for each parameter. Leave **Use these kicks**
+  on, choose **+ Parameter**, then enable **Custom envelopes**. Try Flow speed with a target of 3
+  and a 180 ms Punch, then add Reaction rate with a target of 0 and a 120 ms Sustain.
+  Click to add points, drag to move them, Shift- or Alt-drag a segment to bend it and double-click
+  an interior point to remove it. Copy and paste transfer just the shape, preserving the new length.
+  Each kick restarts ordinary curves. At 0% the parameter follows its automated base.
+  At 100%, Target sets a value, Add applies an offset and Multiply scales the base by the chosen factor.
+  Uncheck a parameter to restore its built-in response. Sand motion scales the plate's normal movement.
+  Wave emission controls the gate on bass-driven shockwaves and requires waves to be on.
+  Curves are saved with the song and included in Studio exports.
+- **Test view** plays the selected view curve once, even with the song paused or custom envelopes
+  turned off. The readout shows the base value and the value sent to the renderer. If Multiply
+  starts from zero, choose Target or Add. **Custom kicks only** keeps your routes active and
+  mutes the built-in kick pulses, low-band boost, phase scrambling and plate jumps. The underlying
+  simulation, audio bands and automation lanes still run. This switch is saved per song.
+- **Kick types** live in nine numbered slots per song. Open **Kick editor** and choose **+ Type**
+  for a blank set of envelopes or **Duplicate** for an independent copy. Edit the name and marker
+  color next to the type picker. New kicks use the edited type. Changing the picker alone leaves
+  existing assignments intact. Deleting a type moves its kicks back to slot 1.
+- **Assign kicks** by clicking a marker, Shift-clicking a range or Ctrl-clicking to toggle hits.
+  White ticks mark the selection. Use **Select** to pick all kicks of the edited type or every
+  second, fourth or eighth kick starting at the anchor. Click a numbered type below the track,
+  right-click a selected marker or press **1–9** to assign. Escape clears the selection.
+  Each new kick takes over ordinary envelopes. Unassigned parameters use their usual response.
+  **Reset kicks** also resets assignments, while keeping the bank.
+- **Kick presets** replace the envelopes for the type and scope shown in the editor. Inherited
+  settings still apply. **Undo preset** restores the previous settings before further edits.
+  Enable **Custom envelopes** to see the responses. Previously saved curves stay as you edited
+  them. To use a revised preset, select it again.
+  - **Pulse and bass** includes Soft pulse, Punch & freeze, Reverse bass, Double impact, Long sub
+    and Rolling bass. At 200 BPM, Reverse bass puts the bass and vortex swell about halfway
+    between quarter-note kicks. The timings are fixed in milliseconds. Adjust Length for other tempos.
+  - **Color and motion** includes Color drift, Spiral, Quarter turn, Spin burst and Prism steps.
+    Prism steps keeps a 60° color shift and a −15° rotation per hit at 100% intensity.
+  - **Stirred chemistry** includes Vortex split, Ink tide and Gray-Scott lace. Vortex split
+    strengthens the local swing in all four reaction models. Ink tide suppresses it while the
+    vortices expand. Gray-Scott lace briefly lowers the kill rate.
+  - **Shockwaves** includes Aftershock and Hollow ring. Turn on shockwaves in the main panel.
+    Aftershock emits two pulses. Hollow ring pushes the pattern outward and briefly erases
+    material at the wavefront in Stirred.
+  - **Aggregation and Chladni** includes Sand & clusters, Aggregation · fission and Chladni · rattle.
+    Fission favors finer clusters. Rattle shifts the pitch between two knocks.
+  - **Stirred · optional layers** includes Tracer ribbons and Stencil break. Enable tracers for
+    the first or load an image for the second.
+- **Sections** appear between the waveform and kicks. Drag through empty space to draw one, or use
+  **+ Add** at the playhead for up to eight seconds. Drag the middle to move it or an edge to
+  resize it. Sections cannot overlap. Hold Alt to bypass snapping. Click a section to edit its
+  name, color, time bounds or intensity. Intensity scales all types in the section from 0% to
+  200% for the parameters supported by the kick editor. Discrete actions like phase changes
+  are separate. A kick belongs to the section where it starts, even if its tail crosses the end.
+- **Apply to** chooses the whole song, a section, or a single selected hit. For a one-off accent,
+  select one marker and choose **Only kick at…**. A white dot above the marker indicates an
+  override. A dot in the parameter list marks a local setting. Each parameter uses its individual
+  kick setting first, then the section's setting for that type, then the song's type setting.
+  **Reset parameter** restores inheritance. **Clear overrides** clears the current scope for the
+  edited type or hit. Type names and marker colors are shared across the song.
+- **Waveform reference** works after you add a kick parameter. Select one kick marker and choose
+  **Wave + envelope** to see the blue waveform and dashed green amplitude behind your editable curve.
+  The reference ends at the next kick. **Fit length** sets the parameter duration to the available
+  audio, up to five seconds. Use the offset in milliseconds to trim a lead-in or inspect an earlier
+  attack. Selecting the marker chooses the audio source. **Apply to** still determines which kicks
+  you edit.
+- **Import sample** opens a separate audio reference. You can also drop a WAV directly onto the kick
+  editor. The song stays loaded. Switch the source back to **Selected kick** to compare it with the mix.
+  The sample is temporary. Captured curves are saved with the song and in Studio JSON.
+- **Capture** replaces the selected curve with editable points from the normalized amplitude envelope.
+  Try Kick body for the punch, Sub + bass for the tail, or Click for the transient. Custom Hz lets
+  you enter both cutoffs. Smoothing sets the RMS window and Gain scales the normalized curve.
+  Choose the number of points with the detail menu and use **Undo capture** before further edits.
+  Ordinary curves end at zero. Accumulate keeps the measured endpoint, which you can drag vertically.
+- **Accumulate** is available for Rotate, Twist, Color shift, Spin, Camera roll and Path offset. Kicks overlap. A curve ending
+  at 50% keeps half its amount after every hit. For example, set Rotate to 30 degrees with an endpoint
+  of 100% to turn another 30 degrees on each kick. Negative amounts reverse direction. Use **Quarter turn**
+  for a 90-degree step. Seeking recalculates the offsets from the song start, including section intensity.
+- **Spin** controls additional angular speed in degrees per second. Add gives a burst of speed, keeping
+  the angle reached at the end. Try **Spin burst**. Accumulate can also keep the extra speed, so a
+  5 degree/second increment ending at 100% adds 20 degrees/second over four kicks. Use a small amount
+  or a second kick type with a negative amount to keep the picture from spinning too fast.
+- **Camera speed** adds a burst of travel in degrees per second. Its integral stays after
+  the curve ends. Seek to reconstruct the kick contribution to travel and roll. The base
+  speed and band-driven speed run on the animation clock. For motion controlled entirely
+  by kick timing, set Speed to zero and clear Camera speed from the band assignments.
+- **Band gains** apply before the strongest-band ranking in all three modes. Try boosting sub and
+  ducking air on the same kick. In the Vortex and Cluster groups, each band can also move to a new
+  wavenumber. Scale divides that number before the solver rounds it to an integer. Smaller k makes
+  larger features. The meters show the resulting k. The source sliders keep their original values.
+- **Reaction** groups use each model's own units. For Gray–Scott, choose **k swing by ω · GS**
+  to vary how strongly local vorticity changes k. Feed and kill also have separate envelopes.
+  Those two controls act on the current musical or manual values before persistence and threshold
+  adjustments. Large changes can erase a pattern.
+- **Shockwaves** must be on in the mode's main panel. Speed and push follow the selected mode's
+  base settings in Stirred and Aggregation. Refraction, reaction change and signed erase/fill
+  apply to Stirred. With **Custom kicks only**, add Wave emission to generate waves.
+- **Other groups** include Aggregation pull and peak cap strength, Chladni pitch scale, resonance
+  width, bounce, settle, stirring and sand appearance, plus tracer and image controls. Turn on
+  the relevant feature in the main panel. Zoom is a direct magnification factor, so 1 means 1×.
+- **View envelopes** include Color shift (degrees around the neutral color axis), Twist, Rotate,
+  Pinch / bulge, Bloom and Relief. Negative bulge pinches. Try a Twist target of −90° with a short
+  Punch on one type and a Color shift of 80° with a Swell on another. Target and Add work even
+  with the corresponding lens switch off. Multiply needs a nonzero base. Marker colors only affect
+  the timeline.
 - **Lanes**: **+ Lane…** picks a panel slider to automate. A lane starts flat at the slider's current value.
   Click to add a point, drag points, double-click a point to delete it, and Alt- or Shift-drag between two
   points to bend that segment. The checkbox turns a lane off, **×** removes it.
+- **Music lanes**: **♪** on a lane opens its source. Pick a feature of the song (loudness, one of the six
+  bands, brightness, onsets, or the kick track) and the lane follows it between **Low** and **High**, with
+  **Smooth** and **Invert**. The feature is scaled to the song's own quiet and loud parts, so the curve is the
+  same wherever you start. Points on a music lane add to the music curve: click to put a handle on the curve,
+  drag it up or down to push the curve there. **Bake to points** turns the result into ordinary points.
 - Moving an automated slider by hand, by MIDI or with a preset takes it over: its lane dims and stops until
   you press **Back to lane** (or **Back to lanes** for all of them).
-- **Export** saves the song's lanes and kicks as a file; **Import** loads one, for example on another computer.
+- **● Arm** records: while the song plays, moving any panel slider (by hand or MIDI) writes into its lane,
+  creating the lane if needed. Recording lasts while the slider moves or is held; about half a second after
+  you let go, the lane takes over again with what was there before.
+- **Grid**: the tempo and the bar lines are estimated from the kicks. Type a BPM, or press **Tap** on the
+  first beat of a bar and keep tapping along (while paused, Tap puts a bar line at the playhead); **◂ ▸**
+  move the grid by 10 ms (Shift: one beat), **Auto** goes back to the estimate. **Snap** makes new and dragged
+  points and kicks land on the grid; hold Alt to place freely.
+- **Export** saves the song's lanes, kicks and grid as a file; **Import** loads one, for example on another
+  computer.
 
 Lanes keep playing while Studio is closed.
 

@@ -290,8 +290,13 @@ export const ui: any = {
     const M = RD[prm.kin];
     $('rF').textContent = sim.F.toFixed(M.fmt); $('rk').textContent = sim.k.toFixed(M.fmt); $('rd').textContent = M.dist.f(sim.F, sim.k);
     const sp = fluid.speed ?? 1, fs = $('flowStatus');
-    fs.hidden = sp >= 0.97;
-    if (!fs.hidden) fs.textContent = `Flow running at ${(100 * sp).toFixed(0)}% speed: grid too fine for this GPU's frame budget`;
+    const speed = (100 * sp).toFixed(0) + '%';
+    if (fs.textContent !== speed) fs.textContent = speed;
+    if (fs.classList.contains('slow') !== (sp < 0.97)) {
+      fs.classList.toggle('slow', sp < 0.97);
+      fs.title = sp < 0.97 ? 'Flow is running below the requested speed. Choose a smaller grid to reduce GPU load.'
+        : 'Percentage of requested flow speed';
+    }
     $('ru').textContent = fluid.urms.toFixed(2); $('rw').textContent = (fluid.wrms || 0).toFixed(2);
     $('rs').textContent = (100 * sim.cover).toFixed(0) + '%';
     $('kD').textContent = feat.kickD.toFixed(2); $('kT').textContent = (1000 * feat.kickTau).toFixed(0) + ' ms'; $('kA').textContent = sim.alpha.toFixed(2); $('kS').textContent = feat.kickGain.toFixed(2); $('rg').textContent = guard.state;
