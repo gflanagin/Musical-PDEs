@@ -19,12 +19,14 @@
 // Only the N strongest shells (smoothed, with a ranking bonus for shells already on) drive the plate: a sine
 // tone drives one shell, music drives hundreds, and their sum would be a blur.
 //
-// Sand (main.js, GPU): dX = −χ∇A² dt + √(2κ(A² + ε)) dW (Itô); stationary density ∝ (A² + ε)^−(1+χ/κ),
+// Sand (src/sim.ts, GPU): dX = −χ∇A² dt + √(2κ(A² + ε)) dW (Itô); stationary density ∝ (A² + ε)^−(1+χ/κ),
 // so grains pile up on the nodal lines A = 0. Grains live on the torus [0, 2)² (four mirrored plates; the
 // cosine modes are even, so A² is 2-periodic and smooth across the plate edges).
 // ===========================================================================
 
-const CLA = {
+import { FFT } from './fluid.ts';
+
+export const CLA = {
   fLo: 40, sLo: 4, sMax: 400,     // f_s = fLo·s/sLo: s = 4 at 40 Hz … s = 400 at 4 kHz
   gam: 12,                        // resonance half width (Hz)
   tilt: 1,                        // (f/1 kHz)^tilt on the power: +3 dB/oct, as the band meters
@@ -42,7 +44,7 @@ const CLA = {
 };
 
 // all shells s = n² + m² ≤ sMax with n, m ≥ 0, except s = 0; each with its modes [n, m]
-function claShells(sMax = CLA.sMax) {
+export function claShells(sMax = CLA.sMax) {
   const sh = [];
   for (let s = 1; s <= sMax; s++) {
     const modes = [];
@@ -52,17 +54,17 @@ function claShells(sMax = CLA.sMax) {
   return sh;
 }
 // plate mean of φ_nm² (1/4, 1/2 if one index is 0)
-const claMu = (n, m) => (n ? 0.5 : 1) * (m ? 0.5 : 1);
+export const claMu = (n, m) => (n ? 0.5 : 1) * (m ? 0.5 : 1);
 // drive amplitudes a_j = φ_j(x₀) of a shell and its normalization c = 1 / Σ a_j² μ_j (mean of the shape = 1);
 // c = 0 if x₀ sits on a node of every mode of the shell (it can't be driven from there)
-function claCoef(shell, x0, y0) {
+export function claCoef(shell, x0, y0) {
   const a = shell.modes.map(([n, m]) => Math.cos(Math.PI * n * x0) * Math.cos(Math.PI * m * y0));
   let q = 0; shell.modes.forEach(([n, m], j) => (q += a[j] * a[j] * claMu(n, m)));
   return { a, c: q > 1e-6 ? 1 / q : 0 };
 }
 // raw shell weights from a power spectrum P (linear, bin b at b·hz)
 // (fsc scales every shell frequency: the "pitch scale" slider; > 1 maps a note to a lower shell, a larger figure)
-function claWeights(P, hz, shells, gam = CLA.gam, tilt = CLA.tilt, out = new Float64Array(shells.length), fsc = 1) {
+export function claWeights(P, hz, shells, gam = CLA.gam, tilt = CLA.tilt, out = new Float64Array(shells.length), fsc = 1) {
   const nb = P.length;
   shells.forEach((sh, i) => {
     const fs = sh.f * fsc, b0 = Math.max(1, Math.floor((fs - 4 * gam) / hz)), b1 = Math.min(nb - 1, Math.ceil((fs + 4 * gam) / hz));
@@ -74,7 +76,20 @@ function claWeights(P, hz, shells, gam = CLA.gam, tilt = CLA.tilt, out = new Flo
 }
 
 // The plate's state: smoothed shell weights, the drive point, and the mode list the GPU sums.
-class ClaPlate {
+export class ClaPlate {
+  declare A2max: any;
+  declare age: number;
+  declare held: number;
+  declare idleI: any;
+  declare list: any;
+  declare on: Set<any>;
+  declare raw: Float64Array;
+  declare ref: Float64Array;
+  declare shells: any;
+  declare tmp: Float64Array;
+  declare w: Map<any, any>;
+  declare x0: any;
+  declare z: Float64Array;
   constructor(sMax = CLA.sMax) {
     this.shells = claShells(sMax);
     const L = this.shells.length;
@@ -161,4 +176,3 @@ class ClaPlate {
   }
 }
 
-if (typeof module !== 'undefined') module.exports = { CLA, claShells, claMu, claCoef, claWeights, ClaPlate };

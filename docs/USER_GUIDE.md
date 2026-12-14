@@ -23,6 +23,16 @@ up with the kicks instead of trailing them.
 | E     | start / stop recording          |
 | Esc   | close the Info dialog           |
 
+## Graphics quality
+
+In Stirred mode, **Chemistry grid** shows which graphics backend and grid size are active.
+**Auto** estimates the resolution your GPU can handle each time you open the page.
+You can choose **512²**, **1024²** or **2048²** on WebGPU. Larger grids allow finer patterns.
+Switching resamples the live pattern and saves your preference in this browser.
+
+WebGL 2 runs at 512² if WebGPU is unavailable. Losing the WebGPU device restarts the
+pattern on WebGL 2 when available. To force WebGL 2, open `index.html?gpu=webgl`.
+
 ## Modes
 
 Choose the mode at the top of the panel.
@@ -197,10 +207,9 @@ the recording.
 
 ## Troubleshooting
 
-- **A message about WebGL 2 and floating-point render targets**: the browser or GPU lacks them. Try
-  another browser or update the graphics driver.
+- If neither WebGPU nor WebGL 2 works, check hardware acceleration or try another browser.
 - **Low frame rate**: the fluid slows itself down instead of going unstable ("time dilation"). Lower
-  the stir gain, flow speed or reaction rates, or use a smaller window.
+  the chemistry grid size, stir gain, flow speed or reaction rates, or use a smaller window.
 - **No MIDI input**: serve the page over http and press Connect. Check that the controller shows up
   in the operating system without driver warnings, and that no other program holds it exclusively.
 

@@ -1,7 +1,11 @@
 // File analysis for the opt-in music lab. Times are seconds from decoded sample zero.
-function createMusicLab() {
-  const { FFT: Transform } = typeof module === 'undefined' ? { FFT } : require('./fluid.js');
-  const { KickDetector: Detector } = typeof module === 'undefined' ? { KickDetector } : require('./kick.js');
+import { FFT } from './fluid.ts';
+import { KICK, kickBiquad, KickDetector } from './kick.ts';
+
+// analyzeBuffer stringifies createMusicLab, FFT, KickDetector, kickBiquad and KICK into a Worker, so the
+// body below must use those names directly (no import aliases).
+
+export function createMusicLab() {
   const clamp01 = x => Math.min(1, Math.max(0, x));
   const quantile = (xs, p) => xs.slice().sort((a,b) => a-b)[Math.floor((xs.length-1)*p)];
   const median = xs => quantile(xs, 0.5);
@@ -86,10 +90,10 @@ function createMusicLab() {
   }
 
   function analyze(channels, sr) {
-    const size=2048, fft=new Transform(size), re=new Float64Array(size), im=re.slice();
+    const size=2048, fft=new FFT(size), re=new Float64Array(size), im=re.slice();
     const win=Float64Array.from(re,(_,i)=>.5-.5*Math.cos(2*Math.PI*i/size));
     const power=new Float64Array(size/2), prev=power.slice();
-    const n=channels[0].length, mono=new Float32Array(16384), detector=new Detector(sr);
+    const n=channels[0].length, mono=new Float32Array(16384), detector=new KickDetector(sr);
     for (let i=0;i<n;i+=mono.length) {
       const part=mono.subarray(0,Math.min(n-i,mono.length));
       part.fill(0);
@@ -141,7 +145,8 @@ function createMusicLab() {
   async function analyzeBuffer(buffer) {
     if (cache.has(buffer)) return cache.get(buffer);
     const source = `const KICK = ${JSON.stringify(KICK)};
-      ${kickBiquad} ${KickDetector} ${FFT} ${createMusicLab}
+      const kickBiquad = ${kickBiquad}; const KickDetector = ${KickDetector}; const FFT = ${FFT};
+      const createMusicLab = ${createMusicLab};
       onmessage = ({data}) => postMessage(createMusicLab().analyze(data.channels, data.rate));`;
     const url = URL.createObjectURL(new Blob([source], {type:'text/javascript'}));
     let worker;
@@ -173,5 +178,5 @@ function createMusicLab() {
 
   return {streams,drive,sections,analyze,snap,redistribute,analyzeBuffer,crossing};
 }
-const MusicLab = createMusicLab();
-if (typeof module !== 'undefined') module.exports = MusicLab;
+export const MusicLab = createMusicLab();
+export const { streams, drive, sections, analyze, snap, redistribute, analyzeBuffer, crossing } = MusicLab;

@@ -21,10 +21,12 @@
 //   lam2                peak cap: W += λ₂ ((m − 1)₊)², zero at linear order about m̄ = 1. It rides in the
 //                       imaginary part of the drift FFT (r + i q), so it costs no extra passes.
 //   topK                band competition: only the topK loudest bands may go above threshold
-// Kick shockwaves (main.js) add a push velocity u_w = κ∇φ to the drift flux: ∂t m = −∇·(m (u + u_w)).
+// Kick shockwaves (src/sim.ts) add a push velocity u_w = κ∇φ to the drift flux: ∂t m = −∇·(m (u + u_w)).
 // ---------------------------------------------------------------------------
 
-const MFG = {
+import { FFT, FFT2D } from './fluid.ts';
+
+export const MFG = {
   N: 256, nu: 0.01, lam: 0.1,
   shells: [2, 3, 5, 7, 10, 14],
   srel: [0.35, 0.35, 0.15, 0.15, 0.15, 0.15],   // well width / k_b (wide low wells: round bass blobs)
@@ -36,7 +38,7 @@ const MFG = {
   get T() { return this.nu + this.lam; },
 };
 
-function mfgDepths(a, epsMax, out = new Array(6), aOn = MFG.aOn, topK = 6) {
+export function mfgDepths(a, epsMax, out = new Array(6), aOn = MFG.aOn, topK = 6) {
   const T = MFG.T;
   for (let b = 0; b < 6; b++) { const x = Math.min(1, Math.max(0, a[b])); out[b] = T * Math.min(x / aOn, 1) + epsMax * T * Math.max(0, x - aOn) / (1 - aOn); }
   if (topK < 6) {   // competition: bands outside the topK loudest stay just below threshold (present, no clusters)
@@ -46,26 +48,46 @@ function mfgDepths(a, epsMax, out = new Array(6), aOn = MFG.aOn, topK = 6) {
   return out;
 }
 // |A⁻ᵀk| for the anisotropic metric (distances along θ count s× longer)
-function mfgKeff(kx, ky, o = MFG.opt) {
+export function mfgKeff(kx, ky, o = MFG.opt) {
   const c = Math.cos(o.angle), s = Math.sin(o.angle), kp = kx * c + ky * s, kq = -kx * s + ky * c;
   return Math.hypot(kp / o.stretch, kq);
 }
-const mfgPress = (m, o = MFG.opt) => { const e = Math.max(m - 1, 0); return o.lam2 * e * e; };
+export const mfgPress = (m, o = MFG.opt) => { const e = Math.max(m - 1, 0); return o.lam2 * e * e; };
 // stabilization constant: bound on the explicit nonlinear diffusion m·W'(m) = λ m + 2λ₂ m (m − 1)₊
-const mfgStab = (mmax, o = MFG.opt) => MFG.lam * mmax + 2 * o.lam2 * mmax * Math.max(mmax - 1, 0);
-function mfgMob(kk) { const c = Math.min(MFG.mob[2], Math.max(MFG.mob[1], kk)); return (MFG.mob[0] / c) ** 2; }
-function mfgKhat(kk, D) {
+export const mfgStab = (mmax, o = MFG.opt) => MFG.lam * mmax + 2 * o.lam2 * mmax * Math.max(mmax - 1, 0);
+export function mfgMob(kk) { const c = Math.min(MFG.mob[2], Math.max(MFG.mob[1], kk)); return (MFG.mob[0] / c) ** 2; }
+export function mfgKhat(kk, D) {
   let s = 0;
   for (let b = 0; b < 6; b++) if (D[b]) { const w = MFG.srel[b] * MFG.shells[b], d = (kk - MFG.shells[b]) / w; s = Math.min(s, -D[b] * Math.exp(-0.5 * d * d)); }
   return s;
 }
-function mfgLap(kx, ky, n) { const dx = 2 * Math.PI / n, sx = Math.sin(kx * dx / 2), sy = Math.sin(ky * dx / 2); return -4 / (dx * dx) * (sx * sx + sy * sy); }
+export function mfgLap(kx, ky, n) { const dx = 2 * Math.PI / n, sx = Math.sin(kx * dx / 2), sy = Math.sin(ky * dx / 2); return -4 / (dx * dx) * (sx * sx + sy * sy); }
 // fastest linear rate of the K-drift, k_b² M̂(k_b) D_b: the explicit part's accuracy cap is growthCap/σ_K
-function mfgSigK(D) { let s = 1e-9; for (let b = 0; b < 6; b++) s = Math.max(s, MFG.shells[b] ** 2 * mfgMob(MFG.shells[b]) * D[b]); return s; }
-const mfgK = (i, n) => (i < n / 2 ? i : i - n);
+export function mfgSigK(D) { let s = 1e-9; for (let b = 0; b < 6; b++) s = Math.max(s, MFG.shells[b] ** 2 * mfgMob(MFG.shells[b]) * D[b]); return s; }
+export const mfgK = (i, n) => (i < n / 2 ? i : i - n);
 
 // ---- CPU reference (tests; same scheme as the GPU, float64) ----------------
-class MFGRef {
+export class MFGRef {
+  declare A: any;
+  declare D: any;
+  declare Fx: Float64Array;
+  declare Fy: Float64Array;
+  declare V: Float64Array;
+  declare dx: any;
+  declare fft: any;
+  declare im: Float64Array;
+  declare kk: Float64Array;
+  declare kx: Float64Array;
+  declare ky: Float64Array;
+  declare lap: Float64Array;
+  declare m: Float64Array;
+  declare mi: Float64Array;
+  declare mr: Float64Array;
+  declare n: any;
+  declare re: Float64Array;
+  declare t: number;
+  declare zi: Float64Array;
+  declare zr: Float64Array;
   constructor(n = 128, FFT2Dc = typeof FFT2D !== 'undefined' ? FFT2D : null) {
     this.n = n; this.dx = 2 * Math.PI / n; this.fft = new FFT2Dc(n);
     const N2 = n * n;
@@ -133,9 +155,56 @@ class MFGRef {
 }
 
 // ---- GPU -------------------------------------------------------------------
-// h = { prog, tex, HEAD } from main.js. Textures (RGBA32F, N²): A, B work buffers; X[0..1] spectra
+// h = { prog, tex, HEAD } from src/gpu.ts. Textures (RGBA32F, N²): A, B work buffers; X[0..1] spectra
 // (rg = m̂, ba = Z). After a step B.ba = (m, V) in real space: the draw and the next drift read it.
-function createMFGGPU(gl, h) {
+// Both GPU backends share the CFL and growth limits, seeding and adaptive tone scale.
+export function mfgController(upload, measure, step) {
+  const N = MFG.N, NR = N / 8, tmp = new Float32Array(NR * NR);
+  const st = { D: [0, 0, 0, 0, 0, 0], A: MFG.lam * 1.3, umax: 0, mmax: 1, mmin: 1, mean: 1, mref: 6,
+    dt: 0, n: 0, slow: 0, steps: 0, t: 0, recoveries: 0, frame: 0 };
+
+  const push = { tex: null, k: 0, cap: 0, u: 0 };
+  function setPush(tex, k, cap, u) { const on = !!tex && k > 0 && Number.isFinite(k); push.tex = on ? tex : null; push.k = on ? k : 0; push.cap = on ? cap : 0; push.u = on ? u : 0; }
+  function reseed(amp = 1e-3, rng = Math.random) {
+    const m = new Float32Array(N * N);
+    for (let i = 0; i < N * N; i++) m[i] = 1 + amp * (rng() * 2 - 1) * 1.732;
+    upload(m);
+    st.mmax = st.mmin = st.mean = 1; st.umax = 0; st.A = mfgStab(1.3);   // stats of the new field, not the old one
+  }
+  function updateStats(rbuf, dtReal) {
+    let mx = -Infinity, du = 0, sum = 0, mn = Infinity;
+    for (let i = 0; i < NR * NR; i++) {
+      mx = Math.max(mx, rbuf[4 * i]); du = Math.max(du, rbuf[4 * i + 1]); sum += rbuf[4 * i + 2]; mn = Math.min(mn, rbuf[4 * i + 3]);
+      tmp[i] = rbuf[4 * i];
+    }
+    if (![mx, du, sum, mn].every(Number.isFinite) || mx > 1e4) { st.recoveries++; reseed(); return; }
+    st.mmax = mx; st.mmin = mn; st.mean = sum / (NR * NR); st.umax = du / (2 * Math.PI / N);
+    st.A = mfgStab(mx * 1.3);
+    tmp.sort(); const p97 = tmp[Math.floor(0.97 * (NR * NR - 1))];
+    const target = Math.max(4, 1.15 * p97);
+    const g = 1 - Math.exp(-dtReal / 1.0);                 // 1 s log-EMA (as ema() in src/config.ts)
+    st.mref = Math.exp(Math.log(st.mref) + (Math.log(target) - Math.log(st.mref)) * g);
+  }
+  // advance by T sim units (τ·frame dt); substeps from the CFL / growth caps, at most maxSub
+  function advance(T, D, dtReal) {
+    for (let b = 0; b < 6; b++) st.D[b] = D[b];
+    if (++st.frame % 4 === 0) measure(4 * dtReal);
+    if (!(T > 0)) return;
+    const cap = Math.min(MFG.cfl * (2 * Math.PI / N) / Math.max(1e-6, 1.3 * st.umax), MFG.growthCap / mfgSigK(st.D));
+    let n = Math.ceil(T / cap - 1e-9);
+    st.slow = n > MFG.maxSub ? T / (MFG.maxSub * cap) : 1;
+    n = Math.min(n, MFG.maxSub);
+    // kick-shockwave push: extra substeps so a full crest moves ≤ pushC cells per substep, but only up to
+    // maxSub; the push never slows the dynamics (past that, crests saturate at pushC per substep)
+    if (push.u > 0) n = Math.max(n, Math.min(MFG.maxSub, Math.ceil(T * push.u / (MFG.pushC * 2 * Math.PI / N) - 1e-9)));
+    const dt = Math.min(T / n, cap);
+    for (let i = 0; i < n; i++) step(dt);
+    st.dt = dt; st.n = n;
+  }
+  return { st, push, reseed, advance, setPush, updateStats };
+}
+
+export function createMFGGPU(gl, h) {
   const N = MFG.N, NR = N / 8;
   const SYM = `
   uniform float uD[6], uKb[6], uS[6]; uniform float uNu, uLam, uDt, uA; uniform vec3 uMob, uAn;   // uAn = (cos θ, sin θ, 1/s)
@@ -160,7 +229,7 @@ function createMFGGPU(gl, h) {
     o = r < uP ? a + wb : a - wb;
   }`;
   // r = m + dt ∇·(m∇V) − dt ∇·(m u_w), upwind flux; reads (m, V) from .ba.
-  // u_w = kick-shockwave push (main.js): face velocity uWk·Δφ along +∇φ, each face capped at uWcap and at a
+  // u_w = kick-shockwave push (src/sim.ts): face velocity uWk·Δφ along +∇φ, each face capped at uWcap and at a
   // push CFL of MFG.pushC = 0.2 (four faces can never take more than 0.8 of a cell: strong crests saturate
   // instead of emptying cells). It rides in the same flux, so mass stays exact.
   const FS_DRIFT = h.HEAD + `
@@ -237,12 +306,10 @@ function createMFGGPU(gl, h) {
   const A = fb(N), B = fb(N), X = [fb(N), fb(N)], R = fb(NR);
   if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error('MFG framebuffer incomplete');
   const P = { fft: h.prog(FS_FFT), drift: h.prog(FS_DRIFT), solve: h.prog(FS_SOLVE), red: h.prog(FS_RED), draw: h.prog(FS_DRAW) };
-  const vao = gl.createVertexArray(), rbuf = new Float32Array(NR * NR * 4), tmp = new Float32Array(NR * NR);
+  const vao = gl.createVertexArray(), rbuf = new Float32Array(NR * NR * 4);
   let xc = 0;
-  const st = { D: [0, 0, 0, 0, 0, 0], A: MFG.lam * 1.3, umax: 0, mmax: 1, mmin: 1, mean: 1, mref: 6,
-    dt: 0, n: 0, slow: 0, steps: 0, t: 0, recoveries: 0, frame: 0 };
-
-  function run(pr, src, dst, setup) {
+  const { st, push, reseed, advance, setPush, updateStats } = mfgController(upload, measure, step);
+  function run(pr, src, dst, setup?) {
     gl.useProgram(pr.p); gl.bindVertexArray(vao);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, src.t); gl.uniform1i(pr.u.uState, 0);
     setup && setup(pr.u);
@@ -274,9 +341,7 @@ function createMFGGPU(gl, h) {
     xc = 1 - xc;
     fft(X[xc], A, B, +1);
   }
-  // kick-shockwave push (set each frame by main.js): wave texture, face coefficient, face cap, full-crest speed
-  const push = { tex: null, k: 0, cap: 0, u: 0 };
-  function setPush(tex, k, cap, u) { const on = !!tex && k > 0 && Number.isFinite(k); push.tex = on ? tex : null; push.k = on ? k : 0; push.cap = on ? cap : 0; push.u = on ? u : 0; }
+  // kick-shockwave push (set each frame by src/sim.ts): wave texture, face coefficient, face cap, full-crest speed
   function step(dt) {
     run(P.drift, B, A, (u) => { gl.uniform1f(u.uDt, dt); gl.uniform1f(u.uDx, 2 * Math.PI / N); gl.uniform1f(u.uClamp, MFG.clampC); gl.uniform1f(u.uLam2, MFG.opt.lam2);
       gl.uniform1f(u.uWk, push.k); gl.uniform1f(u.uWcap, push.cap); gl.uniform1f(u.uPushC, MFG.pushC);
@@ -293,43 +358,10 @@ function createMFGGPU(gl, h) {
     fft(A, B, A, -1);
     solveAndInvert(0);
   }
-  function reseed(amp = 1e-3, rng = Math.random) {
-    const m = new Float32Array(N * N);
-    for (let i = 0; i < N * N; i++) m[i] = 1 + amp * (rng() * 2 - 1) * 1.732;
-    upload(m);
-    st.mmax = st.mmin = st.mean = 1; st.umax = 0; st.A = mfgStab(1.3);   // stats of the new field, not the old one
-  }
   function measure(dtReal) {
     run(P.red, B, R);
     gl.readPixels(0, 0, NR, NR, gl.RGBA, gl.FLOAT, rbuf);
-    let mx = -Infinity, du = 0, sum = 0, mn = Infinity;
-    for (let i = 0; i < NR * NR; i++) {
-      mx = Math.max(mx, rbuf[4 * i]); du = Math.max(du, rbuf[4 * i + 1]); sum += rbuf[4 * i + 2]; mn = Math.min(mn, rbuf[4 * i + 3]);
-      tmp[i] = rbuf[4 * i];
-    }
-    if (![mx, du, sum, mn].every(Number.isFinite) || mx > 1e4) { st.recoveries++; reseed(); return; }
-    st.mmax = mx; st.mmin = mn; st.mean = sum / (NR * NR); st.umax = du / (2 * Math.PI / N);
-    st.A = mfgStab(mx * 1.3);
-    tmp.sort(); const p97 = tmp[Math.floor(0.97 * (NR * NR - 1))];
-    const target = Math.max(4, 1.15 * p97);
-    const g = 1 - Math.exp(-dtReal / 1.0);                 // 1 s log-EMA (main.js's ema() is block-scoped)
-    st.mref = Math.exp(Math.log(st.mref) + (Math.log(target) - Math.log(st.mref)) * g);
-  }
-  // advance by T sim units (τ·frame dt); substeps from the CFL / growth caps, at most maxSub
-  function advance(T, D, dtReal) {
-    for (let b = 0; b < 6; b++) st.D[b] = D[b];
-    if (++st.frame % 4 === 0) measure(4 * dtReal);
-    if (!(T > 0)) return;
-    const cap = Math.min(MFG.cfl * (2 * Math.PI / N) / Math.max(1e-6, 1.3 * st.umax), MFG.growthCap / mfgSigK(st.D));
-    let n = Math.ceil(T / cap - 1e-9);
-    st.slow = n > MFG.maxSub ? T / (MFG.maxSub * cap) : 1;
-    n = Math.min(n, MFG.maxSub);
-    // kick-shockwave push: extra substeps so a full crest moves ≤ pushC cells per substep, but only up to
-    // maxSub; the push never slows the dynamics (past that, crests saturate at pushC per substep)
-    if (push.u > 0) n = Math.max(n, Math.min(MFG.maxSub, Math.ceil(T * push.u / (MFG.pushC * 2 * Math.PI / N) - 1e-9)));
-    const dt = Math.min(T / n, cap);
-    for (let i = 0; i < n; i++) step(dt);
-    st.dt = dt; st.n = n;
+    updateStats(rbuf, dtReal);
   }
   function draw(canvas, o) {
     const pr = P.draw, u = pr.u;
@@ -353,4 +385,3 @@ function createMFGGPU(gl, h) {
   return { st, step, advance, reseed, upload, draw, read, measure, setPush, N };
 }
 
-if (typeof module !== 'undefined') module.exports = { MFG, MFGRef, mfgDepths, mfgMob, mfgKhat, mfgLap, mfgSigK, mfgKeff, mfgPress, mfgStab };

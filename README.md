@@ -13,13 +13,15 @@ You can also load an image or logo: the pattern then grows only inside it, the f
 and it grows back. Optional flow tracers show the streamlines that carry the chemicals, and an optional
 lens (mirrors, kaleidoscope, twist, bulge) reshapes the picture in every mode.
 
-Everything runs live in the browser, in a single HTML file. The fluid runs on the CPU
-(pseudo-spectral, 64²). The chemistry (512²) and the shockwaves (256²) run on the GPU with WebGL 2.
+Everything runs live in the browser in a single HTML file. WebGPU runs all three modes
+by default. Use localhost or HTTPS for the best compatibility. The app falls back to WebGL 2
+if WebGPU is unavailable. Open `index.html?gpu=webgl` to force that path.
+In Stirred mode, **Chemistry grid** chooses a resolution at startup or lets you select 512², 1024² or 2048².
 
 ## Run it
 
 Open `index.html` in a recent desktop Chrome, Edge, Firefox or Safari. Then drop an audio file on
-the page, or press **Demo**. Drop an image (or use **Image…**) to grow the pattern in its shape. You need WebGL 2 with `EXT_color_buffer_float`.
+the page, or press **Demo**. Drop an image (or use **Image…**) to grow the pattern in its shape. You need WebGPU or WebGL 2 with `EXT_color_buffer_float`.
 
 To use a MIDI controller, serve the page instead of opening the file:
 
@@ -44,7 +46,9 @@ video. The **Info** button explains every control.
 `index.html` is generated. Edit the files in `src/` and rebuild:
 
 ```bash
-python3 build.py    # inlines src/*.js into src/template.html -> index.html
+npm install         # once: esbuild and TypeScript
+python3 build.py    # bundles and inlines src/ into src/template.html -> index.html
+npm run typecheck   # optional: type-check the TypeScript modules
 ```
 
 ## Privacy

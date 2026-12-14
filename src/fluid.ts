@@ -7,7 +7,12 @@
 // slowly decorrelating random phases.
 // ---------------------------------------------------------------------------
 
-class FFT {
+export class FFT {
+  declare cos: Float64Array;
+  declare levels: number;
+  declare n: any;
+  declare rev: Uint32Array;
+  declare sin: Float64Array;
   constructor(n) {
     this.n = n;
     this.levels = Math.log2(n) | 0;
@@ -51,7 +56,11 @@ class FFT {
   }
 }
 
-class FFT2D {
+export class FFT2D {
+  declare fft: FFT;
+  declare n: any;
+  declare ti: Float64Array;
+  declare tr: Float64Array;
   constructor(n) {
     this.n = n;
     this.fft = new FFT(n);
@@ -79,8 +88,41 @@ class FFT2D {
   }
 }
 
-class SpectralFluid {
-  constructor(opts = {}) {
+export class SpectralFluid {
+  declare ai: Float64Array;
+  declare ar: Float64Array;
+  declare bands: any;
+  declare bi: Float64Array;
+  declare br: Float64Array;
+  declare cfl: any;
+  declare ci: Float64Array;
+  declare cr: Float64Array;
+  declare fft: FFT2D;
+  declare hasPrev: boolean;
+  declare k2: Float64Array;
+  declare kx: Float64Array;
+  declare ky: Float64Array;
+  declare lastDt: any;
+  declare mask: Uint8Array;
+  declare mu: any;
+  declare n: any;
+  declare ni0: Float64Array;
+  declare nr0: Float64Array;
+  declare nu: any;
+  declare phaseRate: any;
+  declare rng: any;
+  declare shells: any;
+  declare u: Float32Array;
+  declare uCap: any;
+  declare umax: number;
+  declare urms: number;
+  declare v: Float32Array;
+  declare w: Float32Array;
+  declare wCap: any;
+  declare wi: Float64Array;
+  declare wr: Float64Array;
+  declare wrms: number;
+  constructor(opts: any = {}) {
     const n = (this.n = opts.n || 64);
     this.cfl = opts.cfl ?? 0.5;
     this.nu = opts.nu ?? 4e-3;          // viscosity
@@ -270,11 +312,10 @@ class SpectralFluid {
   }
 }
 
-function gauss(rng) {
+export function gauss(rng) {
   let u = 0, v = 0;
   while (u === 0) u = rng();
   v = rng();
   return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
 }
 
-if (typeof module !== 'undefined') module.exports = { FFT, FFT2D, SpectralFluid };

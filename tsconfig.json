@@ -1,0 +1,21 @@
+{
+  // Type-check only (npm run typecheck). esbuild bundles for the page (build.py); Node 24 runs the .ts files
+  // directly for the tests, so only erasable TypeScript is allowed (no enums, namespaces or parameter properties).
+  "compilerOptions": {
+    "target": "es2022",
+    "lib": ["es2022", "dom", "dom.iterable"],
+    "types": ["@webgpu/types"],
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+    "isolatedModules": true,
+    "useDefineForClassFields": true,
+    "strict": false,
+    "noImplicitAny": false,
+    "skipLibCheck": true
+  },
+  "include": ["src/**/*.ts"]
+}

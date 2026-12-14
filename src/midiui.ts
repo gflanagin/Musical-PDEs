@@ -1,20 +1,30 @@
+import './boot.ts';   // load order: the previous module first (see src/main.ts)
+import { MidiMap, MidiPerform, PERF, midiClassify, midiDev, midiKey, midiKeyLabel, midiMirror, midiParse, midiPickup } from './midi.ts';
+import { drive, streams } from './music.ts';
+import { $, clamp } from './config.ts';
+import { guard, prm, sim, spatialIds } from './state.ts';
+import { mfg } from './gpu.ts';
+import { addSplats, step } from './sim.ts';
+import { tick, ui } from './ui.ts';
+import { last, loop } from './boot.ts';
+
 // ---------------------------------------------------------------------------
-// MIDI controller glue (docs/DESIGN.md §9): Web MIDI ports → src/midi.js → panel controls.
+// MIDI controller glue (docs/DESIGN.md §9): Web MIDI ports → src/midi.ts → panel controls.
 // Any panel slider, checkbox, select or button with an id is a target: MIDI sets its value and fires the
 // same input/change/click events the mouse would, so prm, the readouts and the slider fill stay in sync
 // and nothing in the simulation knows about MIDI. Special targets: the jog wheels (swirlA / swirlB →
-// sim.swirl, a platter-driven vortex in main.js) and their touch sensors (touchA / touchB: when bound, a
+// sim.swirl, a platter-driven vortex in src/sim.ts) and their touch sensors (touchA / touchB: when bound, a
 // jog only swirls while touched, which is what motorized platters need), a hand-triggered kick
 // (sim.padKick), seeds, page switching, band pairs ('pair:i'), (F, k) music ⇄ manual ('fkToggle').
-// build.py inlines this file at the end of main.js's block, so it shares its names ($, prm, sim, ui, …).
+// It imports the app's names ($, prm, sim, ui, …) from the other modules; src/main.ts loads it after src/boot.ts.
 // Two layers, both active:
 // - Guided setup learns what each physical control is (roles: 'A.eqHi' → its MIDI key). MidiPerform
-//   (src/midi.js) turns roles into actions: deck modes Music / Visualizer, one- and two-deck layouts,
+//   (src/midi.ts) turns roles into actions: deck modes Music / Visualizer, one- and two-deck layouts,
 //   pages, hold-to-tune toggles, preset pads, drive, crossfader morph.
 // - Learn binds any control to any target on a page of a zone (MidiMap), for extras.
 // Presets (16 slots) store every panel setting except mode, kinetics and view (show, colors, zoom).
 // ---------------------------------------------------------------------------
-const midi = (() => {
+export const midi = (() => {
   const LS = 'stp.midi.v1', LSP = 'stp.presets.v1';
   let map = null; try { map = MidiMap.fromJSON(JSON.parse(localStorage.getItem(LS))); } catch (e) {}
   if (!map) map = new MidiMap();
@@ -46,7 +56,7 @@ const midi = (() => {
   const pageTarget = (t) => /^page:\d+$/.test(t);
   const jogIdx = (t) => (t === 'swirlA' || t === 'touchA' ? 0 : t === 'swirlB' || t === 'touchB' ? 1 : -1);
   const fire = (e, type) => e.dispatchEvent(new Event(type, { bubbles: true }));
-  let access = null, learn = null, wiz = null, connText = 'Not connected.';
+  let access = null, learn = null, wiz: any = null, connText = 'Not connected.';
   const outs = new Map(), acc = {}, absPrev = {}, touch = [false, false], log = [];
 
   const elOf = (t) => (t in SPECIAL || t in VIRTUAL || t.startsWith('page:')) ? null : $(t);
@@ -157,7 +167,7 @@ const midi = (() => {
   let glideT = 0;
   function applyPreset(p, glide) {
     for (const [id, v] of Object.entries(p.bool)) { const e = $(id); if (e && e.checked !== v) { e.checked = v; fire(e, 'change'); } }
-    const nums = Object.entries(p.num).filter(([id]) => $(id));
+    const nums = (Object.entries(p.num) as [string, number][]).filter(([id]) => $(id));
     if (p.kin === prm.kin) {
       nums.push(['kap', p.kap], ['fF', p.F], ['fk', p.k]);
       if (p.audioFK !== prm.audioFK) ui.setFK(p.audioFK);
@@ -174,7 +184,7 @@ const midi = (() => {
   }
   // crossfader: numbers interpolate, switches flip at the middle
   function blend(a, b, x) {
-    const p = { num: {}, bool: {}, kin: a.kin === b.kin ? a.kin : null };
+    const p: any = { num: {}, bool: {}, kin: a.kin === b.kin ? a.kin : null };
     for (const id of Object.keys(a.num)) p.num[id] = id in b.num ? a.num[id] + (b.num[id] - a.num[id]) * x : a.num[id];
     for (const id of Object.keys(a.bool)) p.bool[id] = x < 0.5 ? a.bool[id] : b.bool[id];
     for (const k of ['kap', 'F', 'k']) p[k] = a[k] + (b[k] - a[k]) * x;
@@ -220,7 +230,7 @@ const midi = (() => {
   function ports() {
     outs.clear(); for (const o of access.outputs.values()) outs.set(devName(o.name), o);
     const names = [];
-    for (const i of access.inputs.values()) { const dev = devName(i.name); i.onmidimessage = (e) => onMsg(dev, e.data); if (i.state === 'connected') names.push(dev); }
+    for (const i of access.inputs.values()) { const dev = devName(i.name); i.onmidimessage = (e: any) => onMsg(dev, e.data); if (i.state === 'connected') names.push(dev); }
     map.present = new Set(names); perf.present = map.present;
     // no inputs at all: the OS has no MIDI port for the controller. Usually it is unplugged, its driver isn't
     // installed (many DJ controllers aren't class-compliant on Windows: Device Manager shows it with a warning),
@@ -248,7 +258,7 @@ const midi = (() => {
     }
     if (!perf) return;
     const md = ['gs', 'mfg', 'cla'].includes(prm.mode) ? prm.mode : 'gs';
-    for (const [role, c] of Object.entries(map.roles || {})) {
+    for (const [role, c] of Object.entries(map.roles || {}) as [string, any][]) {
       if (c.kind !== 'btn') continue;
       const d = role[0], r = role.slice(2), vis = perf.vis(d), L = perf.layout(d);
       let on = null;
@@ -289,7 +299,7 @@ const midi = (() => {
   function wizMsg(key, m) {
     if (wiz.i < 0) { wiz.noise.add(key); return; }
     const used = new Set();
-    for (const c of Object.values(wiz.got)) { used.add(c.key); const n = +c.key.split(':').pop(); if (c.hires && n < 32) used.add(c.key.replace(/:\d+$/, ':' + (n + 32))); }
+    for (const c of Object.values(wiz.got) as any[]) { used.add(c.key); const n = +c.key.split(':').pop(); if (c.hires && n < 32) used.add(c.key.replace(/:\d+$/, ':' + (n + 32))); }
     if (wiz.noise.has(key) || used.has(key)) return;
     wiz.samples.push({ key, m });
     const role = ROLES[wiz.i][0], c = midiClassify(wiz.samples, ROLES[wiz.i][2]);
@@ -397,27 +407,27 @@ const midi = (() => {
     });
     $('midiWizBack').addEventListener('click', () => { if (wiz && wiz.i > 0) { wiz.i--; delete wiz.got[ROLES[wiz.i][0]]; wizShow(); } });
     $('midiWizCancel').addEventListener('click', () => setWiz(false));
-    $('midiPickup').addEventListener('change', (e) => { map.pickup = e.target.checked; perf.pickup = map.pickup; save(); });
-    $('midiPages').addEventListener('change', (e) => {
+    $('midiPickup').addEventListener('change', (e: any) => { map.pickup = e.target.checked; perf.pickup = map.pickup; save(); });
+    $('midiPages').addEventListener('change', (e: any) => {
       const p = e.target.value.split(',').map((s) => s.trim()).filter(Boolean).slice(0, 8);
       if (p.length) { map.pages = p; save(); } e.target.value = map.pages.join(', '); renderZones(); renderList();
     });
-    $('midiDecks').addEventListener('click', (e) => { const b = e.target.closest('[data-dm]'); if (b) perf.setMode(b.dataset.dm, b.dataset.v === '1'); });
-    $('midiPresets').addEventListener('click', (e) => {
+    $('midiDecks').addEventListener('click', (e: any) => { const b = e.target.closest('[data-dm]'); if (b) perf.setMode(b.dataset.dm, b.dataset.v === '1'); });
+    $('midiPresets').addEventListener('click', (e: any) => {
       const b = e.target.closest('[data-ps]'); if (!b) return; const i = +b.dataset.ps;
       if (e.shiftKey || saveArm) { pio.save(i); hud(`Saved preset ${i + 1}`); if (saveArm) armSave(false); }
       else if (presets[i]) { pio.recall(i, true); hud(`Preset ${i + 1}`); }
       else hud(`Preset ${i + 1} is empty: use “Save current settings…” or Shift+click`);
     });
     $('presetSave').addEventListener('click', () => armSave(!saveArm));
-    $('midiZones').addEventListener('click', (e) => { const b = e.target.closest('[data-z]'); if (!b) return; io.page(b.dataset.z, map.setPage(b.dataset.z, +b.dataset.p)); });
-    $('midiTargets').addEventListener('click', (e) => {            // outside learn: the targets work as buttons
+    $('midiZones').addEventListener('click', (e: any) => { const b = e.target.closest('[data-z]'); if (!b) return; io.page(b.dataset.z, map.setPage(b.dataset.z, +b.dataset.p)); });
+    $('midiTargets').addEventListener('click', (e: any) => {            // outside learn: the targets work as buttons
       const b = e.target.closest('[data-mt]'); if (!b || learn) return; const t = b.dataset.mt;
       if (t.startsWith('page:')) for (const z of map.zones()) { const cur = map.page(z), a = t.slice(5);
         io.page(z, map.setPage(z, a === 'next' ? cur + 1 : a === 'prev' ? cur - 1 : +a)); }
       else if (!t.startsWith('touch') && !t.startsWith('pair:')) io.press(t);
     });
-    $('midiList').addEventListener('click', (e) => {
+    $('midiList').addEventListener('click', (e: any) => {
       const row = e.target.closest('[data-i]'); if (!row) return; const b = map.binds[+row.dataset.i];
       if (e.target.classList.contains('mx')) map.unbind(b);
       else if (e.target.classList.contains('mk') && b.kind !== 'btn') {
@@ -432,7 +442,7 @@ const midi = (() => {
       a.download = 'musical-pdes-midi.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     });
     $('midiImport').addEventListener('click', () => $('midiFile').click());
-    $('midiFile').addEventListener('change', async (e) => {
+    $('midiFile').addEventListener('change', async (e: any) => {
       const f = e.target.files[0]; e.target.value = ''; if (!f) return;
       let j = null, m = null; try { j = JSON.parse(await f.text()); m = MidiMap.fromJSON(j); } catch (err) {}
       if (!m) return status('That file is not a Musical PDEs MIDI map.');
@@ -445,12 +455,12 @@ const midi = (() => {
       if ((!map.binds.length && !map.roles) || !confirm('Remove the controller setup and all learned bindings? (Presets are kept.)')) return;
       map.binds = []; map.roles = null; map.rt.clear(); save(); buildPerf(); renderList(); renderZones();
     });
-    for (const [id, key, fmt] of [['swirl', 'swirl', (v) => v.toFixed(2) + '×'], ['drive', 'drive', (v) => v.toFixed(2)]]) {
+    for (const [id, key, fmt] of [['swirl', 'swirl', (v) => v.toFixed(2) + '×'], ['drive', 'drive', (v) => v.toFixed(2)]] as [string, string, (v: number) => string][]) {
       const set = () => { prm[key] = +$(id).value; $(id + 'v').textContent = fmt(prm[key]); };
       $(id).addEventListener('input', set); set();
     }
-    addEventListener('change', (e) => { if (e.target.type === 'checkbox') leds(); });
-    addEventListener('keydown', (e) => {
+    addEventListener('change', (e: any) => { if (e.target.type === 'checkbox') leds(); });
+    addEventListener('keydown', (e: any) => {
       if (e.key !== 'Escape') return;
       if (saveArm) armSave(false);
       else if (wiz) setWiz(false);

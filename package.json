@@ -1,0 +1,14 @@
+{
+  "name": "musical-pdes",
+  "private": true,
+  "description": "Music visualizer: reaction-diffusion stirred by an audio-forced Navier-Stokes flow",
+  "scripts": {
+    "build": "python3 build.py",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@webgpu/types": "0.1.74",
+    "esbuild": "0.28.2",
+    "typescript": "7.0.2"
+  }
+}

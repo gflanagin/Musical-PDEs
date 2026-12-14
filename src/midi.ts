@@ -1,5 +1,5 @@
 // MIDI controller mapping: pure logic, no DOM (Web MIDI glue, guided setup and the panel live in
-// src/midiui.js). docs/DESIGN.md §9.
+// src/midiui.ts). docs/DESIGN.md §9.
 //
 // A *binding* ties one physical control (device + channel + CC / note number) to a *target* (a panel
 // control id such as "stir" or "g0", or a special action such as "swirlA", "kick", "page:next").
@@ -16,26 +16,26 @@
 // Soft takeover ("pickup"): after a page switch, or after the target was changed by something else,
 // an absolute knob does nothing until it reaches (or crosses) the target's current value.
 
-function midiParse(d) {
+export function midiParse(d) {
   const st = d[0] & 0xf0, ch = (d[0] & 0x0f) + 1;
   if (st === 0xb0) return { type: 'cc', ch, num: d[1], raw: d[2], v: d[2] / 127 };
   if (st === 0x90 || st === 0x80) { const raw = st === 0x90 ? d[2] : 0; return { type: 'note', ch, num: d[1], raw, v: raw / 127, on: raw > 0 }; }
   if (st === 0xe0) { const raw = d[1] | (d[2] << 7); return { type: 'pb', ch, num: 0, raw, v: raw / 16383 }; }
   return null;   // clock, sysex, aftertouch, program change: ignored
 }
-const midiKey = (dev, m) => `${dev}|${m.type}${m.ch}:${m.num}`;
-const midiZone = (dev, ch) => `${dev}|${ch}`;
-const midiDev = (key) => key.slice(0, key.lastIndexOf('|'));
-const midiPartner = (key, num) => key.replace(/:\d+$/, ':' + num);
-const midiKeyLabel = (key) => { const [, t, ch, n] = key.match(/\|(cc|note|pb)(\d+):(\d+)$/) || []; return t ? `ch${ch} ${t === 'cc' ? 'CC' : t === 'note' ? 'note' : 'bend'}${t === 'pb' ? '' : ' ' + n}` : key; };
+export const midiKey = (dev, m) => `${dev}|${m.type}${m.ch}:${m.num}`;
+export const midiZone = (dev, ch) => `${dev}|${ch}`;
+export const midiDev = (key) => key.slice(0, key.lastIndexOf('|'));
+export const midiPartner = (key, num) => key.replace(/:\d+$/, ':' + num);
+export const midiKeyLabel = (key) => { const [, t, ch, n] = key.match(/\|(cc|note|pb)(\d+):(\d+)$/) || []; return t ? `ch${ch} ${t === 'cc' ? 'CC' : t === 'note' ? 'note' : 'bend'}${t === 'pb' ? '' : ' ' + n}` : key; };
 
 // relative encoders: ticks from one CC value
-function midiRel(raw, enc) {
+export function midiRel(raw, enc) {
   if (enc === 'offset') return raw - 64;
   if (enc === 'sign') return raw & 64 ? -(raw & 63) : raw;
   return raw < 64 ? raw : raw - 128;                         // 'twos'
 }
-const midiWrap = (d, n) => ((d % n) + n + n / 2) % n - n / 2;   // shortest signed difference mod n
+export const midiWrap = (d, n) => ((d % n) + n + n / 2) % n - n / 2;   // shortest signed difference mod n
 
 // Learn: given the messages received since a target was picked, decide which control the user moved
 // and what kind it is, or return null to keep listening. want: 'btn' | 'cont' | 'jog' | 'any'.
@@ -43,7 +43,7 @@ const midiWrap = (d, n) => ((d % n) + n + n / 2) % n - n / 2;   // shortest sign
 // A 14-bit knob sends its MSB on CC n (repeating while the LSB moves) and the LSB on CC n+32: that pair
 // is bound on the MSB with hires = true. For 'jog', anything absolute-looking is an endless position
 // ('wrap' / 'wrap14'): a jog has no ends.
-function midiClassify(S, want) {
+export function midiClassify(S, want) {
   const by = new Map();
   for (const s of S) { if (!by.has(s.key)) by.set(s.key, []); by.get(s.key).push(s.m); }
   if (want === 'btn' || want === 'any') for (const [key, ms] of by) {
@@ -69,8 +69,15 @@ function midiClassify(S, want) {
   return null;
 }
 
-class MidiMap {
-  constructor(o = {}) {
+export class MidiMap {
+  declare binds: any;
+  declare pages: any;
+  declare pickup: any;
+  declare present: Set<any>;
+  declare roles: any;
+  declare rt: Map<any, any>;
+  declare zonePage: any;
+  constructor(o: any = {}) {
     this.pages = (o.pages && o.pages.length ? o.pages : ['Bands', 'Flow', 'Reaction', 'View']).slice(0, 8);
     this.binds = (o.binds || []).map((b) => ({ ...b }));
     this.pickup = o.pickup ?? true;
@@ -124,13 +131,13 @@ class MidiMap {
 // ---- shared decoding ----
 // a control matches its own key, or the same channel/number on another port when its own device isn't
 // connected (Windows renames ports: "DDJ-400" → "2- DDJ-400"; a map made on one unit works on another)
-function midiMatch(ckey, key, present) {
+export function midiMatch(ckey, key, present) {
   if (ckey === key) return true;
   return ckey.endsWith(key.slice(key.lastIndexOf('|'))) && !present.has(midiDev(ckey));
 }
 // the items of list (ctl(item) = its control {key, hires}) a message is for; a CC 32–63 that matches
 // nothing may be the LSB of a 14-bit control on CC n−32 (then lsb = its value)
-function midiHits(list, ctl, dev, m, present, filter = () => true) {
+export function midiHits(list, ctl, dev, m, present, filter: (x: any) => boolean = () => true) {
   const key = midiKey(dev, m);
   let hits = list.filter((x) => midiMatch(ctl(x).key, key, present) && filter(x)), lsb = null;
   if (!hits.length && m.type === 'cc' && m.num >= 32 && m.num < 64) {
@@ -140,9 +147,9 @@ function midiHits(list, ctl, dev, m, present, filter = () => true) {
   }
   return { hits, lsb };
 }
-const midiState = () => ({ caught: false, last: null, sent: null, down: false, msb: 0, lsb: 0, prev: null });
+export const midiState = () => ({ caught: false, last: null, sent: null, down: false, msb: 0, lsb: 0, prev: null });
 // one message → { press, release, down } (button) | { d } (ticks) | { v } (0..1) | null (nothing to do)
-function midiDecode(c, m, lsb, rt) {
+export function midiDecode(c, m, lsb, rt): any {
   if (c.kind === 'btn') {
     if (lsb !== null) return null;
     const down = m.type === 'note' ? m.on : m.raw >= 64, r = { down, press: down && !rt.down, release: !down && rt.down };
@@ -166,7 +173,7 @@ function midiDecode(c, m, lsb, rt) {
 }
 // soft takeover: should knob value v be applied to a target now at cur (null = no pickup)? Caller sets
 // st.sent to the value actually set. Released when the target moved by other means since.
-function midiPickup(st, v, cur) {
+export function midiPickup(st, v, cur) {
   if (cur === null || cur === undefined) { st.caught = true; return true; }
   if (st.caught && st.sent !== null && Math.abs(cur - st.sent) > 0.02) st.caught = false;
   if (!st.caught && (Math.abs(v - cur) <= 0.03 || (st.last !== null && (st.last - cur) * (v - cur) <= 0))) st.caught = true;
@@ -181,16 +188,16 @@ function midiPickup(st, v, cur) {
 // presets). Targets are panel control ids; 'pair:i' = bands 2i, 2i+1 scaled together; 'swirlA/B',
 // 'touchA/B' = jogs; 'drive' = the drive slider; 'fkToggle' = (F, k) set by music ⇄ manually.
 // Each entry: targets for the EQ hi / mid / lo knobs per mode (gs: stirred, mfg: aggregation, cla: Chladni plate).
-const PERF_MAIN = { name: 'Main', gs: { hi: 'stir', mid: 'flow', lo: 'rLo' }, mfg: { hi: 'mtau', mid: 'mon', lo: 'meps' }, cla: { hi: 'ckap', mid: 'cchi', lo: 'cgam' } };
-const PERF_VIEW = { name: 'View', gs: { hi: 'zoom', mid: 'cmap-sel', lo: 'view-sel' }, mfg: { hi: 'mzoom', mid: 'mcmap-sel', lo: 'mview' }, cla: { hi: 'czoom', mid: 'ccmap-sel', lo: 'csb' } };
-const PERF_TUNE = { gs: 'tune', mfg: 'mtune', cla: 'ctune' };   // which hold-to-tune set a toggle uses in each mode
-const PERF_ZOOM = { gs: 'zoom', mfg: 'mzoom', cla: 'czoom' };
-const PERF_BANDS = [
+export const PERF_MAIN = { name: 'Main', gs: { hi: 'stir', mid: 'flow', lo: 'rLo' }, mfg: { hi: 'mtau', mid: 'mon', lo: 'meps' }, cla: { hi: 'ckap', mid: 'cchi', lo: 'cgam' } };
+export const PERF_VIEW = { name: 'View', gs: { hi: 'zoom', mid: 'cmap-sel', lo: 'view-sel' }, mfg: { hi: 'mzoom', mid: 'mcmap-sel', lo: 'mview' }, cla: { hi: 'czoom', mid: 'ccmap-sel', lo: 'csb' } };
+export const PERF_TUNE = { gs: 'tune', mfg: 'mtune', cla: 'ctune' };   // which hold-to-tune set a toggle uses in each mode
+export const PERF_ZOOM = { gs: 'zoom', mfg: 'mzoom', cla: 'czoom' };
+export const PERF_BANDS = [
   { name: 'Bands: pairs', gs: { hi: 'pair:2', mid: 'pair:1', lo: 'pair:0' } },
   { name: 'Bands: low 3', gs: { hi: 'g2', mid: 'g1', lo: 'g0' } },
   { name: 'Bands: high 3', gs: { hi: 'g5', mid: 'g4', lo: 'g3' } },
 ];
-const PERF = {
+export const PERF = {
   ONE: [PERF_MAIN, ...PERF_BANDS, PERF_VIEW],
   A2: [PERF_MAIN, PERF_VIEW],
   B2: PERF_BANDS,
@@ -206,7 +213,20 @@ const PERF = {
   HOLD_SAVE: 1.0,   // s: holding a pad this long saves a preset instead of recalling it
 };
 
-class MidiPerform {
+export class MidiPerform {
+  declare dec: Map<any, any>;
+  declare end: any;
+  declare hold: any;
+  declare io: any;
+  declare list: any;
+  declare mode: any;
+  declare padT: any;
+  declare pg: any;
+  declare pickup: boolean;
+  declare pk: Map<any, any>;
+  declare present: any;
+  declare roles: any;
+  declare xf: number;
   // io: get, set, nudge, press, release (as for MidiMap) + mode() → 'gs' | 'mfg' | 'cla', now() → s, hud(text),
   // save(slot), recall(slot, glide), morph(slotA, slotB, x, glide), has(slot), changed()
   constructor(roles, io, present = new Set()) {
@@ -220,7 +240,7 @@ class MidiPerform {
   layout(d) { return this.two() ? (d === 'A' ? 'A2' : 'B2') : 'ONE'; }
   pages(d) { return PERF[this.layout(d)]; }
   pageName(d) { return this.vis(d) ? this.pages(d)[this.pg[d]].name : 'Music'; }
-  clearPk(d) { for (const k of [...this.pk.keys()]) if (!d || k.startsWith(d + '.')) this.pk.delete(k); }
+  clearPk(d?) { for (const k of [...this.pk.keys()]) if (!d || k.startsWith(d + '.')) this.pk.delete(k); }
   setMode(d, vis) {
     this.mode[d] = vis ? 'vis' : 'music';
     this.pg = { A: 0, B: 0 }; this.hold = { A: null, B: null }; this.clearPk();   // the layout may have changed for both decks
@@ -228,13 +248,13 @@ class MidiPerform {
     this.io.hud(`Deck ${d}: ${vis ? 'visualizer' : 'music'}` + (this.two() ? ' (two-deck layout)' : ''));
     this.io.changed();
   }
-  // What deck d's mapped controls do right now, for the VJ panel (src/vj.js). Knobs carry their pickup
+  // What deck d's mapped controls do right now, for the VJ panel (src/vj.ts). Knobs carry their pickup
   // state: caught true (moves the target), false (waiting: knob = where the knob is, 0..1), null (not
   // touched since the last page switch / hold, so where it sits is unknown). Relative encoders and the
   // drive fader have no pickup. Unmapped roles are left out.
   view(d) {
     const md = PERF_TUNE[this.io.mode()] ? this.io.mode() : 'gs', gs = md === 'gs', R = (r) => this.roles[d + '.' + r];
-    const v = { deck: d, vis: this.vis(d), mapped: Object.keys(this.roles).some((k) => k[0] === d) };
+    const v: any = { deck: d, vis: this.vis(d), mapped: Object.keys(this.roles).some((k) => k[0] === d) };
     if (!v.vis) return v;
     const L = this.layout(d), P = this.pages(d), h = this.hold[d];
     const knob = (r, t, tag = '') => {
@@ -355,14 +375,14 @@ class MidiPerform {
 // guided setup shortcut: if deck B's jog is deck A's jog on another channel, deck B is probably a mirror
 // of deck A: copy every deck-A role on A's jog channel to deck B's channel (roles already set are kept).
 // Returns the roles added.
-function midiMirror(roles) {
+export function midiMirror(roles) {
   const a = roles['A.jog'], b = roles['B.jog'];
   const parse = (key) => key.match(/^(.*)\|(cc|note|pb)(\d+):(\d+)$/);
   if (!a || !b) return [];
   const pa = parse(a.key), pb = parse(b.key);
   if (!pa || !pb || pa[1] !== pb[1] || pa[2] !== pb[2] || pa[4] !== pb[4] || pa[3] === pb[3]) return [];
   const added = [];
-  for (const [role, c] of Object.entries(roles)) {
+  for (const [role, c] of Object.entries(roles) as [string, any][]) {
     if (role[0] !== 'A' || role === 'A.jog') continue;
     const pc = parse(c.key), rb = 'B' + role.slice(1);
     if (!pc || pc[3] !== pa[3] || roles[rb]) continue;
@@ -371,4 +391,3 @@ function midiMirror(roles) {
   return added;
 }
 
-if (typeof module !== 'undefined') module.exports = { midiParse, midiKey, midiZone, midiDev, midiKeyLabel, midiRel, midiWrap, midiClassify, midiDecode, midiPickup, MidiMap, MidiPerform, PERF, midiMirror };

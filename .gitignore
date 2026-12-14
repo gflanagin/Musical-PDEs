@@ -7,3 +7,6 @@ testaudio/
 private/
 shots/
 __pycache__/
+
+# build tooling
+node_modules/

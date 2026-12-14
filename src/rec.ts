@@ -1,13 +1,22 @@
+import './vj.ts';   // load order: the previous module first (see src/main.ts)
+import { $ } from './config.ts';
+import { audio } from './audio.ts';
+import { canvas, state, wgActive, wgx } from './gpu.ts';
+import { step } from './sim.ts';
+import { fmtT, resize, start } from './ui.ts';
+import { loop } from './boot.ts';
+import { vj } from './vj.ts';
+
 // ---------------------------------------------------------------------------
 // Recording (live take): saves the picture with the song's audio as a video file. Only the simulation
 // canvas is recorded, never the panel, bar, VJ overlay, toasts or the frame mask (all DOM on top of it),
 // so every control keeps working while recording. After each frame a 2D canvas of the chosen frame
-// (window / 16:9 / 9:16 / 1:1) copies a centred crop of the WebGL canvas and pushes it as one video frame;
+// (window / 16:9 / 9:16 / 1:1) copies a centred crop of the active canvas and pushes it as one video frame;
 // the audio is tapped after the 60 ms output delay, as heard. MediaRecorder writes MP4 (H.264 + AAC) where
 // the browser can, else WebM. E or the ● Rec button starts and stops; a song that ends stops it.
-// build.py inlines this file after vj.js, inside main.js's block (canvas, audio, start, fmtT, vj, …).
+// src/main.ts loads it after src/vj.ts; it imports the app's names (canvas, audio, start, fmtT, vj, …) from the other modules.
 // ---------------------------------------------------------------------------
-const rec = (() => {
+export const rec = (() => {
   const LS = 'stp.rec.v1', ASPECT = { win: 0, '16:9': 16 / 9, '9:16': 9 / 16, '1:1': 1 };
   const st = { frame: 'win', restart: true };
   try { Object.assign(st, JSON.parse(localStorage.getItem(LS))); } catch (e) {}
@@ -34,7 +43,7 @@ const rec = (() => {
   // main window is the projected picture
   function placeMask() {
     const show = (!!mr || !menu.hidden) && !document.body.classList.contains('vj');
-    const [x, y, w, h] = crop(curAspect()), s = canvas.clientWidth / (canvas.width || 1);
+    const [x, y, w, h] = crop(curAspect()), s = (wgActive() ? wgx.canvas : canvas).clientWidth / (canvas.width || 1);
     const full = w >= canvas.width - 2 && h >= canvas.height - 2;
     mask.hidden = !show || full;
     if (!mask.hidden) Object.assign(mask.style, { left: x * s + 'px', top: y * s + 'px', width: w * s + 'px', height: h * s + 'px' });
@@ -59,7 +68,7 @@ const rec = (() => {
   function frame() {
     if (!mr || !cx || mr.state === 'paused') return;
     const [x, y, w, h] = crop(aspect);
-    cx.drawImage(canvas, x, y, w, h, 0, 0, out.width, out.height);
+    cx.drawImage(wgActive() ? wgx.canvas : canvas, x, y, w, h, 0, 0, out.width, out.height);
     if (track.requestFrame) track.requestFrame();
   }
 
@@ -85,9 +94,9 @@ const rec = (() => {
       const bps = Math.round(Math.min(40e6, Math.max(6e6, 16e6 * w * h / (1920 * 1080))));
       chunks = [];
       const r = new MediaRecorder(ms, { mimeType: type, videoBitsPerSecond: bps, audioBitsPerSecond: 192000 });
-      r.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+      r.ondataavailable = (e: any) => { if (e.data && e.data.size) chunks.push(e.data); };
       r.onstop = () => finish(r, type);
-      r.onerror = (e) => { console.error(e); say('Recording failed: ' + ((e.error && e.error.message) || 'unknown error')); end(); };
+      r.onerror = (e: any) => { console.error(e); say('Recording failed: ' + ((e.error && e.error.message) || 'unknown error')); end(); };
       mr = r; menu.hidden = true;
       frame(); r.start(1000);
       t0 = performance.now(); clearInterval(timer); timer = setInterval(show, 250);
@@ -131,10 +140,10 @@ const rec = (() => {
   rs.addEventListener('change', () => { st.restart = rs.checked; save(); });
   const openMenu = (on) => { menu.hidden = !on; opt.setAttribute('aria-expanded', String(on)); if (on) describe(); placeMask(); };
   opt.addEventListener('click', () => openMenu(menu.hidden));
-  addEventListener('pointerdown', (e) => { if (!menu.hidden && !menu.contains(e.target) && e.target !== opt) openMenu(false); });
+  addEventListener('pointerdown', (e: any) => { if (!menu.hidden && !menu.contains(e.target) && e.target !== opt) openMenu(false); });
   btn.addEventListener('click', toggle);
   if (vjB) vjB.addEventListener('click', toggle);
-  addEventListener('keydown', (e) => {
+  addEventListener('keydown', (e: any) => {
     if (e.target.tagName === 'INPUT' && e.target.type !== 'range' && e.target.type !== 'checkbox') return;
     if (e.ctrlKey || e.metaKey || e.altKey || !$('info').hidden) return;
     if (e.key === 'e' || e.key === 'E') toggle();

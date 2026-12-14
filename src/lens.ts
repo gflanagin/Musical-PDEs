@@ -1,3 +1,11 @@
+import './rec.ts';   // load order: the previous module first (see src/main.ts)
+import { sections } from './music.ts';
+import { $ } from './config.ts';
+import { prm, sim } from './state.ts';
+import { wgActive, wgx, P, bindTex, canvas, gl, renderReady, mfg, pass, prog, setUniforms, tex, vao } from './gpu.ts';
+import { last } from './boot.ts';
+import { rec } from './rec.ts';
+
 // ---------------------------------------------------------------------------
 // Lens: an optional last pass over the finished picture, in every mode. After the frame is drawn the
 // canvas is copied into a texture and redrawn through a map of screen points. For an output pixel at p
@@ -12,9 +20,9 @@
 // (MIRRORED_REPEAT), so nothing goes black. The controls live in
 // the View section of whichever mode is on (one set of switch rows, moved between the modes' view sections,
 // with each mode's Zoom row at the top, shown only in its mode); nothing
-// here touches the simulation. build.py inlines this file after rec.js, inside main.js's block.
+// here touches the simulation. src/main.ts loads it after src/rec.ts; it imports the app's names from the other modules.
 // ---------------------------------------------------------------------------
-const lens = (() => {
+export const lens = (() => {
   const FS = `#version 300 es
 precision highp float;
 uniform float uBloom; uniform sampler2D uSrc; uniform vec2 uRes; uniform int uMir; uniform float uN, uRot, uTw, uExp; out vec4 o;
@@ -57,12 +65,21 @@ void main(){
   }
   // the identity map (nothing to do)
   const idle = () => !(on.mir || (on.rot && st.rot) || (on.spin && st.spin) || (on.tw && st.tw) || (on.bul && st.bul) || (on.kick && st.kick));
+  wgx.needsLens = () => !sim.hold && (!idle() || ((prm.mode !== 'gs' || prm.view < 2) && prm.bloom > 0));
   function apply(dt) {
     place();
     const bloom = prm.mode !== 'gs' || prm.view < 2 ? prm.bloom : 0;
-    if (!glOK || (idle() && !bloom) || sim.hold || (prm.mode === 'mfg' && !mfg)) return;
+    if (!renderReady() || (idle() && !bloom) || sim.hold || (prm.mode === 'mfg' && !mfg)) return;
     st.phase = on.spin ? (st.phase + st.spin * dt) % 360 : 0;
     const W = canvas.width, H = canvas.height;
+    const D = Math.PI / 180;
+    const params = { uBloom: bloom, uRes: [W, H], uMir: on.mir ? st.mir : 0, uN: st.n, uRot: ((on.rot ? st.rot : 0) + st.phase) * D,
+      uTw: on.tw ? st.tw * D : 0, uExp: Math.pow(2, (on.bul ? st.bul : 0) + (on.kick ? st.kick * (sim.pulse || 0) : 0)) };
+    if (wgActive()) return wgx.st.lens(params);
+    applyGL(params);
+  }
+  function applyGL(params) {
+    const [W,H] = params.uRes, bloom = params.uBloom;
     if (P_ !== P) { pr = prog(FS); P_ = P; t = null; }              // rebuilt with the rest after a context loss
     if (!t || w !== W || h !== H) {
       if (t && P_ === P) { gl.deleteTexture(t); gl.deleteFramebuffer(f); }
@@ -74,13 +91,10 @@ void main(){
     gl.blitFramebuffer(0, 0, W, H, 0, 0, W, H, gl.COLOR_BUFFER_BIT, gl.NEAREST);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H);
     gl.useProgram(pr.p); gl.bindVertexArray(vao); bindTex(0, t, pr.u.uSrc);
-    const u = pr.u, D = Math.PI / 180;
-    gl.uniform1f(u.uBloom, bloom);
+
     if (bloom) gl.generateMipmap(gl.TEXTURE_2D);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, bloom ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
-    gl.uniform2f(u.uRes, W, H); gl.uniform1i(u.uMir, on.mir ? st.mir : 0); gl.uniform1f(u.uN, st.n);
-    gl.uniform1f(u.uRot, ((on.rot ? st.rot : 0) + st.phase) * D); gl.uniform1f(u.uTw, on.tw ? st.tw * D : 0);
-    gl.uniform1f(u.uExp, Math.pow(2, (on.bul ? st.bul : 0) + (on.kick ? st.kick * (sim.pulse || 0) : 0)));
+    setUniforms(pr, params);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
   // ---- controls ----
@@ -102,5 +116,5 @@ void main(){
   bind('lnBul', 'bul', (v) => (v ? (v > 0 ? '+' : '−') + Math.abs(v).toFixed(2) : 'off'));
   bind('lnKick', 'kick', (v) => (v ? (v > 0 ? '+' : '−') + Math.abs(v).toFixed(2) : 'off'));
   place();
-  return { st, on, apply };
+  return { st, on, apply, applyGL };
 })();

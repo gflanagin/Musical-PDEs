@@ -1,3 +1,14 @@
+import './midiui.ts';   // load order: the previous module first (see src/main.ts)
+import { RD } from './rd.ts';
+import { PERF } from './midi.ts';
+import { drive } from './music.ts';
+import { $, BAND_NAMES } from './config.ts';
+import { audio, feat } from './audio.ts';
+import { guard, prm } from './state.ts';
+import { mfg, plate, reseed } from './gpu.ts';
+import { tick, togglePlay } from './ui.ts';
+import { midi } from './midiui.ts';
+
 // ---------------------------------------------------------------------------
 // VJ mode (docs/DESIGN.md §10): the full panel and the bottom bar are hidden and one small status panel
 // shows what is needed to play: mode, song, the main parameters and switches, and, with a set-up MIDI
@@ -5,9 +16,9 @@
 // being held and the crossfader. V toggles VJ mode; H hides the overlay too (picture only). "Pop out"
 // moves the overlay into its own window (for the laptop screen while the main window is fullscreen on a
 // projector); MIDI toasts then go to that window instead of the picture.
-// build.py inlines this file after midiui.js, inside main.js's block ($, prm, audio, feat, midi, …).
+// src/main.ts loads it after src/midiui.ts; it imports the app's names ($, prm, audio, feat, midi, …) from the other modules.
 // ---------------------------------------------------------------------------
-const vj = (() => {
+export const vj = (() => {
   const LS = 'stp.vj.v1', root = $('vj'), body = $('vjBody'), top = $('vjTop'), toast = $('vjToast');
   const popB = $('vjPop'), padsB = $('vjPads');   // kept: in the pop-out window $() can't find them
   const st = { on: false, pads: true };
@@ -141,11 +152,11 @@ const vj = (() => {
   // (held ≥ 1 s or Shift = save, like the controller).
   const drag = (e, el, f) => {
     const r = el.getBoundingClientRect(), doc = root.ownerDocument;
-    const at = (ev) => f(Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)));
-    const mv = (ev) => at(ev), up = () => { doc.removeEventListener('pointermove', mv); doc.removeEventListener('pointerup', up); };
+    const at = (ev: any) => f(Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)));
+    const mv = (ev: any) => at(ev), up = () => { doc.removeEventListener('pointermove', mv); doc.removeEventListener('pointerup', up); };
     doc.addEventListener('pointermove', mv); doc.addEventListener('pointerup', up); at(e);
   };
-  body.addEventListener('pointerdown', (e) => {
+  body.addEventListener('pointerdown', (e: any) => {
     const el = e.target.closest('[data-a]'); if (!el || e.button !== 0) return;
     e.preventDefault();
     const a = el.dataset.a, d = el.dataset.d, i = +el.dataset.i, perf = midi.perf;
@@ -172,7 +183,7 @@ const vj = (() => {
     }
     shown = ''; render();
   });
-  root.addEventListener('click', (e) => {
+  root.addEventListener('click', (e: any) => {
     const b = e.target.closest('button'); if (!b) return;
     if (b === popB) pop ? dock() : popOut();
     else if (b === padsB) { st.pads = !st.pads; save(); b.setAttribute('aria-pressed', st.pads); shown = ''; render(); }
@@ -180,7 +191,7 @@ const vj = (() => {
   });
   padsB.setAttribute('aria-pressed', st.pads);
   $('vjBtn').addEventListener('click', () => set(true));
-  addEventListener('keydown', (e) => {
+  addEventListener('keydown', (e: any) => {
     if (e.target.tagName === 'INPUT' && e.target.type !== 'range' && e.target.type !== 'checkbox') return;
     if (e.ctrlKey || e.metaKey || e.altKey || !$('info').hidden) return;
     if (e.key === 'v' || e.key === 'V') set(!st.on);

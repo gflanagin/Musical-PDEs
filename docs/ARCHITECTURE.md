@@ -6,35 +6,84 @@ see [model.tex](model.tex).
 ## Files
 
 ```
-src/template.html  page markup and CSS, with /*FLUID*/ and /*MAIN*/ placeholders
-src/fluid.js       FFT, FFT2D, SpectralFluid: 2D vorticity Navier–Stokes with audio-band shell forcing
-src/rd.js          reaction kinetics (Gray–Scott, Brusselator, Barkley, complex Ginzburg–Landau):
-                   GLSL + JS per model, float64 CPU reference RDRef, linearization rdLinear
-src/mfg.js         aggregation–diffusion mode: parameters, CPU reference MFGRef, GPU solver
-src/chladni.js     Chladni plate mode: shells, shell weights from the spectrum, shell selection
+src/template.html  page markup and CSS, with a /*MAIN*/ placeholder for the script
+src/main.ts        bundle entry (loads everything below)
+
+Self-contained modules (no DOM or app state; the Node tests import them directly):
+src/fluid.ts       FFT, FFT2D, SpectralFluid: 2D vorticity Navier–Stokes with audio-band shell forcing
+src/fluidgpu.ts    GpuFluid: the same solver as WebGPU compute shaders in float32, with the substep control
+                   on the GPU (used by the WebGPU backend)
+src/stirgpu.ts     WebGPU frame encoder, stirred passes, plate field, grains, tracers, shared surface and lens
+                   rendering. FluidLink adapts GpuFluid to the SpectralFluid interface.
+src/aggregationgpu.ts  WebGPU finite-volume drift, workgroup FFT, implicit solve and density reduction
+src/rd.ts          reaction kinetics (Gray–Scott, Brusselator, Barkley, complex Ginzburg–Landau):
+                   GLSL, WGSL and JS per model, float64 CPU reference RDRef, linearization rdLinear
+src/mfg.ts         aggregation–diffusion mode: parameters, CPU reference MFGRef, WebGL solver, shared step control
+src/chladni.ts     Chladni plate mode: shells, shell weights from the spectrum, shell selection
                    (ClaPlate), the mode list for the GPU and a CPU evaluation of A² and ∇A²
-src/kick.js        time-domain kick detector (also runs as an AudioWorklet)
-src/music.js       optional analysis worker, section events, Turing schedule and seeded random streams
-src/lab.js         hidden Stirred comparison harness, timed recording and offline frame capture
-src/midi.js        MIDI logic with no DOM: parsing, control classification, mapping, pickup,
+src/kick.ts        time-domain kick detector (also runs as an AudioWorklet)
+src/music.ts       optional analysis worker, section events, Turing schedule and seeded random streams
+src/midi.ts        MIDI logic with no DOM: parsing, control classification, mapping, pickup,
                    the deck performance engine (MidiPerform)
-src/main.js        audio analysis, parameter mapping, WebGL passes, UI, offline mode, window.__viz
-src/midiui.js      Web MIDI ports, MIDI panel, guided setup, learn mode
-src/vj.js          VJ overlay and pop-out window
-src/rec.js         video recording (live take): canvas crop + audio tap → MediaRecorder
-src/lens.js        view lens: mirrors, kaleidoscope, rotate/spin, twist, bulge as a last screen pass
-build.py           inlines everything into index.html
+src/leaf.ts        loads the modules above and puts their exports on the global scope (console, tests)
+
+The app, in load order:
+src/config.ts      constants (grid sizes, bands, shells) and helpers ($, clamp, lerp, ema)
+src/audio.ts       playback, live and offline input, per-frame audio features (feat)
+src/shaders.ts     GLSL sources of all passes, colormaps, surface looks
+src/gpu.ts         WebGL2 backend: programs, fields, pass(), particles, image mask, readbacks; routes all
+                   modes to the WebGPU backend when it is on
+src/state.ts       parameters (P0, prm), per-frame state (sim), fill limiter, CPU fluid solver
+src/sim.ts         step(dt): the per-mode simulation steps, kick pulse, shockwaves, mode switching
+src/ui.ts          panel and bar: control bindings, meters, map, waveform, song / image loading
+src/boot.ts        start-up, the animation loop, window.__viz
+src/midiui.ts      Web MIDI ports, MIDI panel, guided setup, learn mode
+src/vj.ts          VJ overlay and pop-out window
+src/rec.ts         video recording (live take): canvas crop + audio tap → MediaRecorder
+src/lens.ts        view lens: mirrors, kaleidoscope, rotate/spin, twist, bulge as a last screen pass
+src/lab.ts         hidden Stirred comparison harness, timed recording and offline frame capture
+
+build.py           bundles src/main.ts with esbuild into index.html
+package.json       dev tools (esbuild, TypeScript); tsconfig.json: type-check settings
 index.html         the built page (generated: do not edit)
 ```
 
-`build.py` strips each module's `module.exports` line and pastes the modules into the template.
-The pure modules (`fluid`, `mfg`, `chladni`, `rd`, `midi`, `kick`) go in as globals. `main.js` is one block
-scope, and `midiui.js`, `vj.js`, `rec.js` and `lens.js` are inserted inside it, so they share its names without putting
-them on `window`. The pure modules also load in Node through `module.exports`.
+All source is TypeScript ES modules, bundled by esbuild into one script in `index.html`. Each app module
+imports the one before it in the list first, and `src/main.ts` imports the last one, so the modules load in
+that order even where an earlier one calls a later one at run time (only after loading). Types are loose for
+now (`any` for the DOM lookups and the state objects); `npm run typecheck` must pass.
+
+The TypeScript uses only syntax that can be erased (no enums, namespaces or parameter properties), so Node 24 runs
+the `.ts` files directly. Class fields are written as `declare` fields, which add no runtime properties. The kick
+worklet and the analysis worker are built from function and class source text (`toString()`), and each one is
+bound to its name in that text, because the bundler may emit classes as anonymous `var X = class`.
+
+GPU passes go through `pass(program, params, field, toScreen)` in `src/gpu.ts`: `params` is a plain object of
+uniform values (`{ uDt: dt, uSrc: [x, y, a, r] }`: numbers, booleans and arrays), so the simulation code does not
+call WebGL itself.
+
+**Graphics startup.** WebGPU is the default in all three modes. Use `?gpu=webgl` to force WebGL2.
+The app runs on WebGL2 if available while requesting a device. It transfers the current fluid, chemistry, density, particles and
+image mask to WebGPU, then displays `#viewgpu` over the original mouse target. Switching modes keeps the
+same GPU device and canvas. WebGL2 remains available if initialization fails or the device is lost.
+Device loss reseeds the fallback. Without WebGL2, startup seeds the WebGPU fields directly.
+
+**Chemistry grid.** Auto times three batches of advection and 16 Gray–Scott steps on a warmed
+1024² grid. At up to 2 ms per batch it selects 2048², at up to 10 ms it selects 1024²,
+otherwise 512². A manual selection persists locally. The URL parameter `?grid=512`, `1024`,
+`2048` or `auto` overrides that preference on load. Grid changes resample the periodic field
+by bilinear interpolation or block averaging. Seeds, masks and WebGL2 use the 512² reference grid.
+Fluid, wave, plate and aggregation resolutions are independent of the chemistry grid.
+
+Grains and tracers share a renderer that accumulates additive points and lines in a floating-point trail
+texture. With lens effects or bloom enabled, the scene renders offscreen and a final pass samples it using
+mirrored coordinates. Bloom uses up to five downsampling passes. Recording copies the active canvas after
+submission. Coverage, density and fluid statistics return asynchronously. Density readbacks are discarded
+when a new field has replaced the one measured.
 
 ## One frame (stirred mode)
 
-`step(dt)` in `main.js` runs once per animation frame:
+`step(dt)` in `src/sim.ts` runs once per animation frame:
 
 1. **Audio analysis.** FFT spectrum, six band envelopes (sub … air), loudness, brightness (spectral
    centroid), onsets, and kicks from the detector queue. Each kick gets descriptors: distortion,
@@ -46,29 +95,29 @@ them on `window`. The pure modules also load in Node through `module.exports`.
    wavenumber shell |k| ≈ 2, 3, 5, 7, 10, 14. Substeps follow a spectral CFL condition, at most 16 per
    frame. When more would be needed, the fluid runs slower than real time for that frame ("time
    dilation") instead of going unstable.
-4. **Upload.** Velocity and vorticity go to the GPU as a 64² texture.
-5. **Transport (GPU, 512²).** Semi-Lagrangian advection of the chemicals with an RK2 backtrace and
+4. **Upload.** WebGL2 receives a 64² velocity and vorticity texture. WebGPU reads the GPU fluid buffer directly.
+5. **Transport (GPU, chemistry grid).** Semi-Lagrangian advection of the chemicals with an RK2 backtrace and
    Catmull–Rom interpolation clamped to the local 2×2 min/max. Bilinear interpolation would add
    numerical diffusion about as large as the chemicals' own and wash out the patterns.
 6. **Shockwaves (GPU, 256², optional).** A damped Klein–Gordon equation, stepped with symplectic
    Euler and carried by the flow. The pattern and the vorticity set the local wave speed. Kicks
    launch sources, and the damping follows the kick spacing so rings don't pile up.
-7. **Reaction (GPU, 512²).** Explicit steps of the chosen kinetics. Each frame takes a variable
+7. **Reaction (GPU, chemistry grid).** Explicit steps of the chosen kinetics. Each frame takes a variable
    number of steps, capped at 64. A local reaction clock lets the waves speed the reaction up or
    slow it down. The kill rate (or the model's equivalent) varies with the local vorticity, so the
    pattern takes the shape of the eddies.
 8. **Measure.** Pattern coverage is measured every 8 frames; it feeds the optional fill
    limiter and reseeds a dead canvas. NaN guards in the shaders and a reseed on non-finite means
    keep the simulation running.
-9. **Tracers (GPU, optional).** Particles in an RGBA32F texture (position, age, lifetime) take RK2
+9. **Tracers (GPU, optional).** Particles in a float32 texture or storage buffer (position, age, lifetime) take RK2
    midpoint steps through the Catmull–Rom-interpolated velocity texture, plus the wave push, and
    respawn at random when their lifetime ends. They are drawn as line segments from last frame's
    position into a screen-size trail buffer that fades by blending.
 10. **Render.** The draw pass shades the chemical as a lit height field with the chosen colormap,
    and composites the trail buffer on top.
 
-With an image loaded, the reaction pass also reads an R8 mask texture and moves the kinetics' second
-parameter toward the model's "no pattern" value `imgOff` (in `rd.js`) outside the image, the
+With an image loaded, the reaction pass also reads an image mask (R8 on WebGL2, float32 on WebGPU) and moves the kinetics' second
+parameter toward the model's "no pattern" value `imgOff` (in `rd.ts`) outside the image, the
 advection pass scales the velocity by 1 − hold·mask, and a source pass (`fsImgSeed`) re-seeds empty
 sites of a jittered lattice inside the image at the Refill rate. The mask is
 made once on load: fit to 80% of the grid, alpha or luminance (inverted if the background is the
@@ -76,12 +125,15 @@ lighter side), stretched to [0, 1] and blurred (periodic Gaussian, σ = 3 cells)
 
 In aggregation mode the fluid, chemistry and waves for the stirred mode are not stepped. `mfgStep()`
 advances the density instead. Each step is an upwind finite-volume drift followed by a Fourier-space
-implicit solve on the GPU, and mass is conserved exactly.
+implicit solve on the GPU. The zero Fourier mode fixes the mean density at one. On WebGPU, each
+two-dimensional FFT takes two dispatches. A workgroup processes one row or column in shared memory.
+The forward transform packs density and peak pressure together. The inverse packs density and potential.
+Both backends share timestep limits, shockwave push caps, stabilization and tone scaling.
 
 In Chladni plate mode `claStep()` runs instead. The audio spectrum goes to `plate.update()`, which
-picks the strongest shells and returns their modes. One GPU pass sums the modes into a 512² RGBA16F
-field texture holding A² and ∇A² on the torus [0, 2)² (four mirrored plates, linear filtering). The
-sand is another particle texture: Euler–Maruyama steps of the sand SDE, with substeps so the noise
+picks the strongest shells and returns their modes. One GPU pass sums the modes into a 512² field
+(RGBA16F texture on WebGL2, float32 buffer on WebGPU) holding A² and ∇A² on the torus [0, 2)² (four mirrored plates, linear filtering). The
+sand follows Euler–Maruyama steps of the sand SDE, with substeps so the noise
 step stays below 0.004 plate units at the antinodes (at most 32). Grains are drawn as points into the
 trail buffer, and the draw pass maps the sand density through the colormap. The fluid is stepped only
 when **Stir the sand** is on.
@@ -90,10 +142,10 @@ when **Stir the sand** is on.
 
 - **File playback**: the file is decoded with Web Audio and played through a 60 ms delay, which hides
   the detector and analysis latency. The bands come from an `AnalyserNode`.
-- **Kick detector** (`src/kick.js`): band-limited energy envelopes (40–300 Hz against 130 Hz–10 kHz),
+- **Kick detector** (`src/kick.ts`): band-limited energy envelopes (40–300 Hz against 130 Hz–10 kHz),
   evaluated every 128 samples in an AudioWorklet. A kick is a fast rise in the low band that the rest
   of the spectrum doesn't share. The median latency is about 28 ms. Without AudioWorklet support, an
-  FFT-based detector in `main.js` is used instead.
+  FFT-based detector in `src/audio.ts` is used instead.
 
 ## MIDI and VJ mode
 
@@ -109,7 +161,7 @@ when **Stir the sand** is on.
 
 ## Lens
 
-`src/lens.js` is a view-only last pass, in every mode. After `step()` draws the frame, the frame loop
+`src/lens.ts` is a view-only last pass, in every mode. After `step()` draws the frame, the frame loop
 calls `lens.apply(dt)` (before `rec.frame()`, so recordings include it). When the lens is on and not the
 identity, it blits the canvas into a screen-size RGBA8 texture (linear filtering, mirrored-repeat
 wrap) and redraws the screen through a map of points: bulge (a radial power law), twist (a rotation
@@ -119,12 +171,12 @@ Nothing in the simulation reads the lens.
 
 ## Recording
 
-`src/rec.js` records only the simulation canvas. The panel, bar, VJ overlay, toasts, the red edge and
+`src/rec.ts` records only the simulation canvas. The panel, bar, VJ overlay, toasts, the red edge and
 the frame mask are DOM elements over the canvas, so they never reach the video and every control
 keeps working while recording.
 
 - **Video.** After each `step()` the frame loop calls `rec.frame()`. It copies a centred crop of the
-  WebGL canvas (`preserveDrawingBuffer` is on) into a 2D canvas of the chosen frame (window, 16:9,
+  active canvas into a 2D canvas of the chosen frame (window, 16:9,
   9:16 or 1:1; even sizes for H.264) and pushes one frame with `requestFrame()` on a
   `captureStream(0)` track. The crop keeps the aspect fixed at the start, so resizing the window
   mid-take doesn't stretch the video.
@@ -148,9 +200,9 @@ Everything is stored in `localStorage`:
 | `stp.rec.v1`   | recording frame and "start the song" option |
 | `stp.img.v1`   | the loaded image's mask (grayscale PNG), its name and Invert |
 
-The defaults live in `P0` in `main.js`. They must match the `value` / `checked` attributes in the
+The defaults live in `P0` in `src/state.ts`. They must match the `value` / `checked` attributes in the
 template. `ui.init` also reads the checkboxes back into `prm`, because browsers can restore form
 state on reload.
 
 
-Surface looks live in surfaceLooks in main.js. setMode moves a single control group beside the active palette. Each renderer supplies heightAt to SURFACE_GLSL. bindSurface uploads shared material and audio parameters. lens.js handles bloom after overlays. The previous look is session-only and independent of MIDI presets.
+Surface looks live in surfaceLooks in src/shaders.ts. setMode moves a single control group beside the active palette. Each renderer supplies heightAt to SURFACE_GLSL. surfaceParams (src/sim.ts) gives the shared material and audio parameters. src/lens.ts handles bloom after overlays. The previous look is session-only and independent of MIDI presets.

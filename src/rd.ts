@@ -12,24 +12,26 @@
 // GLSL each model provides: DL, R, H (display height), COV (pattern indicator for the coverage
 // readout), WM (what slows a shockwave: Gray–Scott uses b as before), SPL (a positive onset splat,
 // mask m), and HS = (lo, hi, gradient gain) for the display: c = smoothstep(lo, hi, H).
+// `wgsl` is the same set for the WebGPU backend (src/stirgpu.ts), HS included; constants typed f32 so
+// constant folding rounds as the GLSL does.
 // ===========================================================================
 
-const rdLerp = (a, b, t) => a + (b - a) * t;
-const rdClamp = (x, a, b) => Math.min(b, Math.max(a, x));
-const ksn = (F) => Math.sqrt(F) / 2 - F;   // Gray–Scott saddle-node curve
+export const rdLerp = (a, b, t) => a + (b - a) * t;
+export const rdClamp = (x, a, b) => Math.min(b, Math.max(a, x));
+export const ksn = (F) => Math.sqrt(F) / 2 - F;   // Gray–Scott saddle-node curve
 
 // Brusselator: A fixed, D_v/D_u = 8 fixed; p = s scales both diffusivities (wavelength ∝ √s at a
 // fixed growth rate), q = B. γ converts model time to steps.
-const BRU = { A: 2, Du: 0.025, Dv: 0.2, G: 0.008 };
+export const BRU: { A: number; Du: number; Dv: number; G: number; Bc?: number; BH?: number } = { A: 2, Du: 0.025, Dv: 0.2, G: 0.008 };
 BRU.Bc = (1 + BRU.A * Math.sqrt(BRU.Du / BRU.Dv)) ** 2;   // Turing threshold ≈ 2.914
 BRU.BH = 1 + BRU.A * BRU.A;                                  // Hopf threshold = 5
 // Barkley: ε fixed, τ = model time per step, D_u in cells²/step (grid spacing h = √(τ/D_u) ≈ 0.28)
-const BAR = { eps: 0.02, tau: 0.016, Du: 0.2 };
+export const BAR = { eps: 0.02, tau: 0.016, Du: 0.2 };
 // complex Ginzburg–Landau A = u + iv: τ = time per step, D = τ/h² (h ≈ 0.58). Explicit Euler on
 // (1 + iα)Δ is stable for 8D ≤ 2/(1 + α²), so α ≤ 1.78 at D = 0.06; the α slider stops at 1.6.
-const CGL = { tau: 0.02, D: 0.06 };
+export const CGL = { tau: 0.02, D: 0.06 };
 
-const RD = {
+export const RD = {
   gs: {
     name: 'Gray–Scott', P: ['F', 'k'], lbl: ['F (feed)', 'k (kill)'],
     range: [[0.005, 0.09, 0.0005], [0.035, 0.07, 0.0001]], man: [0.0367, 0.0649], fmt: 4,
@@ -72,6 +74,14 @@ float COV(vec2 c){ return step(0.1, c.y); }
 float WM(vec2 c){ return c.y; }
 vec2 SPL(vec2 s, float m, vec2 d){ return vec2(mix(s.x, 0.5, m), max(s.y, 0.25*m)); }`,
     hs: 'const vec3 HS = vec3(0.02, 0.38, 9.0);',
+    wgsl: `
+const HS = vec3f(0.02, 0.38, 9.0);
+fn DL(L: vec2f, p: f32, q: f32) -> vec2f { return vec2f(0.2097*L.x, 0.105*L.y); }
+fn R(c: vec2f, p: f32, q: f32) -> vec2f { let abb = c.x*c.y*c.y; return vec2f(-abb + p*(1.0-c.x), abb - (p+q)*c.y); }
+fn H(c: vec2f) -> f32 { return c.y; }
+fn COV(c: vec2f) -> f32 { return step(0.1, c.y); }
+fn WM(c: vec2f) -> f32 { return c.y; }
+fn SPL(s: vec2f, m: f32, d: vec2f) -> vec2f { return vec2f(mix(s.x, 0.5, m), max(s.y, 0.25*m)); }`,
   },
 
   bru: {
@@ -110,6 +120,15 @@ float COV(vec2 c){ return step(1.25*A, c.x); }
 float WM(vec2 c){ return 0.35*smoothstep(HS.x, HS.y, H(c)); }
 vec2 SPL(vec2 s, float m, vec2 d){ return vec2(s.x + 1.5*A*m, s.y); }`,
     hs: 'const vec3 HS = vec3(1.2, 4.0, 1.2);',
+    wgsl: `
+const KA: f32 = ${BRU.A.toFixed(4)}; const KDu: f32 = ${BRU.Du.toFixed(4)}; const KDv: f32 = ${BRU.Dv.toFixed(4)}; const KG: f32 = ${BRU.G.toFixed(5)};
+const HS = vec3f(1.2, 4.0, 1.2);
+fn DL(L: vec2f, p: f32, q: f32) -> vec2f { return p*vec2f(KDu*L.x, KDv*L.y); }
+fn R(c: vec2f, p: f32, q: f32) -> vec2f { let uuv = c.x*c.x*c.y; return KG*vec2f(KA - (q+1.0)*c.x + uuv, q*c.x - uuv); }
+fn H(c: vec2f) -> f32 { return c.x; }
+fn COV(c: vec2f) -> f32 { return step(1.25*KA, c.x); }
+fn WM(c: vec2f) -> f32 { return 0.35*smoothstep(HS.x, HS.y, H(c)); }
+fn SPL(s: vec2f, m: f32, d: vec2f) -> vec2f { return vec2f(s.x + 1.5*KA*m, s.y); }`,
   },
 
   bar: {
@@ -156,6 +175,15 @@ float COV(vec2 c){ return step(0.5, c.x); }
 float WM(vec2 c){ return 0.35*smoothstep(HS.x, HS.y, H(c)); }
 vec2 SPL(vec2 s, float m, vec2 d){ return vec2(max(s.x, m), s.y); }`,
     hs: 'const vec3 HS = vec3(0.02, 0.95, 1.0);',
+    wgsl: `
+const KEPS: f32 = ${BAR.eps.toFixed(4)}; const KTAU: f32 = ${BAR.tau.toFixed(4)}; const KDu: f32 = ${BAR.Du.toFixed(4)};
+const HS = vec3f(0.02, 0.95, 1.0);
+fn DL(L: vec2f, p: f32, q: f32) -> vec2f { return vec2f(KDu*L.x, 0.0); }
+fn R(c: vec2f, p: f32, q: f32) -> vec2f { return vec2f(KTAU/KEPS*c.x*(1.0-c.x)*(c.x - (c.y+q)/p), KTAU*(c.x - c.y)); }
+fn H(c: vec2f) -> f32 { return 0.7*c.x + 0.3*c.y; }
+fn COV(c: vec2f) -> f32 { return step(0.5, c.x); }
+fn WM(c: vec2f) -> f32 { return 0.35*smoothstep(HS.x, HS.y, H(c)); }
+fn SPL(s: vec2f, m: f32, d: vec2f) -> vec2f { return vec2f(max(s.x, m), s.y); }`,
   },
 
   cgl: {
@@ -186,7 +214,7 @@ vec2 SPL(vec2 s, float m, vec2 d){ return vec2(max(s.x, m), s.y); }`,
       for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
         const fx = x * m / n, fy = y * m / n, X = Math.floor(fx), Y = Math.floor(fy);
         const sx = fx - X, sy = fy - Y, wx = sx * sx * (3 - 2 * sx), wy = sy * sy * (3 - 2 * sy), i = 4 * (y * n + x);
-        for (const [a, c] of [[cu, 0], [cv, 1]])
+        for (const [a, c] of [[cu, 0], [cv, 1]] as [Float64Array, number][])
           d[i + c] = rdLerp(rdLerp(at(a, X, Y), at(a, X + 1, Y), wx), rdLerp(at(a, X, Y + 1), at(a, X + 1, Y + 1), wx), wy);
         d[i + 3] = 1;
       }
@@ -203,17 +231,31 @@ float WM(vec2 c){ return 0.35*smoothstep(HS.x, HS.y, H(c)); }
 vec2 SPL(vec2 s, float m, vec2 d){ vec2 e = d/max(length(d), 1e-3), z = mix(vec2(1.0, 0.0), e, m);
   return vec2(s.x*z.x - s.y*z.y, s.x*z.y + s.y*z.x); }`,
     hs: 'const vec3 HS = vec3(0.05, 0.95, 1.5);',
+    wgsl: `
+const KTAU: f32 = ${CGL.tau.toFixed(4)}; const KDc: f32 = ${CGL.D.toFixed(4)};
+const HS = vec3f(0.05, 0.95, 1.5);
+fn DL(L: vec2f, p: f32, q: f32) -> vec2f { return KDc*vec2f(L.x - p*L.y, L.y + p*L.x); }
+fn R(c: vec2f, p: f32, q: f32) -> vec2f { let r2 = dot(c, c); return KTAU*vec2f(c.x - r2*(c.x - q*c.y), c.y - r2*(c.y + q*c.x)); }
+fn H(c: vec2f) -> f32 { return 0.5 + 0.5*c.x; }
+fn COV(c: vec2f) -> f32 { return step(0.25, dot(c, c)); }
+fn WM(c: vec2f) -> f32 { return 0.35*smoothstep(HS.x, HS.y, H(c)); }
+fn SPL(s: vec2f, m: f32, d: vec2f) -> vec2f { let e = d/max(length(d), 1e-3); let z = mix(vec2f(1.0, 0.0), e, m);
+  return vec2f(s.x*z.x - s.y*z.y, s.x*z.y + s.y*z.x); }`,
   },
 };
 // Barkley propagation-failure curve (a, b): above b a 1D pulse dies with this discretization
 // (computed by bisection on a 1D pulse; recompute it if ε, τ or D_u change)
-const BAR_FAIL = [[0.5, 0.0738], [0.55, 0.0896], [0.6, 0.1058], [0.65, 0.1224], [0.7, 0.1395], [0.75, 0.1568], [0.8, 0.1745],
+export const BAR_FAIL = [[0.5, 0.0738], [0.55, 0.0896], [0.6, 0.1058], [0.65, 0.1224], [0.7, 0.1395], [0.75, 0.1568], [0.8, 0.1745],
   [0.85, 0.1924], [0.9, 0.2106], [0.95, 0.229], [1, 0.2477]];
-const barFail = (a) => { const t = rdClamp((a - 0.5) / 0.05, 0, 9.999), i = Math.floor(t); return rdLerp(BAR_FAIL[i][1], BAR_FAIL[i + 1][1], t - i); };
-const RD_IDS = ['gs', 'bru', 'bar', 'cgl'];
+export const barFail = (a) => { const t = rdClamp((a - 0.5) / 0.05, 0, 9.999), i = Math.floor(t); return rdLerp(BAR_FAIL[i][1], BAR_FAIL[i + 1][1], t - i); };
+export const RD_IDS = ['gs', 'bru', 'bar', 'cgl'];
 
 // float64 reference of one shader step (no flow, no swing, uniform clock s); qmap (optional): q per cell
-class RDRef {
+export class RDRef {
+  declare M: any;
+  declare n: any;
+  declare u: Float64Array;
+  declare v: Float64Array;
   constructor(n, id) { this.n = n; this.M = RD[id]; this.u = new Float64Array(n * n); this.v = new Float64Array(n * n); }
   setField(d) { for (let i = 0; i < this.n * this.n; i++) { this.u[i] = d[4 * i]; this.v[i] = d[4 * i + 1]; } }
   step(p, q, s = 1, qmap = null) {
@@ -237,7 +279,7 @@ class RDRef {
 // Linearization about the model's steady state for a Fourier mode (kx, ky) in radians/cell:
 // one step multiplies the mode by the 2×2 matrix I + J + DL·λ(k), λ = 2cos kx + 2cos ky − 4.
 // Returns the eigenvalue of largest modulus as {re, im, mod} and the matrix [a, b, c, d].
-function rdLinear(id, p, q, kx, ky) {
+export function rdLinear(id, p, q, kx, ky) {
   const M = RD[id], [u0, v0] = M.ss(p, q), h = 1e-6, lam = 2 * Math.cos(kx) + 2 * Math.cos(ky) - 4;
   const r0 = M.R(u0, v0, p, q), ru = M.R(u0 + h, v0, p, q), rv = M.R(u0, v0 + h, p, q);
   const du = M.DL(lam, 0, p, q), dv = M.DL(0, lam, p, q);
@@ -248,4 +290,3 @@ function rdLinear(id, p, q, kx, ky) {
   return { re: tr / 2, im: Math.sqrt(-disc), mod: Math.sqrt(det), mat };
 }
 
-if (typeof module !== 'undefined') module.exports = { RD, RD_IDS, RDRef, rdLinear, BRU, BAR, CGL, BAR_FAIL, barFail, ksn };

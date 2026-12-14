@@ -14,17 +14,38 @@
 // Runs in an AudioWorklet during playback (KICK_WORKLET, built from this file's own source) and directly
 // on the decoded buffer in offline mode.
 // ===========================================================================
-const KICK = { lo: 40, hi: 300, rlo: 130, rhi: 10000, tau: 0.008, rise: 8, conc: -8, lvl: 10, refr: 0.12, minwin: 0.1, hist: 4, block: 128 };
+export const KICK = { lo: 40, hi: 300, rlo: 130, rhi: 10000, tau: 0.008, rise: 8, conc: -8, lvl: 10, refr: 0.12, minwin: 0.1, hist: 4, block: 128 };
 
 // 2nd-order Butterworth biquad (bilinear, prewarped: the same as scipy butter(2, f, type)) → [b0, b1, b2, a1, a2]
-function kickBiquad(type, f, sr) {
+export function kickBiquad(type, f, sr) {
   const w = 2 * Math.PI * f / sr, c = Math.cos(w), al = Math.sin(w) / Math.SQRT2, a0 = 1 + al;
   const b = type === 'low' ? [(1 - c) / 2, 1 - c, (1 - c) / 2] : [(1 + c) / 2, -(1 + c), (1 + c) / 2];
   return [b[0] / a0, b[1] / a0, b[2] / a0, -2 * c / a0, (1 - al) / a0];
 }
 
-class KickDetector {
-  constructor(sr, opt) {
+export class KickDetector {
+  declare W: number;
+  declare a: any;
+  declare ey: number;
+  declare ez: number;
+  declare fy: any;
+  declare fz: any;
+  declare hist: any;
+  declare hlen: number;
+  declare hstep: number;
+  declare i: number;
+  declare last: number;
+  declare n: number;
+  declare o: any;
+  declare out: any;
+  declare rc: number;
+  declare ref: number;
+  declare rk: Float64Array;
+  declare ro: Float64Array;
+  declare sr: any;
+  declare sy: Float64Array;
+  declare sz: Float64Array;
+  constructor(sr, opt?) {
     const o = this.o = Object.assign({}, KICK, opt); this.sr = sr;
     this.fy = [kickBiquad('high', o.lo, sr), kickBiquad('low', o.hi, sr)];
     this.fz = [kickBiquad('high', o.rlo, sr), kickBiquad('low', Math.min(o.rhi, 0.45 * sr), sr)];
@@ -73,11 +94,12 @@ class KickDetector {
   }
 }
 
-// AudioWorklet processor: the detector on the mono mix of whatever is connected to it; posts {t, rk}
+// AudioWorklet processor (source text: the bundler may emit classes as anonymous `var X = class {…}`, so each
+// stringified function or class is bound to its name explicitly): the detector on the mono mix of whatever is connected to it; posts {t, rk}
 // with t in AudioContext time (end of the render quantum). Message 'reset' clears its history.
-const KICK_WORKLET = `const KICK = ${JSON.stringify(KICK)};
-${kickBiquad.toString()}
-${KickDetector.toString()}
+export const KICK_WORKLET = `const KICK = ${JSON.stringify(KICK)};
+const kickBiquad = ${kickBiquad.toString()};
+const KickDetector = ${KickDetector.toString()};
 class KickProc extends AudioWorkletProcessor {
   constructor() { super(); this.d = new KickDetector(sampleRate); this.m = new Float32Array(128);
     this.port.onmessage = (e) => { if (e.data === 'reset') this.d.reset(); }; }
@@ -100,4 +122,3 @@ class KickProc extends AudioWorkletProcessor {
 registerProcessor('kick-detector', KickProc);
 `;
 
-if (typeof module !== 'undefined') module.exports = { KICK, kickBiquad, KickDetector, KICK_WORKLET };

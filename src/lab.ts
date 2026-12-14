@@ -1,13 +1,23 @@
+import './lens.ts';   // load order: the previous module first (see src/main.ts)
+import { BRU } from './rd.ts';
+import { MusicLab, analyze } from './music.ts';
+import { audio, feat, offline } from './audio.ts';
+import { P0, fluid, prm, sim, trial, setTrial } from './state.ts';
+import { canvas, gl, renderReady, wgActive, wgx } from './gpu.ts';
+import { step } from './sim.ts';
+import { resetSongState, start, startAt, tick, ui } from './ui.ts';
+import { rec } from './rec.ts';
+import { lens } from './lens.ts';
+
 // Development harness. No analysis, automatic playback or mapping until explicitly invoked.
 window.__viz.lab = (() => {
   let busy = false, cancel = false, lastLog;
   const analyze=MusicLab.analyzeBuffer;
 
-  function chemistryHash() {
-    const words=new Uint32Array(window.__viz.readChem().buffer);
+  function chemistryHash(data) {
+    const words=new Uint32Array(data.buffer);
     let h=2166136261;
     for (const x of words) h=Math.imul(h^x,16777619);
-    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
     return (h>>>0).toString(16).padStart(8,'0');
   }
 
@@ -17,10 +27,10 @@ window.__viz.lab = (() => {
 
   function prepare(data, variant, cues, seed, from, log) {
     const split = variant==='S12', auto = variant==='V3-auto';
-    const impacts = auto ? data.events.filter(e=>e.kind==='impact') :
+    const impacts = auto ? data.events.filter((e: any)=>e.kind==='impact') :
       variant==='V3' ? cues.map(({build,impact},id)=>({build,raw:impact,...MusicLab.snap(impact,data.kicks),kind:'impact',id,src:'cue'})) : [];
     impacts.sort((a,b)=>a.t-b.t);
-    const returns=variant==='Turing' ? data.events.filter(e=>e.kind==='impact') : [];
+    const returns=variant==='Turing' ? data.events.filter((e: any)=>e.kind==='impact') : [];
     log.returns=returns;
     const pending = split ? data.events.concat(data.kicks.map(k=>({...k,kind:'kick'}))).sort((a,b)=>a.t-b.t) : impacts;
     let index=0, lastHigh=-Infinity, lastImpact=-Infinity, release=0;
@@ -34,7 +44,7 @@ window.__viz.lab = (() => {
     const checkpoints=new Set(log.checkpoints.map(t=>Math.round((t-from)*60)));
     while (index<pending.length && pending[index].t<from) index++;
     return {
-      pinned, persist:variant==='Persist', health:log.health, random:MusicLab.streams(seed), split, forcing:log.forcing, events:log.events,
+      reads: [], pinned, persist:variant==='Persist', health:log.health, random:MusicLab.streams(seed), split, forcing:log.forcing, events:log.events,
       kicks() {
         const first=cursor;
         while (cursor<data.kicks.length && data.kicks[cursor].t<=this.time) cursor++;
@@ -43,7 +53,16 @@ window.__viz.lab = (() => {
       stepOnce() {
         this.time=from+(++frame)/60;
         step(1/60);
-        if (checkpoints.has(frame)) log.hashes[frame]=chemistryHash();
+        if (checkpoints.has(frame)) {
+          const id = frame, data = window.__viz.readChem();
+          if (wgActive()) {
+            this.reads.push(data.then(field => { log.hashes[id]=chemistryHash(field); })
+              .catch(err => { this.error=err; }));
+          } else {
+            log.hashes[id]=chemistryHash(data);
+            gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+          }
+        }
       },
       advance(songTime,now) {
         if (this.error) return;
@@ -82,10 +101,10 @@ window.__viz.lab = (() => {
           log.events.push({...e,applied:applied?t:null});
         }
         const age=t-lastImpact;
-        this.merge=age<=.1 || impacts.some(e=>Math.abs(t-e.t)<=.1);
+        this.merge=age<=.1 || impacts.some((e: any)=>Math.abs(t-e.t)<=.1);
         this.propagate=age<1.5;
         this.ring=Math.max(0,1-age/.11);
-        const next=impacts.find(e=>t>=e.build && t<e.t);
+        const next=impacts.find((e: any)=>t>=e.build && t<e.t);
         this.tension=next ? ((t-next.build)/(next.t-next.build))**1.5 : 0;
         this.focus=Math.max(this.tension,release*Math.max(0,1-age/.25));
         this.quietBreak=split && data.energy[Math.floor(t*10)]<.1;
@@ -93,8 +112,8 @@ window.__viz.lab = (() => {
     };
   }
 
-  async function run({song,seed=1,variant='V0',cues=[],t0=0,preroll=30,dur=40,record=true,strict=true,checkpoints=[t0],onFrame=null,leadFrames=2}={}) {
-    if (busy || rec.on || offline.on || prm.mode!=='gs' || !glOK) throw Error('Use an idle Stirred session with WebGL.');
+  async function run({song,seed=1,variant='V0',cues=[],t0=0,preroll=30,dur=40,record=true,strict=true,checkpoints=[t0],onFrame=null,leadFrames=2}: any={}) {
+    if (busy || rec.on || offline.on || prm.mode!=='gs' || !renderReady()) throw Error('Use an idle Stirred session with graphics available.');
     if (!['V0','V3','S12','V3-auto','Persist','Turing','Bru'].includes(variant)) throw Error('Unknown lab variant');
     if (![t0,dur,preroll,seed].every(Number.isFinite) || t0<0 || dur<=0 || preroll<0) throw Error('Invalid lab interval');
     if (variant==='V3' && (!cues.length || cues.some(c=>!Number.isFinite(c.build) || !Number.isFinite(c.impact) || c.build>=c.impact)))
@@ -108,7 +127,7 @@ window.__viz.lab = (() => {
     let gain, recording=false, source;
     const oldLoop=audio.loop;
     const oldTrack={buffer:audio.buffer,name:audio.name,offset:audio.offset};
-    const log=lastLog={seed,variant,t0,dur,preroll,cues,events:[],health:[],forcing:[],frames:[],maxBehind:0,hashes:{},checkpoints,strict};
+    const log: any=lastLog={seed,variant,t0,dur,preroll,cues,events:[],health:[],forcing:[],frames:[],maxBehind:0,hashes:{},checkpoints,strict};
     const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
     try {
       await audio.init();
@@ -136,7 +155,7 @@ window.__viz.lab = (() => {
       Object.assign(feat,{db:null,prev:null,t:0,lastKick:-1,lastOnset:-1,kh:[],kl:[],kt:null,
         kickTop:null,kickD:.5,kickTau:.18,kickPitch:60,kickE:0,kickGain:1,prevBass:0,prevHm:0,
         loud:0,loudMed:0,loudSlow:0,bright:0,brightSlow:0,flash:0,fluxMean:.001,bassFluxMean:.001});
-      trial=prepare(data,variant,cues,seed,from,log);
+      setTrial(prepare(data,variant,cues,seed,from,log));
       for (let b=0;b<fluid.bands.length;b++) fluid.kickBand(b);
       Object.assign(sim,{splats:[],quiet:0,tokens:4,rdAcc:0,kickEnv:0,pulse:0,kIoi:[],kLast:-9,kclock:0,
         waveOn:false,swirl:[0,0],jogV:[0,0],ioi:0,cover:.2,bMean:0,bStd:.1,alpha:0,src:[.5,.5],padKick:0,srcPhase:0,lastScramble:-1,t:0,frame:0,bGate:[1,1,1,1,1,1]});
@@ -150,15 +169,17 @@ window.__viz.lab = (() => {
           throw Error('Insufficient pre-roll or audio for the requested lead');
         resetSongState();
         for (let i=1;i<warmup+leadFrames+n;i++) {
-          if (cancel || gl.isContextLost() || audio.playing || rec.on || conditions()!==trial.pinned)
+          if (cancel || !renderReady() || audio.playing || rec.on || conditions()!==trial.pinned)
             throw Error('Offline render interrupted');
           trial.stepOnce();
           const index=i-warmup-leadFrames;
           if (index>=0) {
-            await onFrame(canvas,index);
+            await onFrame(wgActive() ? wgx.canvas : canvas,index);
             log.render.count++;
           } else if (i%12===0) await wait(0);
         }
+        await Promise.all(trial.reads);
+        if (trial.error) throw trial.error;
         return log;
       }
       startAt(from); source=audio.src;
@@ -166,7 +187,7 @@ window.__viz.lab = (() => {
       while (audio.time<target+dur) {
         if (trial.error) throw trial.error;
         if (audio.ctx.state!=='running') throw Error('Audio clock suspended');
-        if (cancel || document.hidden || !audio.playing || audio.src!==source || prm.mode!=='gs' || gl.isContextLost())
+        if (cancel || document.hidden || !audio.playing || audio.src!==source || prm.mode!=='gs' || !renderReady())
           throw Error('Lab interrupted');
         if (rec.on && !recording) throw Error('Manual recording started');
         if (record && !recording && audio.time>=target) {
@@ -179,6 +200,7 @@ window.__viz.lab = (() => {
       }
       if (record && !recording) throw Error('Missed recording interval');
       log.endSkew=audio.time-target-dur;
+      await Promise.all(trial.reads);
       if (trial.error) throw trial.error;
       return log;
     } finally {
@@ -192,7 +214,7 @@ window.__viz.lab = (() => {
           Number.isFinite(log.endSkew) && (!record || Math.abs(log.startSkew)<=.05) && log.endSkew<=.05;
         if (!log.pairedTiming) log.warning='Timing check failed. Exclude this clip from paired comparisons.';
       }
-      trial=null;
+      setTrial(null);
       if (gain!==undefined && !audio.src) {
         audio.loop=oldLoop;
         if (song) Object.assign(audio,oldTrack);
