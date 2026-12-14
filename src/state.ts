@@ -12,6 +12,9 @@ import { mfg, state, trail } from './gpu.ts';
 // ---------------------------------------------------------------------------
 // Simulation state + controls
 // ---------------------------------------------------------------------------
+// Studio (src/studio.ts) hooks: step(dt) applies the automation lanes before each simulation step; kicks()
+// returns the kick track's kicks due since the last call (array) or null to use the live detector.
+export const hooks: any = { step: null, kicks: null };
 export let trial = null;
 export function setTrial(t) { trial = t; }   // src/lab.ts
 export const randomFor = name => trial ? trial.random(name) : Math.random();

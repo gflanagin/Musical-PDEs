@@ -7,6 +7,7 @@ import { mfg } from './gpu.ts';
 import { addSplats, step } from './sim.ts';
 import { tick, ui } from './ui.ts';
 import { last, loop } from './boot.ts';
+import { saveBlob } from './desktop.ts';
 
 // ---------------------------------------------------------------------------
 // MIDI controller glue (docs/DESIGN.md §9): Web MIDI ports → src/midi.ts → panel controls.
@@ -437,9 +438,7 @@ export const midi = (() => {
       save(); renderList();
     });
     $('midiExport').addEventListener('click', () => {
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(new Blob([JSON.stringify({ ...map.toJSON(), presets }, null, 1)], { type: 'application/json' }));
-      a.download = 'musical-pdes-midi.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      saveBlob(new Blob([JSON.stringify({ ...map.toJSON(), presets }, null, 1)], { type: 'application/json' }), 'musical-pdes-midi.json');
     });
     $('midiImport').addEventListener('click', () => $('midiFile').click());
     $('midiFile').addEventListener('change', async (e: any) => {
@@ -471,7 +470,7 @@ export const midi = (() => {
   }
   init();
   // testing without hardware: __viz.midi.inject('NS7', [0xb0, 7, 100])
-  return { get map() { return map; }, get perf() { return perf; }, get presets() { return presets; }, get last() { return lastP; },
+  return { params: P_NUM, get map() { return map; }, get perf() { return perf; }, get presets() { return presets; }, get last() { return lastP; },
     get connected() { return !!access && map.present.size > 0; }, set hudHook(f) { hudHook = f; },
     // presets from elsewhere (VJ panel): same as clicking / Shift+clicking a slot in the Presets section
     savePreset(i) { pio.save(i); hud(`Saved preset ${i + 1}`); },

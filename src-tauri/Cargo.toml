@@ -1,0 +1,23 @@
+[package]
+name = "musical-pdes"
+version = "0.1.0"
+description = "Musical PDEs: reaction-diffusion stirred by an audio-forced flow"
+edition = "2021"
+
+[lib]
+name = "musical_pdes_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+percent-encoding = "2"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

@@ -7,5 +7,6 @@ import * as chladni from './chladni.ts';
 import * as midi from './midi.ts';
 import * as kick from './kick.ts';
 import { MusicLab } from './music.ts';
+import * as desktop from './desktop.ts';
 
-Object.assign(globalThis, fluid, rd, mfg, chladni, midi, kick, { MusicLab });
+Object.assign(globalThis, fluid, rd, mfg, chladni, midi, kick, { MusicLab, desktop });

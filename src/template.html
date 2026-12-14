@@ -97,6 +97,7 @@ body:not([data-kin=gs]) .kgs,body:not([data-kin=bru]) .kbru{display:none}
     <option value="auto">Auto</option><option value="512">512²</option><option value="1024">1024²</option><option value="2048">2048²</option>
   </select></div>
   <div id="gridStatus" role="status" style="font-size:12px;opacity:.78;margin:0 0 8px">Checking graphics support…</div>
+  <label class="chk" title="Average the chemistry cells under each screen pixel when the grid is finer than the screen (WebGPU)"><input type="checkbox" id="smoothView" disabled> Smooth fine grids</label>
   <div class="blk" id="fkb">
     <h2 class="plain" id="fkh">(F, k)</h2>
     <div class="seg" role="radiogroup" aria-label="How F and k are set">
@@ -140,6 +141,7 @@ body:not([data-kin=gs]) .kgs,body:not([data-kin=bru]) .kbru{display:none}
       <div class="row"><label for="flowGrid">Flow grid</label><select id="flowGrid" style="grid-column:span 2" disabled title="Changing resolution restarts the flow. Larger grids require more GPU time.">
         <option value="64">64²</option><option value="128">128²</option><option value="256">256²</option><option value="512">512² · High load</option>
       </select></div>
+      <div id="flowStatus" role="status" hidden style="font-size:12px;opacity:.78;margin:0 0 8px"></div>
       <div class="row"><label for="eddyScale">Vortex scale</label><input type="range" id="eddyScale" min="0.5" max="2" step="0.05" value="1"><output id="eddyScalev"></output></div>
       <div class="row"><label for="stir">Stir gain</label><input type="range" id="stir" min="0" max="3" step="0.05" value="3"><output id="stirv"></output></div>
       <div class="row"><label for="flow">Flow speed</label><input type="range" id="flow" min="0" max="3" step="0.05" value="2"><output id="flowv"></output></div>
@@ -505,6 +507,30 @@ body[data-theme] #rec.on{background:#b3261e;border-color:#e0453a;color:#fff}
 #recMenu .chk{display:flex;align-items:center;gap:6px;margin:6px 0}
 #recNote{margin:6px 0 0;color:var(--dim);font-size:11.5px;line-height:1.4}
 #recMask{position:fixed;pointer-events:none;outline:1px solid rgba(255,255,255,.5);box-shadow:0 0 0 100vmax rgba(5,7,11,.6)}
+#studio{position:fixed;left:14px;right:14px;bottom:86px;max-height:46vh;display:flex;flex-direction:column;background:var(--glass);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:14px;padding:8px 12px 10px;font-size:12.5px;transition:opacity .25s}
+#studio[hidden]{display:none}
+#studio .st-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+#studio .st-bar button,#studio .st-bar select{font-size:12px;padding:4px 9px;width:auto;flex:none}
+#studio .st-bar select{max-width:220px}
+#studio .st-sp{flex:1}
+#studio .st-dim{color:var(--dim)}
+#studio .st-chk{display:flex;align-items:center;gap:5px;color:var(--dim)}
+#stRows{overflow-y:auto;min-height:0}
+#studio .st-row{display:grid;grid-template-columns:170px minmax(0,1fr);gap:8px;align-items:stretch;margin-bottom:4px}
+#studio .st-row canvas{width:100%;display:block;border-radius:6px;background:rgba(255,255,255,.035);touch-action:none;cursor:crosshair}
+#stRuler{cursor:text!important}
+#studio .st-head{display:flex;align-items:flex-start;gap:6px;min-width:0}
+#studio .st-name{display:flex;flex-direction:column;min-width:0;flex:1}
+#studio .st-name b{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#studio .st-name span{font-size:11.5px}
+#studio .st-on{display:flex;align-items:center;gap:4px;margin-top:2px}
+#studio .st-sw{display:inline-block;width:10px;height:10px;border-radius:3px}
+#studio .st-back,#studio .st-x{font-size:11px;padding:2px 6px}
+#studio .st-back{align-self:flex-start;margin-top:3px;width:auto}
+#studio .st-back[hidden]{display:none}
+#stEmpty{margin:6px 0 2px 178px;line-height:1.4}
+body.studio #panel{max-height:calc(100% - 46vh - 120px)}
+body.bare #studio,body.vj #studio{display:none}
 #recEdge{display:none;position:fixed;inset:0;pointer-events:none;box-shadow:inset 0 0 0 3px #e0453a}body.rec:not(.vj) #recEdge{display:block}
 body.rec #recMask{outline-color:#e0453a}
 </style>
@@ -513,6 +539,7 @@ body.rec #recMask{outline-color:#e0453a}
   <button id="demo">Demo</button>
   <button id="pick">Song…</button>
   <button id="pickImg" title="Load an image (logo): the pattern grows inside it; in the Chladni plate the sand starts as it">Image…</button>
+  <button id="studioBtn" aria-pressed="false" title="Studio: the song's kicks and automation lanes (S)">Studio</button>
   <span class="recg"><button id="rec" aria-pressed="false" title="Record the picture and the audio (E)">● Rec</button><button id="recOpt" aria-label="Recording options" aria-haspopup="dialog" aria-expanded="false" title="Recording options">▾</button></span>
   <div class="meta"><div id="track">No song loaded</div><div id="time"></div><div id="status">Pick a song, play the demo, or drop an audio file anywhere.</div></div>
   <button id="waveToggle" aria-label="Show waveform" title="Show waveform" aria-pressed="true">
@@ -533,6 +560,26 @@ body.rec #recMask{outline-color:#e0453a}
   <input type="file" id="file" accept="audio/*" hidden>
   <input type="file" id="imgFile" accept="image/*" hidden>
 </div>
+<section id="studio" aria-label="Studio" hidden>
+  <div class="st-bar">
+    <b>Studio</b><span id="stSong" class="st-dim"></span>
+    <select id="stAdd" aria-label="Add an automation lane"></select>
+    <label class="st-chk" title="The kicks below drive the picture instead of live detection"><input type="checkbox" id="stUseKicks" checked> Use these kicks</label>
+    <button id="stKickReset" hidden title="Forget your kick edits and use the analysed kicks">Reset kicks</button>
+    <button id="stBackAll" hidden title="Sliders moved by hand follow their lanes again"></button>
+    <span id="stMsg" class="st-dim" role="status"></span>
+    <span class="st-sp"></span>
+    <button id="stZoomOut" aria-label="Zoom out" title="Zoom out (or scroll on the timeline)">−</button><button id="stZoomIn" aria-label="Zoom in" title="Zoom in (or scroll on the timeline)">+</button><button id="stFit" title="Show the whole song">Fit</button>
+    <button id="stExport" title="Save this song's lanes and kicks as a file">Export</button><button id="stImport" title="Load lanes and kicks from a file">Import</button>
+    <button id="stClose" aria-label="Close Studio" title="Close (S)">×</button>
+    <input type="file" id="stFile" accept=".json,application/json" hidden>
+  </div>
+  <div id="stRows">
+    <div class="st-row"><div class="st-head"><div class="st-name"><b>Song</b><span class="st-dim">click to seek · scroll to zoom</span></div></div><canvas id="stRuler" height="54"></canvas></div>
+    <div class="st-row"><div class="st-head"><div class="st-name"><b>Kicks</b><span id="stKickInfo" class="st-dim"></span></div></div><canvas id="stKicks" height="54" title="Click to add a kick · drag to move it (up/down: strength) · double-click to delete"></canvas></div>
+    <p id="stEmpty" class="st-dim">Add a lane with “+ Lane…” to automate a slider over the song. Click to add points, drag them, double-click to delete, Alt- or Shift-drag between two points to curve that segment.</p>
+  </div>
+</section>
 <div id="recMenu" role="dialog" aria-label="Recording options" hidden>
   <div class="rm-h">Frame</div>
   <div class="seg" id="recFrame" role="radiogroup" aria-label="Frame"><button role="radio" data-f="win" aria-checked="true">Window</button><button role="radio" data-f="16:9" aria-checked="false">16:9</button><button role="radio" data-f="9:16" aria-checked="false">9:16</button><button role="radio" data-f="1:1" aria-checked="false">1:1</button></div>

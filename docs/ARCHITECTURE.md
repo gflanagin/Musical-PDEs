@@ -25,6 +25,8 @@ src/kick.ts        time-domain kick detector (also runs as an AudioWorklet)
 src/music.ts       optional analysis worker, section events, Turing schedule and seeded random streams
 src/midi.ts        MIDI logic with no DOM: parsing, control classification, mapping, pickup,
                    the deck performance engine (MidiPerform)
+src/desktop.ts     the only place the page and the desktop app differ: saving a file (download or Save
+                   dialog) and window full screen
 src/leaf.ts        loads the modules above and puts their exports on the global scope (console, tests)
 
 The app, in load order:
@@ -42,10 +44,15 @@ src/vj.ts          VJ overlay and pop-out window
 src/rec.ts         video recording (live take): canvas crop + audio tap → MediaRecorder
 src/lens.ts        view lens: mirrors, kaleidoscope, rotate/spin, twist, bulge as a last screen pass
 src/lab.ts         hidden Stirred comparison harness, timed recording and offline frame capture
+src/studio.ts      Studio: per-song automation lanes and the editable kick track
 
 build.py           bundles src/main.ts with esbuild into index.html
 package.json       dev tools (esbuild, TypeScript); tsconfig.json: type-check settings
 index.html         the built page (generated: do not edit)
+
+src-tauri/         the desktop app (Tauri 2): src/lib.rs (window, pop-out windows, MIDI permission,
+                   save_file and fullscreen commands), tauri.conf.json, icons; dist.mjs runs build.py and
+                   copies index.html into src-tauri/dist, the app's frontend
 ```
 
 All source is TypeScript ES modules, bundled by esbuild into one script in `index.html`. Each app module
@@ -93,8 +100,11 @@ when a new field has replaced the one measured.
 3. **Fluid (CPU, 64²).** A pseudo-spectral vorticity equation with 2/3 dealiasing. AB2 handles the
    nonlinear and forcing terms; backward Euler handles viscosity and drag. Band b forces the
    wavenumber shell |k| ≈ 2, 3, 5, 7, 10, 14. Substeps follow a spectral CFL condition, at most 16 per
-   frame. When more would be needed, the fluid runs slower than real time for that frame ("time
-   dilation") instead of going unstable.
+   frame at 64². On WebGPU the cap grows with the flow grid N (16·N/64). Above 16 it is limited to what
+   fits in 8 ms of GPU time (`FLOW_GPU_MS`), measured with timestamp queries; without them the cap stays 16.
+   The CPU encodes only the substeps the last read-back u_max calls for, plus a margin. When more would be
+   needed, the fluid runs slower than real time for that frame ("time dilation") instead of going
+   unstable. The panel shows the resulting speed (`speed` on the solver) when it falls below 97%.
 4. **Upload.** WebGL2 receives a 64² velocity and vorticity texture. WebGPU reads the GPU fluid buffer directly.
 5. **Transport (GPU, chemistry grid).** Semi-Lagrangian advection of the chemicals with an RK2 backtrace and
    Catmull–Rom interpolation clamped to the local 2×2 min/max. Bilinear interpolation would add
@@ -114,7 +124,10 @@ when a new field has replaced the one measured.
    respawn at random when their lifetime ends. They are drawn as line segments from last frame's
    position into a screen-size trail buffer that fades by blending.
 10. **Render.** The draw pass shades the chemical as a lit height field with the chosen colormap,
-   and composites the trail buffer on top.
+   and composites the trail buffer on top. With "Smooth fine grids" (WebGPU), when a screen pixel covers
+   c ≥ √2 cells, the chemistry is first block-averaged by 2^j ≈ c (the grid-resize kernel). The draw then
+   shades that copy, with the relief gain divided by 2^j so slopes stay per chemistry cell. Every kinetics' height H is
+   linear in the chemicals, so this is the pixel average of H.
 
 With an image loaded, the reaction pass also reads an image mask (R8 on WebGL2, float32 on WebGPU) and moves the kinetics' second
 parameter toward the model's "no pattern" value `imgOff` (in `rd.ts`) outside the image, the
@@ -146,6 +159,14 @@ when **Stir the sand** is on.
   evaluated every 128 samples in an AudioWorklet. A kick is a fast rise in the low band that the rest
   of the spectrum doesn't share. The median latency is about 28 ms. Without AudioWorklet support, an
   FFT-based detector in `src/audio.ts` is used instead.
+- **Studio** (`src/studio.ts`): when a song loads and Studio is open, a worker runs the same detector over
+  the whole file (fed 10 s mono chunks) and keeps a peak envelope for the waveform. Two hooks in
+  `state.ts` connect it to the frame: `hooks.kicks()` (called from `feat.update`) returns the track's kicks
+  between the last and the current song time, and replaces the live detector while **Use these kicks** is on;
+  `hooks.step(dt)` (called at the start of `step`) writes each lane's value at the song time into its slider
+  and fires the slider's `input` event, as MIDI does. A slider whose value no longer matches what its lane
+  last wrote was moved by hand, MIDI or a preset, and its lane waits until **Back to lane**. Kicks are shown
+  at onset (detection time − 28 ms) and fired at the detection time. Seeks and loop wraps fire nothing.
 
 ## MIDI and VJ mode
 
@@ -184,6 +205,8 @@ keeps working while recording.
   the file has the audio as heard, lined up with the picture the same way the screen is.
 - **Encoding.** `MediaRecorder` with the first supported type: H.264 + AAC in MP4, otherwise VP9 or
   VP8 + Opus in WebM. Video bitrate is about 16 Mbit/s at 1080p, scaled by pixel count (6–40 Mbit/s).
+- The finished file goes through `saveBlob` (`src/desktop.ts`): a download in a browser, a Save dialog
+  in the desktop app, which receives the bytes as one raw IPC message.
 - The video gets one frame per animation frame, so it has the real frame rate (no fixed 60 fps), and
   hidden tabs record very few frames. `audio.onEnd` stops a take when a non-looping song ends.
 
@@ -199,6 +222,9 @@ Everything is stored in `localStorage`:
 | `stp.vj.v1`    | VJ mode on/off and the pads option         |
 | `stp.rec.v1`   | recording frame and "start the song" option |
 | `stp.img.v1`   | the loaded image's mask (grayscale PNG), its name and Invert |
+| `stp.grid.v1`, `stp.flowGrid.v1` | chemistry and flow grid choices (outside presets) |
+| `stp.smoothView.v1` | "Smooth fine grids" |
+| `stp.studio.v1` | Studio lanes, edited kicks and "Use these kicks", per song (name and length) |
 
 The defaults live in `P0` in `src/state.ts`. They must match the `value` / `checked` attributes in the
 template. `ui.init` also reads the checkboxes back into `prm`, because browsers can restore form

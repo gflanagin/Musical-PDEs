@@ -10,3 +10,8 @@ __pycache__/
 
 # build tooling
 node_modules/
+
+# desktop app build output
+src-tauri/target/
+src-tauri/dist/
+src-tauri/gen/

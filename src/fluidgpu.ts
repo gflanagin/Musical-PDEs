@@ -3,7 +3,8 @@
 // constants; src/fluid.ts stays the float64 reference). Everything runs on the GPU, with no readback inside a frame:
 //   frame    one thread: substep count and dt from the last step's umax (the rule of SpectralFluid.advance),
 //            AB2 restart when dt changes
-//   per substep (always 16 encoded; a substep past nsub, or after the CFL stop, returns at once):
+//   per substep (as many encoded as the CPU expects to need, at most maxSub = 16·N/64; a substep past nsub,
+//            or after the CFL stop, returns at once):
 //   force    phase random walk of the forcing modes (hash RNG seeded per frame) → dense forcing spectrum F̂
 //   rowsInv  per row: û + i v̂ = ψ̂ (kx + i ky), ω̂_x + i ω̂_y = ω̂ (i kx − ky), inverse FFT; Σ|ω̂|² per row
 //   colsMid  per column: inverse FFT → u, v, ω_x, ω_y; u·∇ω, Σ|u|², max |u|²; forward FFT of u·∇ω
@@ -25,7 +26,7 @@ struct Mode { idx: u32, cidx: u32, band: u32, phase: f32 }
 struct Ctrl { umax: f32, lastDt: f32, hasPrev: u32, sub: u32, nsub: u32, dt: f32, stop: u32, act: u32,
               c1: f32, c0: f32, urms: f32, wrms: f32, synU: f32, synW: f32, steps: u32, resets: u32 }
 struct Params { amps0: vec4f, amps1: vec4f, T: f32, seed: u32, nu: f32, mu: f32,
-                uCap: f32, wCap: f32, cfl: f32, phaseRate: f32, nModes: u32, p0: u32, p1: u32, p2: u32 }
+                uCap: f32, wCap: f32, cfl: f32, phaseRate: f32, nModes: u32, maxSub: u32, p1: u32, p2: u32 }
 
 // the six spectral arrays in one buffer (WebGPU guarantees only 8 storage buffers per stage): ω̂ (unnormalized
 // forward FFT, as the CPU) at 0, the previous RHS (AB2) at NN, work arrays A, B, C at 2NN..4NN, the forcing
@@ -94,9 +95,10 @@ fn activeNow(t: u32) -> bool {
 @compute @workgroup_size(1) fn frame() {
   let kmax = sqrt(2.0) * floor(f32(N) / 3.0);
   let safe = P.cfl / (max(1.3 * ctrl.umax, 1e-3) * kmax);
-  let nsub = u32(clamp(ceil(P.T / safe), 1.0, 16.0));
+  let cap = max(P.maxSub, 1u);
+  let nsub = u32(clamp(ceil(P.T / safe), 1.0, f32(cap)));
   var dt = P.T / f32(nsub);
-  if (nsub == 16u) { dt = min(dt, safe); }
+  if (nsub == cap) { dt = min(dt, safe); }
   if (ctrl.lastDt > 0.0 && abs(dt - ctrl.lastDt) > 1e-3 * dt) { ctrl.hasPrev = 0u; }
   ctrl.lastDt = dt; ctrl.nsub = nsub; ctrl.dt = dt; ctrl.sub = 0u; ctrl.stop = 0u;
 }
@@ -293,7 +295,11 @@ const CTRL = { umax: 0, lastDt: 1, hasPrev: 2, sub: 3, nsub: 4, dt: 5, stop: 6, 
   synU: 12, synW: 13, steps: 14, resets: 15 };
 const CTRL_U32 = new Set(['hasPrev', 'sub', 'nsub', 'stop', 'act', 'steps', 'resets']);
 const NOIDX = 0xffffffff;
-export const MAXSUB = 16;
+// substep cap: 16 at 64², growing with N so a finer grid (smaller CFL step) still keeps up with real time
+export const maxSubFor = (n: number) => Math.max(16, 16 * n / 64);
+// GPU time limit for one frame of the flow (ms, timed with timestamp queries): above 16 substeps the cap is
+// whatever fits in it. Without timestamp queries the cap stays at 16 (the solver's original rule).
+export const FLOW_GPU_MS = 8;
 
 export class GpuFluid {
   declare device: GPUDevice;
@@ -308,6 +314,8 @@ export class GpuFluid {
   declare group: GPUBindGroup;
   declare params: ArrayBuffer;
   declare vort: { x0: number, y0: number, target: number, rate: number, sigma: number, direct: boolean }[];
+  declare maxSub: number; declare subCap: number; declare umaxHint: number | null; declare nEnc: number;
+  declare subMs: number; declare ts: { q: GPUQuerySet, res: GPUBuffer, ring: { b: GPUBuffer, busy: boolean }[], pend: { b: GPUBuffer, busy: boolean, n: number } | null } | null;
 
   constructor(device: GPUDevice, opts: any = {}) {
     this.device = device;
@@ -316,6 +324,15 @@ export class GpuFluid {
     this.cfl = opts.cfl ?? 0.5; this.nu = opts.nu ?? 4e-3; this.mu = opts.mu ?? 0.2;
     this.uCap = opts.uCap ?? 1.2; this.wCap = opts.wCap ?? 5.0; this.phaseRate = opts.phaseRate ?? 1.2;
     this.rng = opts.rng || Math.random;
+    this.maxSub = opts.maxSub ?? maxSubFor(n); this.umaxHint = null; this.nEnc = this.maxSub; this.subMs = 0;
+    // timed (the app): the cap starts at 16 and follows the measured cost per substep; untimed: 16. Tests that
+    // pass opts.maxSub get that cap with no time limit.
+    this.ts = opts.maxSub === undefined && device.features.has('timestamp-query') ? {
+      q: device.createQuerySet({ type: 'timestamp', count: 2 }),
+      res: device.createBuffer({ size: 16, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC }),
+      ring: [0, 1, 2].map(() => ({ b: device.createBuffer({ size: 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }), busy: false })),
+      pend: null } : null;
+    this.subCap = opts.maxSub !== undefined ? this.maxSub : Math.min(16, this.maxSub);
     this.cap = Math.ceil(Math.PI * (n / 3 + 2)) + 16;   // forcing modes per band: a half annulus of width 1, radius ≤ n/3 + 1
     const N2 = n * n, S = GPUBufferUsage.STORAGE, CS = GPUBufferUsage.COPY_SRC, CD = GPUBufferUsage.COPY_DST;
     const mk = (size, usage = S | CS | CD) => device.createBuffer({ size, usage });
@@ -393,6 +410,30 @@ export class GpuFluid {
   // SpectralFluid.addVortex: a Gaussian vortex of peak vorticity wpk at (x0, y0); applied by the next advance()
   addVortex(x0, y0, wpk, sigma) { if (this.vort.length < 2) this.vort.push({ x0, y0, target: wpk, rate: 1, sigma, direct: true }); }
 
+  // GPU time limit: map the timestamps of the last timed frame (call after its submit); the cost per encoded
+  // substep (smoothed) sets the cap to what fits in FLOW_GPU_MS, never below 16 or above maxSub
+  afterSubmit() {
+    const ts = this.ts, r = ts?.pend; if (!r) return;
+    ts.pend = null;
+    r.b.mapAsync(GPUMapMode.READ).then(() => {
+      const t = new BigUint64Array(r.b.getMappedRange()), ms = Number(t[1] - t[0]) / 1e6;
+      r.b.unmap(); r.busy = false;
+      if (!(ms > 0 && ms < 1000) || r.n < 4) return;   // skip bogus stamps and near-idle frames (overhead dominates)
+      const per = ms / r.n;
+      this.subMs = this.subMs ? this.subMs + (per - this.subMs) * 0.2 : per;
+      this.subCap = Math.max(16, Math.min(this.maxSub, FLOW_GPU_MS / this.subMs));
+    }).catch(() => { r.busy = false; });
+  }
+  // substeps to encode this frame: the cap, or (given a recent umax read back by FluidLink) what the CFL rule is
+  // expected to need plus a margin, so idle substeps don't cost dispatches
+  encodeCount(T: number) {
+    const cap = Math.min(this.maxSub, Math.floor(this.subCap));
+    if (this.umaxHint === null) return cap;
+    const kmax = Math.SQRT2 * Math.floor(this.n / 3), safe = this.cfl / (Math.max(1.3 * this.umaxHint, 1e-3) * kmax);
+    const need = Math.ceil(T / safe);
+    return Math.max(1, Math.min(cap, need + Math.max(2, Math.ceil(need / 4))));
+  }
+
   // ---- one frame: advance by fluid time T (substeps as SpectralFluid.advance), then synthesize vel ----
   // amps[b] in [0, ~1]; gain scales overall forcing. Encodes into `enc` if given (caller submits), else submits.
   advance(T, amps, gain, enc?: GPUCommandEncoder) {
@@ -402,8 +443,10 @@ export class GpuFluid {
     for (let b = 0; b < 8; b++) f[b] = b < this.bands.length ? (amps[b] || 0) * gain * this.bands[b].norm * N2 : 0;
     f[8] = T; u[9] = (this.rng() * 4294967296) >>> 0; f[10] = this.nu; f[11] = this.mu; f[12] = this.uCap; f[13] = this.wCap;
     f[14] = this.cfl; f[15] = this.phaseRate; u[16] = 6 * this.cap;
+    const nEnc = this.nEnc = T > 0 ? this.encodeCount(T) : 0; u[17] = nEnc;
     dev.queue.writeBuffer(this.buf.P, 0, this.params);
-    const pass = enc.beginComputePass();
+    const r = this.ts && nEnc > 0 && !this.ts.pend ? this.ts.ring.find((x) => !x.busy) : null;
+    const pass = enc.beginComputePass(r ? { timestampWrites: { querySet: this.ts.q, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 } } : undefined);
     pass.setBindGroup(0, this.group);
     if (this.vort.length) {
       const v = new Float32Array(16);
@@ -415,7 +458,7 @@ export class GpuFluid {
     }
     if (T > 0) {
       pass.setPipeline(this.pipe.frame); pass.dispatchWorkgroups(1);
-      for (let s = 0; s < MAXSUB; s++) {
+      for (let s = 0; s < nEnc; s++) {
         pass.setPipeline(this.pipe.force); pass.dispatchWorkgroups(1);
         pass.setPipeline(this.pipe.rowsInv); pass.dispatchWorkgroups(n);
         pass.setPipeline(this.pipe.colsMid); pass.dispatchWorkgroups(n);
@@ -426,7 +469,11 @@ export class GpuFluid {
     pass.setPipeline(this.pipe.colsSyn); pass.dispatchWorkgroups(n);
     pass.setPipeline(this.pipe.statsSyn); pass.dispatchWorkgroups(1);
     pass.end();
-    if (own) dev.queue.submit([enc.finish()]);
+    if (r) {
+      enc.resolveQuerySet(this.ts.q, 0, 2, this.ts.res, 0); enc.copyBufferToBuffer(this.ts.res, 0, r.b, 0, 16);
+      r.busy = true; this.ts.pend = Object.assign(r, { n: nEnc });
+    }
+    if (own) { dev.queue.submit([enc.finish()]); this.afterSubmit(); }
   }
 
   // ---- readback (tests, the readout) ----

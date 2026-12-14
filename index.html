@@ -97,6 +97,7 @@ body:not([data-kin=gs]) .kgs,body:not([data-kin=bru]) .kbru{display:none}
     <option value="auto">Auto</option><option value="512">512²</option><option value="1024">1024²</option><option value="2048">2048²</option>
   </select></div>
   <div id="gridStatus" role="status" style="font-size:12px;opacity:.78;margin:0 0 8px">Checking graphics support…</div>
+  <label class="chk" title="Average the chemistry cells under each screen pixel when the grid is finer than the screen (WebGPU)"><input type="checkbox" id="smoothView" disabled> Smooth fine grids</label>
   <div class="blk" id="fkb">
     <h2 class="plain" id="fkh">(F, k)</h2>
     <div class="seg" role="radiogroup" aria-label="How F and k are set">
@@ -140,6 +141,7 @@ body:not([data-kin=gs]) .kgs,body:not([data-kin=bru]) .kbru{display:none}
       <div class="row"><label for="flowGrid">Flow grid</label><select id="flowGrid" style="grid-column:span 2" disabled title="Changing resolution restarts the flow. Larger grids require more GPU time.">
         <option value="64">64²</option><option value="128">128²</option><option value="256">256²</option><option value="512">512² · High load</option>
       </select></div>
+      <div id="flowStatus" role="status" hidden style="font-size:12px;opacity:.78;margin:0 0 8px"></div>
       <div class="row"><label for="eddyScale">Vortex scale</label><input type="range" id="eddyScale" min="0.5" max="2" step="0.05" value="1"><output id="eddyScalev"></output></div>
       <div class="row"><label for="stir">Stir gain</label><input type="range" id="stir" min="0" max="3" step="0.05" value="3"><output id="stirv"></output></div>
       <div class="row"><label for="flow">Flow speed</label><input type="range" id="flow" min="0" max="3" step="0.05" value="2"><output id="flowv"></output></div>
@@ -505,6 +507,30 @@ body[data-theme] #rec.on{background:#b3261e;border-color:#e0453a;color:#fff}
 #recMenu .chk{display:flex;align-items:center;gap:6px;margin:6px 0}
 #recNote{margin:6px 0 0;color:var(--dim);font-size:11.5px;line-height:1.4}
 #recMask{position:fixed;pointer-events:none;outline:1px solid rgba(255,255,255,.5);box-shadow:0 0 0 100vmax rgba(5,7,11,.6)}
+#studio{position:fixed;left:14px;right:14px;bottom:86px;max-height:46vh;display:flex;flex-direction:column;background:var(--glass);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:14px;padding:8px 12px 10px;font-size:12.5px;transition:opacity .25s}
+#studio[hidden]{display:none}
+#studio .st-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+#studio .st-bar button,#studio .st-bar select{font-size:12px;padding:4px 9px;width:auto;flex:none}
+#studio .st-bar select{max-width:220px}
+#studio .st-sp{flex:1}
+#studio .st-dim{color:var(--dim)}
+#studio .st-chk{display:flex;align-items:center;gap:5px;color:var(--dim)}
+#stRows{overflow-y:auto;min-height:0}
+#studio .st-row{display:grid;grid-template-columns:170px minmax(0,1fr);gap:8px;align-items:stretch;margin-bottom:4px}
+#studio .st-row canvas{width:100%;display:block;border-radius:6px;background:rgba(255,255,255,.035);touch-action:none;cursor:crosshair}
+#stRuler{cursor:text!important}
+#studio .st-head{display:flex;align-items:flex-start;gap:6px;min-width:0}
+#studio .st-name{display:flex;flex-direction:column;min-width:0;flex:1}
+#studio .st-name b{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#studio .st-name span{font-size:11.5px}
+#studio .st-on{display:flex;align-items:center;gap:4px;margin-top:2px}
+#studio .st-sw{display:inline-block;width:10px;height:10px;border-radius:3px}
+#studio .st-back,#studio .st-x{font-size:11px;padding:2px 6px}
+#studio .st-back{align-self:flex-start;margin-top:3px;width:auto}
+#studio .st-back[hidden]{display:none}
+#stEmpty{margin:6px 0 2px 178px;line-height:1.4}
+body.studio #panel{max-height:calc(100% - 46vh - 120px)}
+body.bare #studio,body.vj #studio{display:none}
 #recEdge{display:none;position:fixed;inset:0;pointer-events:none;box-shadow:inset 0 0 0 3px #e0453a}body.rec:not(.vj) #recEdge{display:block}
 body.rec #recMask{outline-color:#e0453a}
 </style>
@@ -513,6 +539,7 @@ body.rec #recMask{outline-color:#e0453a}
   <button id="demo">Demo</button>
   <button id="pick">Song…</button>
   <button id="pickImg" title="Load an image (logo): the pattern grows inside it; in the Chladni plate the sand starts as it">Image…</button>
+  <button id="studioBtn" aria-pressed="false" title="Studio: the song's kicks and automation lanes (S)">Studio</button>
   <span class="recg"><button id="rec" aria-pressed="false" title="Record the picture and the audio (E)">● Rec</button><button id="recOpt" aria-label="Recording options" aria-haspopup="dialog" aria-expanded="false" title="Recording options">▾</button></span>
   <div class="meta"><div id="track">No song loaded</div><div id="time"></div><div id="status">Pick a song, play the demo, or drop an audio file anywhere.</div></div>
   <button id="waveToggle" aria-label="Show waveform" title="Show waveform" aria-pressed="true">
@@ -533,6 +560,26 @@ body.rec #recMask{outline-color:#e0453a}
   <input type="file" id="file" accept="audio/*" hidden>
   <input type="file" id="imgFile" accept="image/*" hidden>
 </div>
+<section id="studio" aria-label="Studio" hidden>
+  <div class="st-bar">
+    <b>Studio</b><span id="stSong" class="st-dim"></span>
+    <select id="stAdd" aria-label="Add an automation lane"></select>
+    <label class="st-chk" title="The kicks below drive the picture instead of live detection"><input type="checkbox" id="stUseKicks" checked> Use these kicks</label>
+    <button id="stKickReset" hidden title="Forget your kick edits and use the analysed kicks">Reset kicks</button>
+    <button id="stBackAll" hidden title="Sliders moved by hand follow their lanes again"></button>
+    <span id="stMsg" class="st-dim" role="status"></span>
+    <span class="st-sp"></span>
+    <button id="stZoomOut" aria-label="Zoom out" title="Zoom out (or scroll on the timeline)">−</button><button id="stZoomIn" aria-label="Zoom in" title="Zoom in (or scroll on the timeline)">+</button><button id="stFit" title="Show the whole song">Fit</button>
+    <button id="stExport" title="Save this song's lanes and kicks as a file">Export</button><button id="stImport" title="Load lanes and kicks from a file">Import</button>
+    <button id="stClose" aria-label="Close Studio" title="Close (S)">×</button>
+    <input type="file" id="stFile" accept=".json,application/json" hidden>
+  </div>
+  <div id="stRows">
+    <div class="st-row"><div class="st-head"><div class="st-name"><b>Song</b><span class="st-dim">click to seek · scroll to zoom</span></div></div><canvas id="stRuler" height="54"></canvas></div>
+    <div class="st-row"><div class="st-head"><div class="st-name"><b>Kicks</b><span id="stKickInfo" class="st-dim"></span></div></div><canvas id="stKicks" height="54" title="Click to add a kick · drag to move it (up/down: strength) · double-click to delete"></canvas></div>
+    <p id="stEmpty" class="st-dim">Add a lane with “+ Lane…” to automate a slider over the song. Click to add points, drag them, double-click to delete, Alt- or Shift-drag between two points to curve that segment.</p>
+  </div>
+</section>
 <div id="recMenu" role="dialog" aria-label="Recording options" hidden>
   <div class="rm-h">Frame</div>
   <div class="seg" id="recFrame" role="radiogroup" aria-label="Frame"><button role="radio" data-f="win" aria-checked="true">Window</button><button role="radio" data-f="16:9" aria-checked="false">16:9</button><button role="radio" data-f="9:16" aria-checked="false">9:16</button><button role="radio" data-f="1:1" aria-checked="false">1:1</button></div>
@@ -795,6 +842,8 @@ body.vj.bare #vj{display:none}body.vj.bare::after{content:none}
       this.wCap = opts.wCap ?? 5;
       this.shells = opts.shells || [2, 3, 5, 7, 10, 14];
       this.phaseRate = opts.phaseRate ?? 1.2;
+      this.maxSub = opts.maxSub ?? Math.max(16, 16 * n / 64);
+      this.speed = 1;
       this.rng = opts.rng || Math.random;
       const N2 = n * n;
       this.fft = new FFT2D(n);
@@ -945,21 +994,24 @@ body.vj.bare #vj{display:none}body.vj.bare::after{content:none}
       if (!(this.urms < 25)) this.reset();
     }
     // advance by time T, substepping so the spectral CFL number umax*kmax*dt stays below this.cfl.
-    // If that would need more than 16 substeps (very slow frame + very strong flow), the fluid advances
-    // less than T this frame (runs slightly slow) instead of going unstable.
-    advance(T, amps, gain) {
+    // If that would need more than maxSub substeps (16 at 64²; very slow frame + very strong flow), the fluid
+    // advances less than T this frame (runs slow, recorded in this.speed) instead of going unstable.
+    advance(T2, amps, gain) {
       const kmax = Math.SQRT2 * Math.floor(this.n / 3);
       const safe = (u) => this.cfl / (Math.max(u, 1e-3) * kmax);
-      let nsub = Math.ceil(T / safe(1.3 * (this.umax || 0)));
-      nsub = Math.max(1, Math.min(16, nsub));
-      let dt = T / nsub;
-      if (nsub === 16) dt = Math.min(dt, safe(1.3 * (this.umax || 0)));
+      let nsub = Math.ceil(T2 / safe(1.3 * (this.umax || 0)));
+      nsub = Math.max(1, Math.min(this.maxSub, nsub));
+      let dt = T2 / nsub;
+      if (nsub === this.maxSub) dt = Math.min(dt, safe(1.3 * (this.umax || 0)));
       if (this.lastDt && Math.abs(dt - this.lastDt) > 1e-3 * dt) this.hasPrev = false;
       this.lastDt = dt;
+      let done = 0;
       for (let i = 0; i < nsub; i++) {
         this.step(dt, amps, gain);
+        done += dt;
         if (this.umax * kmax * dt > 1.5 * this.cfl) break;
       }
+      this.speed = T2 > 0 ? Math.min(1, done / T2) : 1;
       if (!(this.urms < 25)) this.reset();
       return nsub;
     }
@@ -1446,14 +1498,14 @@ fn SPL(s: vec2f, m: f32, d: vec2f) -> vec2f { let e = d/max(length(d), 1e-3); le
     }
   };
   function mfgDepths(a, epsMax, out = new Array(6), aOn = MFG.aOn, topK = 6) {
-    const T = MFG.T;
+    const T2 = MFG.T;
     for (let b = 0; b < 6; b++) {
       const x = Math.min(1, Math.max(0, a[b]));
-      out[b] = T * Math.min(x / aOn, 1) + epsMax * T * Math.max(0, x - aOn) / (1 - aOn);
+      out[b] = T2 * Math.min(x / aOn, 1) + epsMax * T2 * Math.max(0, x - aOn) / (1 - aOn);
     }
     if (topK < 6) {
       const order = [0, 1, 2, 3, 4, 5].sort((i, j) => a[j] - a[i]);
-      for (let r = topK; r < 6; r++) out[order[r]] = Math.min(out[order[r]], 0.9 * T);
+      for (let r = topK; r < 6; r++) out[order[r]] = Math.min(out[order[r]], 0.9 * T2);
     }
     return out;
   }
@@ -1650,16 +1702,16 @@ fn SPL(s: vec2f, m: f32, d: vec2f) -> vec2f { let e = d/max(length(d), 1e-3); le
       const g = 1 - Math.exp(-dtReal / 1);
       st.mref = Math.exp(Math.log(st.mref) + (Math.log(target) - Math.log(st.mref)) * g);
     }
-    function advance(T, D, dtReal) {
+    function advance(T2, D, dtReal) {
       for (let b = 0; b < 6; b++) st.D[b] = D[b];
       if (++st.frame % 4 === 0) measure2(4 * dtReal);
-      if (!(T > 0)) return;
+      if (!(T2 > 0)) return;
       const cap = Math.min(MFG.cfl * (2 * Math.PI / N2) / Math.max(1e-6, 1.3 * st.umax), MFG.growthCap / mfgSigK(st.D));
-      let n = Math.ceil(T / cap - 1e-9);
-      st.slow = n > MFG.maxSub ? T / (MFG.maxSub * cap) : 1;
+      let n = Math.ceil(T2 / cap - 1e-9);
+      st.slow = n > MFG.maxSub ? T2 / (MFG.maxSub * cap) : 1;
       n = Math.min(n, MFG.maxSub);
-      if (push.u > 0) n = Math.max(n, Math.min(MFG.maxSub, Math.ceil(T * push.u / (MFG.pushC * 2 * Math.PI / N2) - 1e-9)));
-      const dt = Math.min(T / n, cap);
+      if (push.u > 0) n = Math.max(n, Math.min(MFG.maxSub, Math.ceil(T2 * push.u / (MFG.pushC * 2 * Math.PI / N2) - 1e-9)));
+      const dt = Math.min(T2 / n, cap);
       for (let i = 0; i < n; i++) step6(dt);
       st.dt = dt;
       st.n = n;
@@ -2410,7 +2462,7 @@ fn SPL(s: vec2f, m: f32, d: vec2f) -> vec2f { let e = d/max(length(d), 1e-3); le
         if (o.caught && st.sent !== null && cur !== null && Math.abs(cur - st.sent) > 0.02) o.caught = false;
         return o;
       };
-      const T = h ? PERF.TOG[h.i] : null, tune = T ? T[PERF_TUNE[md]] || {} : null, pg = P3[this.pg[d]][md] || {};
+      const T2 = h ? PERF.TOG[h.i] : null, tune = T2 ? T2[PERF_TUNE[md]] || {} : null, pg = P3[this.pg[d]][md] || {};
       v.layout = L;
       v.pages = P3.map((p) => p.name);
       v.page = this.pg[d];
@@ -2485,7 +2537,7 @@ fn SPL(s: vec2f, m: f32, d: vec2f) -> vec2f { let e = d/max(length(d), 1e-3); le
         const slot = r.slice(2).toLowerCase(), h = this.hold[d];
         let t;
         if (h) {
-          const T = PERF.TOG[h.i], tune = T[PERF_TUNE[md]];
+          const T2 = PERF.TOG[h.i], tune = T2[PERF_TUNE[md]];
           t = tune && tune[slot];
           if (t) h.moved = true;
         } else {
@@ -2551,7 +2603,7 @@ fn SPL(s: vec2f, m: f32, d: vec2f) -> vec2f { let e = d/max(length(d), 1e-3); le
     }
     tap(d, i) {
       if (!this.vis(d)) return;
-      const md = PERF_TUNE[this.io.mode()] ? this.io.mode() : "gs", T = PERF.TOG[i], t = this.layout(d) === "B2" ? PERF.TOG_B2[i] : T[md];
+      const md = PERF_TUNE[this.io.mode()] ? this.io.mode() : "gs", T2 = PERF.TOG[i], t = this.layout(d) === "B2" ? PERF.TOG_B2[i] : T2[md];
       if (t) {
         this.io.press(t);
         this.io.changed();
@@ -2895,8 +2947,35 @@ registerProcessor('kick-detector', KickProc);
   var MusicLab = createMusicLab();
   var { streams, drive, sections, analyze, snap, redistribute, analyzeBuffer, crossing } = MusicLab;
 
+  // src/desktop.ts
+  var desktop_exports = {};
+  __export(desktop_exports, {
+    fullscreen: () => fullscreen,
+    isDesktop: () => isDesktop,
+    saveBlob: () => saveBlob
+  });
+  var T = globalThis.__TAURI_INTERNALS__;
+  var isDesktop = !!T;
+  async function saveBlob(blob, name) {
+    if (!isDesktop) {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 6e4);
+      return "";
+    }
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    return T.invoke("save_file", bytes, { headers: { "x-name": encodeURIComponent(name) } });
+  }
+  function fullscreen(on) {
+    return T.invoke("fullscreen", on === void 0 ? {} : { on });
+  }
+
   // src/leaf.ts
-  Object.assign(globalThis, fluid_exports, rd_exports, mfg_exports, chladni_exports, midi_exports, kick_exports, { MusicLab });
+  Object.assign(globalThis, fluid_exports, rd_exports, mfg_exports, chladni_exports, midi_exports, kick_exports, { MusicLab, desktop: desktop_exports });
 
   // src/config.ts
   var $ = (id) => document.getElementById(id);
@@ -3348,7 +3427,12 @@ registerProcessor('kick-detector', KickProc);
         this.onset = Math.min(3, r - 1);
         this.lastOnset = this.t;
       }
-      const ks = trial ? trial.kicks() : offline.on ? offline.kicks() : audio2.kickNode ? this.kickQ.splice(0) : null;
+      const track = trial ? null : hooks.kicks?.();
+      if (track) {
+        this.kickQ.length = 0;
+        if (offline.on) offline.kicks();
+      }
+      const ks = trial ? trial.kicks() : track || (offline.on ? offline.kicks() : audio2.kickNode ? this.kickQ.splice(0) : null);
       if (ks) {
         for (const k of ks) this.kick = Math.max(this.kick, Math.min(3, 1 + (k.rk - KICK.rise) / 6));
         if (this.kick) this.lastKick = this.t;
@@ -3915,18 +3999,19 @@ ${lines.join("\n")}
       ["uCmN", "i"],
       ["uVib", "f"],
       ["uFlatSand", "i"],
-      ["uMref", "f"]
+      ["uMref", "f"],
+      ["uCell", "f"]
     ])
   };
   var UBIND = 2304;
-  var HEADER = (T, X) => `
-alias T = ${T};
+  var HEADER = (T2, X) => `
+alias T = ${T2};
 override NS: i32 = 512;   // this field's side
 override NA: i32 = 256;   // aux field's side
 override NV: i32 = 64;    // velocity side
 override NI: i32 = 512;   // image side
-@group(0) @binding(1) var<storage, read> src: array<${T}>;
-@group(0) @binding(2) var<storage, read_write> dst: array<${T}>;
+@group(0) @binding(1) var<storage, read> src: array<${T2}>;
+@group(0) @binding(2) var<storage, read_write> dst: array<${T2}>;
 @group(0) @binding(3) var<storage, read> vel: array<vec4f>;
 @group(0) @binding(4) var<storage, read> aux: array<${X}>;
 @group(0) @binding(5) var<storage, read> img: array<f32>;
@@ -4370,7 +4455,8 @@ ${FULLSCREEN}
   let b = heightAt(pc);
   let c = smoothstep(HS.x, HS.y, b);
   let fwc = fwidthFine(c);   // (GLSL fwidth: implementation-defined; fine is closer to WebGL here)
-  var chem = vec3f(0.0); if (u.uView < 2) { chem = shadeSurface(pc, b, c, HS.z, fwc); }
+  // relief per chemistry cell (a smoothed draw's cell spans uCell of them), so smoothing keeps the slopes
+  var chem = vec3f(0.0); if (u.uView < 2) { chem = shadeSurface(pc, b, c, HS.z/max(u.uCell, 1.0), fwc); }
   let w = velUV(fract(uv) + 0.5/f32(NV)).z;
   let tw = tanh(clamp(0.35*w, -20.0, 20.0));
   let flow = mix(vec3f(0.10, 0.55, 0.95), vec3f(0.98, 0.35, 0.30), 0.5 + 0.5*tw)*min(1.0, abs(tw)*1.4);
@@ -4506,10 +4592,12 @@ ${FULLSCREEN}
       this.nid = 0;
       this.lost = false;
       this.warned = /* @__PURE__ */ new Set();
+      this.smooth = false;
+      this.disp = null;
     }
     // ---- pipelines (compiled on first use, per kinetics) ----
-    pipe(id, kin, fmt) {
-      const key = this.ngs + ":" + id + ":" + (id === "trk" ? this.side : kin) + ":" + (fmt || "");
+    pipe(id, kin, fmt, side = this.ngs) {
+      const key = side + ":" + id + ":" + (id === "trk" ? this.side : kin) + ":" + (fmt || "");
       let p = this.pipes.get(key);
       if (p) return p;
       const M = RD[kin], dev = this.dev, n = { NS: this.ngs, NA: this.nw, NV: this.nfl, NI: this.imageSide };
@@ -4518,7 +4606,7 @@ ${FULLSCREEN}
         p = dev.createRenderPipeline({
           layout: dev.createPipelineLayout({ bindGroupLayouts: [this.ld] }),
           vertex: { module, entryPoint: "vs" },
-          fragment: { module, entryPoint: "fs", targets: [{ format: fmt }], constants: { NS: id === "draw" ? this.ngs : Number(kin), NA: this.nw, NV: this.nfl } },
+          fragment: { module, entryPoint: "fs", targets: [{ format: fmt }], constants: { NS: id === "draw" ? side : Number(kin), NA: this.nw, NV: this.nfl } },
           primitive: { topology: "triangle-list" }
         });
       } else {
@@ -4807,8 +4895,24 @@ ${FULLSCREEN}
       }
       const post = !target && this.needsLens?.();
       const view = target || (post ? this.lensSource(params.uRes[0], params.uRes[1]) : this.ctx.getCurrentTexture().createView());
-      const pipe = this.pipe(kind, kin, post ? "rgba8unorm" : fmt || this.format);
-      const off = this.uni(SPEC.draw, params);
+      let side = this.ngs, cell = 1;
+      if (kind === "draw" && (params.smooth ?? this.smooth)) {
+        const k = this.ngs / (params.uZoom * Math.min(params.uRes[0], params.uRes[1]));
+        const j = Math.min(Math.log2(this.ngs / 64), Math.max(0, Math.floor(Math.log2(k) + 0.5)));
+        if (j >= 1) {
+          side = this.ngs >> j;
+          cell = 1 << j;
+          const size = (this.ngs / 2) ** 2 * 8;
+          if (this.disp?.size !== size) {
+            this.disp?.destroy();
+            this.disp = this.dev.createBuffer({ label: "disp", size, usage: GPUBufferUsage.STORAGE });
+          }
+          this.kernel("resample", RESAMPLE, SPEC.red, {}, this.chem.s[this.chem.cur], this.disp, this.wave.s[this.wave.cur], side, this.ngs, Math.ceil(side / 16), Math.ceil(side / 16));
+          field = this.disp;
+        }
+      }
+      const pipe = this.pipe(kind, kin, post ? "rgba8unorm" : fmt || this.format, side);
+      const off = this.uni(SPEC.draw, params, { uCell: cell });
       field ||= this.chem.s[this.chem.cur];
       const key = "draw" + this.bid(field) + "," + this.bid(this.vel) + "," + this.bid(this.wave.s[this.wave.cur]);
       let g = this.groups.get(key);
@@ -4971,6 +5075,8 @@ ${FULLSCREEN}
       this.umax = 0;
       this.nsub = 1;
       this.did = false;
+      this.speed = 1;
+      this.lastT = 0;
       const R = GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST;
       this.ring = [0, 1, 2].map(() => ({ c: st.dev.createBuffer({ size: 64, usage: R }), v: st.dev.createBuffer({ size: n2 * 16, usage: R }), busy: false }));
     }
@@ -4996,14 +5102,20 @@ ${FULLSCREEN}
     addVortex(x0, y0, wpk, sigma) {
       this.gf.addVortex(x0, y0, wpk, sigma);
     }
-    advance(T, amps, gain) {
-      this.gf.advance(T, amps, gain, this.st.encoder());
+    advance(T2, amps, gain) {
+      this.gf.advance(T2, amps, gain, this.st.encoder());
       this.did = true;
+      this.lastT = T2;
+      this.st.after.push(() => this.gf.afterSubmit());
       return this.nsub;
     }
     synthesize() {
-      if (!this.did) this.gf.advance(0, [], 0, this.st.encoder());
+      if (!this.did) {
+        this.gf.advance(0, [], 0, this.st.encoder());
+        this.lastT = 0;
+      }
       this.did = false;
+      const T2 = this.lastT, gf = this.gf;
       const r = this.ring.find((x) => !x.busy);
       if (!r) return;
       const e = this.st.encoder();
@@ -5017,6 +5129,8 @@ ${FULLSCREEN}
           this.nsub = cu[4] || 1;
           this.urms = c[12];
           this.wrms = c[13];
+          if (this.gf === gf) gf.umaxHint = this.umax;
+          if (T2 > 0) this.speed += (Math.min(1, (cu[4] || 1) * c[5] / T2) - this.speed) * 0.3;
           for (let i = 0; i < this.u.length; i++) {
             this.u[i] = v[4 * i];
             this.v[i] = v[4 * i + 1];
@@ -5248,7 +5362,7 @@ struct Mode { idx: u32, cidx: u32, band: u32, phase: f32 }
 struct Ctrl { umax: f32, lastDt: f32, hasPrev: u32, sub: u32, nsub: u32, dt: f32, stop: u32, act: u32,
               c1: f32, c0: f32, urms: f32, wrms: f32, synU: f32, synW: f32, steps: u32, resets: u32 }
 struct Params { amps0: vec4f, amps1: vec4f, T: f32, seed: u32, nu: f32, mu: f32,
-                uCap: f32, wCap: f32, cfl: f32, phaseRate: f32, nModes: u32, p0: u32, p1: u32, p2: u32 }
+                uCap: f32, wCap: f32, cfl: f32, phaseRate: f32, nModes: u32, maxSub: u32, p1: u32, p2: u32 }
 
 // the six spectral arrays in one buffer (WebGPU guarantees only 8 storage buffers per stage): ω̂ (unnormalized
 // forward FFT, as the CPU) at 0, the previous RHS (AB2) at NN, work arrays A, B, C at 2NN..4NN, the forcing
@@ -5317,9 +5431,10 @@ fn activeNow(t: u32) -> bool {
 @compute @workgroup_size(1) fn frame() {
   let kmax = sqrt(2.0) * floor(f32(N) / 3.0);
   let safe = P.cfl / (max(1.3 * ctrl.umax, 1e-3) * kmax);
-  let nsub = u32(clamp(ceil(P.T / safe), 1.0, 16.0));
+  let cap = max(P.maxSub, 1u);
+  let nsub = u32(clamp(ceil(P.T / safe), 1.0, f32(cap)));
   var dt = P.T / f32(nsub);
-  if (nsub == 16u) { dt = min(dt, safe); }
+  if (nsub == cap) { dt = min(dt, safe); }
   if (ctrl.lastDt > 0.0 && abs(dt - ctrl.lastDt) > 1e-3 * dt) { ctrl.hasPrev = 0u; }
   ctrl.lastDt = dt; ctrl.nsub = nsub; ctrl.dt = dt; ctrl.sub = 0u; ctrl.stop = 0u;
 }
@@ -5532,7 +5647,8 @@ fn amp(b: u32) -> f32 { if (b < 4u) { return P.amps0[b]; } return P.amps1[b - 4u
   };
   var CTRL_U32 = /* @__PURE__ */ new Set(["hasPrev", "sub", "nsub", "stop", "act", "steps", "resets"]);
   var NOIDX = 4294967295;
-  var MAXSUB = 16;
+  var maxSubFor = (n) => Math.max(16, 16 * n / 64);
+  var FLOW_GPU_MS = 8;
   var GpuFluid = class {
     constructor(device, opts = {}) {
       this.device = device;
@@ -5545,6 +5661,17 @@ fn amp(b: u32) -> f32 { if (b < 4u) { return P.amps0[b]; } return P.amps1[b - 4u
       this.wCap = opts.wCap ?? 5;
       this.phaseRate = opts.phaseRate ?? 1.2;
       this.rng = opts.rng || Math.random;
+      this.maxSub = opts.maxSub ?? maxSubFor(n);
+      this.umaxHint = null;
+      this.nEnc = this.maxSub;
+      this.subMs = 0;
+      this.ts = opts.maxSub === void 0 && device.features.has("timestamp-query") ? {
+        q: device.createQuerySet({ type: "timestamp", count: 2 }),
+        res: device.createBuffer({ size: 16, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC }),
+        ring: [0, 1, 2].map(() => ({ b: device.createBuffer({ size: 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }), busy: false })),
+        pend: null
+      } : null;
+      this.subCap = opts.maxSub !== void 0 ? this.maxSub : Math.min(16, this.maxSub);
       this.cap = Math.ceil(Math.PI * (n / 3 + 2)) + 16;
       const N2 = n * n, S = GPUBufferUsage.STORAGE, CS = GPUBufferUsage.COPY_SRC, CD = GPUBufferUsage.COPY_DST;
       const mk = (size, usage = S | CS | CD) => device.createBuffer({ size, usage });
@@ -5638,14 +5765,41 @@ fn amp(b: u32) -> f32 { if (b < 4u) { return P.amps0[b]; } return P.amps1[b - 4u
     addVortex(x0, y0, wpk, sigma) {
       if (this.vort.length < 2) this.vort.push({ x0, y0, target: wpk, rate: 1, sigma, direct: true });
     }
+    // GPU time limit: map the timestamps of the last timed frame (call after its submit); the cost per encoded
+    // substep (smoothed) sets the cap to what fits in FLOW_GPU_MS, never below 16 or above maxSub
+    afterSubmit() {
+      const ts = this.ts, r = ts?.pend;
+      if (!r) return;
+      ts.pend = null;
+      r.b.mapAsync(GPUMapMode.READ).then(() => {
+        const t = new BigUint64Array(r.b.getMappedRange()), ms = Number(t[1] - t[0]) / 1e6;
+        r.b.unmap();
+        r.busy = false;
+        if (!(ms > 0 && ms < 1e3) || r.n < 4) return;
+        const per = ms / r.n;
+        this.subMs = this.subMs ? this.subMs + (per - this.subMs) * 0.2 : per;
+        this.subCap = Math.max(16, Math.min(this.maxSub, FLOW_GPU_MS / this.subMs));
+      }).catch(() => {
+        r.busy = false;
+      });
+    }
+    // substeps to encode this frame: the cap, or (given a recent umax read back by FluidLink) what the CFL rule is
+    // expected to need plus a margin, so idle substeps don't cost dispatches
+    encodeCount(T2) {
+      const cap = Math.min(this.maxSub, Math.floor(this.subCap));
+      if (this.umaxHint === null) return cap;
+      const kmax = Math.SQRT2 * Math.floor(this.n / 3), safe = this.cfl / (Math.max(1.3 * this.umaxHint, 1e-3) * kmax);
+      const need = Math.ceil(T2 / safe);
+      return Math.max(1, Math.min(cap, need + Math.max(2, Math.ceil(need / 4))));
+    }
     // ---- one frame: advance by fluid time T (substeps as SpectralFluid.advance), then synthesize vel ----
     // amps[b] in [0, ~1]; gain scales overall forcing. Encodes into `enc` if given (caller submits), else submits.
-    advance(T, amps, gain, enc) {
+    advance(T2, amps, gain, enc) {
       const dev = this.device, n = this.n, N2 = n * n, own = !enc;
       enc = enc || dev.createCommandEncoder();
       const f = new Float32Array(this.params), u = new Uint32Array(this.params);
       for (let b = 0; b < 8; b++) f[b] = b < this.bands.length ? (amps[b] || 0) * gain * this.bands[b].norm * N2 : 0;
-      f[8] = T;
+      f[8] = T2;
       u[9] = this.rng() * 4294967296 >>> 0;
       f[10] = this.nu;
       f[11] = this.mu;
@@ -5654,8 +5808,11 @@ fn amp(b: u32) -> f32 { if (b < 4u) { return P.amps0[b]; } return P.amps1[b - 4u
       f[14] = this.cfl;
       f[15] = this.phaseRate;
       u[16] = 6 * this.cap;
+      const nEnc = this.nEnc = T2 > 0 ? this.encodeCount(T2) : 0;
+      u[17] = nEnc;
       dev.queue.writeBuffer(this.buf.P, 0, this.params);
-      const pass3 = enc.beginComputePass();
+      const r = this.ts && nEnc > 0 && !this.ts.pend ? this.ts.ring.find((x) => !x.busy) : null;
+      const pass3 = enc.beginComputePass(r ? { timestampWrites: { querySet: this.ts.q, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 } } : void 0);
       pass3.setBindGroup(0, this.group);
       if (this.vort.length) {
         const v = new Float32Array(16);
@@ -5668,10 +5825,10 @@ fn amp(b: u32) -> f32 { if (b < 4u) { return P.amps0[b]; } return P.amps1[b - 4u
         pass3.dispatchWorkgroups(Math.ceil(N2 / 64));
         this.vort = [];
       }
-      if (T > 0) {
+      if (T2 > 0) {
         pass3.setPipeline(this.pipe.frame);
         pass3.dispatchWorkgroups(1);
-        for (let s = 0; s < MAXSUB; s++) {
+        for (let s = 0; s < nEnc; s++) {
           pass3.setPipeline(this.pipe.force);
           pass3.dispatchWorkgroups(1);
           pass3.setPipeline(this.pipe.rowsInv);
@@ -5689,7 +5846,16 @@ fn amp(b: u32) -> f32 { if (b < 4u) { return P.amps0[b]; } return P.amps1[b - 4u
       pass3.setPipeline(this.pipe.statsSyn);
       pass3.dispatchWorkgroups(1);
       pass3.end();
-      if (own) dev.queue.submit([enc.finish()]);
+      if (r) {
+        enc.resolveQuerySet(this.ts.q, 0, 2, this.ts.res, 0);
+        enc.copyBufferToBuffer(this.ts.res, 0, r.b, 0, 16);
+        r.busy = true;
+        this.ts.pend = Object.assign(r, { n: nEnc });
+      }
+      if (own) {
+        dev.queue.submit([enc.finish()]);
+        this.afterSubmit();
+      }
     }
     // ---- readback (tests, the readout) ----
     async read(name, bytes, offset = 0) {
@@ -5901,6 +6067,19 @@ fn amp(b: u32) -> f32 { if (b < 4u) { return P.amps0[b]; } return P.amps1[b - 4u
   } catch {
   }
   if (!["512", "1024", "2048"].includes(pref)) pref = "auto";
+  var smoothView = $("smoothView");
+  var smoothKey = "stp.smoothView.v1";
+  try {
+    smoothView.checked = localStorage.getItem(smoothKey) === "1";
+  } catch {
+  }
+  smoothView.addEventListener("change", () => {
+    if (wgx.st) wgx.st.smooth = smoothView.checked;
+    try {
+      localStorage.setItem(smoothKey, smoothView.checked ? "1" : "0");
+    } catch {
+    }
+  });
   var flowGrid = $("flowGrid");
   var flowKey = "stp.flowGrid.v1";
   var flowSizes = [64, 128, 256, 512];
@@ -5923,6 +6102,11 @@ fn amp(b: u32) -> f32 { if (b < 4u) { return P.amps0[b]; } return P.amps1[b - 4u
     Object.assign(wgx, { gf, link });
     setFluid(link);
     for (const b of Object.values(old.buf)) b.destroy();
+    if (old.ts) {
+      old.ts.q.destroy();
+      old.ts.res.destroy();
+      for (const r of old.ts.ring) if (!r.busy) r.b.destroy();
+    }
     for (const r of previous.ring) {
       if (!r.busy) {
         r.c.destroy();
@@ -5936,6 +6120,8 @@ fn amp(b: u32) -> f32 { if (b < 4u) { return P.amps0[b]; } return P.amps1[b - 4u
     }
   });
   function showGrid() {
+    smoothView.disabled = !wgx.on;
+    if (wgx.st) wgx.st.smooth = smoothView.checked;
     flowGrid.disabled = !wgx.on;
     flowGrid.value = String(wgx.on ? wgx.gf.n : NFL);
     grid.disabled = !wgx.on;
@@ -6170,10 +6356,10 @@ fn amp(b: u32) -> f32 { if (b < 4u) { return P.amps0[b]; } return P.amps1[b - 4u
     gl.disable(gl.BLEND);
     parts.fresh = false;
   }
-  function tracerStep(dt, T) {
+  function tracerStep(dt, T2) {
     const side = prm.trN;
     if (parts.kind !== "trk" || parts.n !== side || (wgActive() ? wgx.st.side !== side || parts.s.length : !parts.s.length)) partAlloc(side, "trk");
-    const H = T / (2 * Math.PI), umax = fluid3.umax || 3 * (fluid3.urms || 0);
+    const H = T2 / (2 * Math.PI), umax = fluid3.umax || 3 * (fluid3.urms || 0);
     const nsub = clamp(Math.ceil(Math.abs(H) * umax * fluid3.n), 1, 8);
     const pushK = prm.trPush && prm.waves && prm.wpush ? prm.wpush * dt * prm.wspeed * NW / Math.sqrt(WAVE2.e0 / 2) : 0;
     pass(P2.trk, { uH: H, uDt: dt, uSeed: randomFor("tracers") * 1e4, uNG: NGS, uPush: [pushK, 3 * prm.wpush * dt], uSub: nsub }, parts);
@@ -6369,7 +6555,7 @@ fn amp(b: u32) -> f32 { if (b < 4u) { return P.amps0[b]; } return P.amps1[b - 4u
       if (!navigator.gpu) throw new Error("this browser has no WebGPU");
       const ad = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
       if (!ad) throw new Error("no WebGPU adapter");
-      dev = await ad.requestDevice();
+      dev = await ad.requestDevice({ requiredFeatures: ad.features.has("timestamp-query") ? ["timestamp-query"] : [] });
       const fail = (reason) => {
         if (failed) return;
         failed = true;
@@ -6432,6 +6618,7 @@ fn amp(b: u32) -> f32 { if (b < 4u) { return P.amps0[b]; } return P.amps1[b - 4u
   wgx.ready = wgx.want ? initWebGPU() : Promise.resolve(showGrid());
 
   // src/state.ts
+  var hooks = { step: null, kicks: null };
   var trial = null;
   function setTrial(t) {
     trial = t;
@@ -6772,18 +6959,18 @@ fn amp(b: u32) -> f32 { if (b < 4u) { return P.amps0[b]; } return P.amps1[b - 4u
     const flowNow = prm.flowPulse ? lerp(drv("flow"), drv("flowHi"), sim.pulse) : drv("flow");
     sim.stirNow = stirNow;
     sim.flowNow = flowNow;
-    const T = dt * flowNow;
+    const T2 = dt * flowNow;
     jogSwirl(dt);
-    if (T > 0) fluid3.advance(T, amps, stirNow * guard.stir);
+    if (T2 > 0) fluid3.advance(T2, amps, stirNow * guard.stir);
     fluid3.synthesize();
-    if (wgActive() && fluid3.n !== NFL) return T;
+    if (wgActive() && fluid3.n !== NFL) return T2;
     for (let i = 0; i < NFL * NFL; i++) {
       velData[4 * i] = fluid3.u[i];
       velData[4 * i + 1] = fluid3.v[i];
       velData[4 * i + 2] = fluid3.w[i];
     }
     if (renderReady() && !wgActive()) uploadVel(velData);
-    return T;
+    return T2;
   }
   var claP = new Float64Array(1024);
   function claStep(dt, live, kick) {
@@ -6808,7 +6995,7 @@ fn amp(b: u32) -> f32 { if (b < 4u) { return P.amps0[b]; } return P.amps1[b - 4u
       return prm.gain[b] * (sim.bGate[b] < 1e-3 ? 0 : sim.bGate[b]);
     };
     plate2.update(spec, feat.hz || 21.5, dt, prm.cN, prm.cgam, prm.cfs, resonanceGain);
-    const T = prm.cstir > 0 ? flowStep(dt, live, kick, raw) : 0;
+    const T2 = prm.cstir > 0 ? flowStep(dt, live, kick, raw) : 0;
     if (!renderReady()) return;
     claField();
     if (parts.kind !== "sand" || parts.n !== prm.cgr) partAlloc(prm.cgr, "sand");
@@ -6821,7 +7008,7 @@ fn amp(b: u32) -> f32 { if (b < 4u) { return P.amps0[b]; } return P.amps1[b - 4u
     const nsub = clamp(Math.ceil(2 * kap * (plate2.A2max + CLA.eps) * dt / 4e-3 ** 2), 1, 32);
     sim.claSub = nsub;
     sim.claLvl = lvl;
-    pass(P2.sand, { uDt: dt, uKap: kap, uChi: chi, uEps: CLA.eps, uSeed: randomFor("sand") * 1e4, uStir: prm.cstir * T / Math.PI, uSub: nsub }, parts);
+    pass(P2.sand, { uDt: dt, uKap: kap, uChi: chi, uEps: CLA.eps, uSeed: randomFor("sand") * 1e4, uStir: prm.cstir * T2 / Math.PI, uSub: nsub }, parts);
     sim.hue = 0.52 + 0.35 * feat.brightSlow + 0.08 * feat.loudSlow;
     trailFade(dt, prm.ctrail);
     partDraw({ zoom: prm.czoom, a: prm.csb, line: false, pt: 1 });
@@ -6866,6 +7053,7 @@ fn amp(b: u32) -> f32 { if (b < 4u) { return P.amps0[b]; } return P.amps1[b - 4u
   }
   function step2(dt) {
     if (sim.hold) return;
+    if (!trial) hooks.step?.(dt);
     const live = audio2.playing || offline.on || !!trial?.rendering;
     feat.update(dt, live);
     if (trial) trial.tick(trial.time);
@@ -6902,7 +7090,7 @@ fn amp(b: u32) -> f32 { if (b < 4u) { return P.amps0[b]; } return P.amps1[b - 4u
       sim.quiet = 0;
     }
     kickPulse(kick, dt);
-    const T = flowStep(dt, live, kick);
+    const T2 = flowStep(dt, live, kick);
     if (prm.guard && prm.kin === "gs") guardStep(dt);
     else {
       guard.stir = 1;
@@ -6911,7 +7099,7 @@ fn amp(b: u32) -> f32 { if (b < 4u) { return P.amps0[b]; } return P.amps1[b - 4u
     }
     if (!renderReady()) return;
     const scale = chemSide() / NGS;
-    const disp = T * chemSide() / (2 * Math.PI);
+    const disp = T2 * chemSide() / (2 * Math.PI);
     const wavesOn = prm.waves || !!trial?.propagate;
     const pushK = wavesOn && prm.wpush ? prm.wpush * dt * prm.wspeed * NW / Math.sqrt(WAVE2.e0 / 2) : 0;
     const hold = prm.img && imgS.has ? prm.imgH : 0;
@@ -6928,7 +7116,7 @@ fn amp(b: u32) -> f32 { if (b < 4u) { return P.amps0[b]; } return P.amps1[b - 4u
     }
     if (prm.img && imgS.has && prm.imgR > 0) imgSeed(1 - Math.exp(-prm.imgR * dt), false);
     waveStep(dt, live, wavesOn, prm.alphaMax, prm.wspeed, K);
-    if (disp > 0 && wavesOn) pass(P2.adv, { uDisp: T * NW / (2 * Math.PI), uPush: [0, 0], uHold: 0 }, wave3);
+    if (disp > 0 && wavesOn) pass(P2.adv, { uDisp: T2 * NW / (2 * Math.PI), uPush: [0, 0], uHold: 0 }, wave3);
     const normalRate = prm.pulse ? lerp(drv("rLo"), drv("rHi"), sim.pulse) : drv("rLo");
     const rNow = crossing3 ? lerp(normalRate, crossing3.rate, crossing3.weight) : normalRate;
     const wBeta = wavesOn ? prm.beta : 0;
@@ -6966,7 +7154,7 @@ fn amp(b: u32) -> f32 { if (b < 4u) { return P.amps0[b]; } return P.amps1[b - 4u
     }
     const hue = sim.hue = 0.52 + 0.35 * feat.brightSlow + 0.08 * feat.loudSlow;
     const trk = prm.trk || prm.view === 3;
-    if (trk) tracerStep(dt, T);
+    if (trk) tracerStep(dt, T2);
     pass(K.draw, {
       uRes: [canvas.width, canvas.height],
       uZoom: prm.zoom,
@@ -7311,8 +7499,10 @@ fn amp(b: u32) -> f32 { if (b < 4u) { return P.amps0[b]; } return P.amps1[b - 4u
       waveform.sync();
       $("reseed").addEventListener("click", reseedAll);
       $("hide").addEventListener("click", () => toggleUI());
-      $("fullBtn").addEventListener("click", toggleFull);
-      addEventListener("fullscreenchange", () => $("fullBtn").textContent = document.fullscreenElement ? "Exit full screen" : "Full screen");
+      $("fullBtn").addEventListener("click", () => toggleFull());
+      addEventListener("fullscreenchange", () => syncFull(!!document.fullscreenElement));
+      if (isDesktop) addEventListener("resize", () => fullscreen().then(syncFull, () => {
+      }));
       $("seek").addEventListener("input", (e) => {
         if (!audio2.buffer) return;
         const t = +e.target.value * audio2.duration;
@@ -7341,6 +7531,7 @@ fn amp(b: u32) -> f32 { if (b < 4u) { return P.amps0[b]; } return P.amps1[b - 4u
         } else if (e.key === "h" || e.key === "H") toggleUI();
         else if ((e.key === "f" || e.key === "F") && !e.ctrlKey && !e.metaKey && !e.altKey) toggleFull();
         else if (e.key === "r" || e.key === "R") reseedAll();
+        else if (e.key === "Escape" && isDesktop && isFull) toggleFull(false);
       });
       addEventListener("dragover", (e) => {
         e.preventDefault();
@@ -7425,6 +7616,9 @@ fn amp(b: u32) -> f32 { if (b < 4u) { return P.amps0[b]; } return P.amps1[b - 4u
       $("rF").textContent = sim.F.toFixed(M.fmt);
       $("rk").textContent = sim.k.toFixed(M.fmt);
       $("rd").textContent = M.dist.f(sim.F, sim.k);
+      const sp = fluid3.speed ?? 1, fs = $("flowStatus");
+      fs.hidden = sp >= 0.97;
+      if (!fs.hidden) fs.textContent = `Flow running at ${(100 * sp).toFixed(0)}% speed: grid too fine for this GPU's frame budget`;
       $("ru").textContent = fluid3.urms.toFixed(2);
       $("rw").textContent = (fluid3.wrms || 0).toFixed(2);
       $("rs").textContent = (100 * sim.cover).toFixed(0) + "%";
@@ -7454,8 +7648,16 @@ fn amp(b: u32) -> f32 { if (b < 4u) { return P.amps0[b]; } return P.amps1[b - 4u
   function toggleUI(force) {
     document.body.classList.toggle("bare", force);
   }
-  function toggleFull() {
-    if (document.fullscreenElement) document.exitFullscreen?.();
+  var isFull = false;
+  function syncFull(on) {
+    isFull = on;
+    $("fullBtn").textContent = on ? "Exit full screen" : "Full screen";
+  }
+  function toggleFull(on = !isFull) {
+    if (isDesktop) fullscreen(on).then(syncFull, () => {
+    });
+    else if (!on) document.exitFullscreen?.().catch(() => {
+    });
     else document.documentElement.requestFullscreen?.().catch(() => {
     });
   }
@@ -8170,7 +8372,8 @@ fn amp(b: u32) -> f32 { if (b < 4u) { return P.amps0[b]; } return P.amps1[b - 4u
       uWaveVis: 1,
       uE0: WAVE2.e0,
       uCm: sim.cm.a,
-      uCmN: sim.cm.n
+      uCmN: sim.cm.n,
+      smooth: false
     };
     const cm = Float32Array.from({ length: 48 }, (_, i) => [0.1, 0.4, 0.9, 0.95, 0.85, 0.2][i % 3 + 3 * ((i / 3 | 0) % 2)] * (0.4 + 0.6 * (i / 48)));
     const draws = [...Array(9).keys()].map((m) => ["material " + m, { ...base, uMaterial: m }]).concat([1, 2, 3].map((v) => ["view " + v, { ...base, uView: v }]), [["colormap", { ...base, uCm: cm, uCmN: 16 }], ["palette", { ...base, uCmN: 0 }]]);
@@ -8374,16 +8577,16 @@ fn amp(b: u32) -> f32 { if (b < 4u) { return P.amps0[b]; } return P.amps1[b - 4u
 
   // src/midiui.ts
   var midi = (() => {
-    const LS = "stp.midi.v1", LSP = "stp.presets.v1";
+    const LS2 = "stp.midi.v1", LSP = "stp.presets.v1";
     let map = null;
     try {
-      map = MidiMap.fromJSON(JSON.parse(localStorage.getItem(LS)));
+      map = MidiMap.fromJSON(JSON.parse(localStorage.getItem(LS2)));
     } catch (e) {
     }
     if (!map) map = new MidiMap();
     const save = () => {
       try {
-        localStorage.setItem(LS, JSON.stringify(map));
+        localStorage.setItem(LS2, JSON.stringify(map));
       } catch (e) {
       }
     };
@@ -8778,8 +8981,8 @@ fn amp(b: u32) -> f32 { if (b < 4u) { return P.amps0[b]; } return P.amps1[b - 4u
         if (r === "mode") on = vis;
         else if (/^t[1-5]$/.test(r)) {
           if (!vis) continue;
-          const T = L === "B2" ? PERF.TOG_B2[+r[1] - 1] : PERF.TOG[+r[1] - 1][md];
-          const e = T && $(T);
+          const T2 = L === "B2" ? PERF.TOG_B2[+r[1] - 1] : PERF.TOG[+r[1] - 1][md];
+          const e = T2 && $(T2);
           on = !!(e && e.type === "checkbox" && e.checked);
         } else if (/^p[1-8]$/.test(r)) {
           if (!vis) continue;
@@ -9043,11 +9246,7 @@ fn amp(b: u32) -> f32 { if (b < 4u) { return P.amps0[b]; } return P.amps1[b - 4u
         renderList();
       });
       $("midiExport").addEventListener("click", () => {
-        const a = document.createElement("a");
-        a.href = URL.createObjectURL(new Blob([JSON.stringify({ ...map.toJSON(), presets }, null, 1)], { type: "application/json" }));
-        a.download = "musical-pdes-midi.json";
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(a.href), 1e3);
+        saveBlob(new Blob([JSON.stringify({ ...map.toJSON(), presets }, null, 1)], { type: "application/json" }), "musical-pdes-midi.json");
       });
       $("midiImport").addEventListener("click", () => $("midiFile").click());
       $("midiFile").addEventListener("change", async (e) => {
@@ -9111,12 +9310,13 @@ fn amp(b: u32) -> f32 { if (b < 4u) { return P.amps0[b]; } return P.amps1[b - 4u
         }
       });
       try {
-        localStorage.removeItem(LS + ".on");
+        localStorage.removeItem(LS2 + ".on");
       } catch (e) {
       }
     }
     init();
     return {
+      params: P_NUM,
       get map() {
         return map;
       },
@@ -9161,16 +9361,16 @@ fn amp(b: u32) -> f32 { if (b < 4u) { return P.amps0[b]; } return P.amps1[b - 4u
 
   // src/vj.ts
   var vj = (() => {
-    const LS = "stp.vj.v1", root = $("vj"), body = $("vjBody"), top = $("vjTop"), toast = $("vjToast");
+    const LS2 = "stp.vj.v1", root = $("vj"), body = $("vjBody"), top = $("vjTop"), toast = $("vjToast");
     const popB = $("vjPop"), padsB = $("vjPads");
     const st = { on: false, pads: true };
     try {
-      Object.assign(st, JSON.parse(localStorage.getItem(LS)));
+      Object.assign(st, JSON.parse(localStorage.getItem(LS2)));
     } catch (e) {
     }
     const save = () => {
       try {
-        localStorage.setItem(LS, JSON.stringify(st));
+        localStorage.setItem(LS2, JSON.stringify(st));
       } catch (e) {
       }
     };
@@ -9455,16 +9655,16 @@ fn amp(b: u32) -> f32 { if (b < 4u) { return P.amps0[b]; } return P.amps1[b - 4u
 
   // src/rec.ts
   var rec = (() => {
-    const LS = "stp.rec.v1", ASPECT = { win: 0, "16:9": 16 / 9, "9:16": 9 / 16, "1:1": 1 };
+    const LS2 = "stp.rec.v1", ASPECT = { win: 0, "16:9": 16 / 9, "9:16": 9 / 16, "1:1": 1 };
     const st = { frame: "win", restart: true };
     try {
-      Object.assign(st, JSON.parse(localStorage.getItem(LS)));
+      Object.assign(st, JSON.parse(localStorage.getItem(LS2)));
     } catch (e) {
     }
     if (!(st.frame in ASPECT)) st.frame = "win";
     const save = () => {
       try {
-        localStorage.setItem(LS, JSON.stringify(st));
+        localStorage.setItem(LS2, JSON.stringify(st));
       } catch (e) {
       }
     };
@@ -9593,14 +9793,11 @@ fn amp(b: u32) -> f32 { if (b < 4u) { return P.amps0[b]; } return P.amps1[b - 4u
       if (!blob.size) return say("The recording is empty.");
       const base = (audio2.buffer ? audio2.name.replace(/\.[^.]+$/, "") : "Musical PDEs").replace(/[\\/:*?"<>|]+/g, "_").trim() || "Musical PDEs";
       const file = base === "Musical PDEs" ? base + "." + ext : `${base} – Musical PDEs.${ext}`;
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = file;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(a.href), 6e4);
-      say(`Saved “${file}” (${fmtT(secs)}, ${(blob.size / 1048576).toFixed(1)} MB).`);
+      const info = `(${fmtT(secs)}, ${(blob.size / 1048576).toFixed(1)} MB)`;
+      saveBlob(blob, file).then(
+        (path) => say(path === null ? `Recording not saved ${info}.` : `Saved “${path || file}” ${info}.`),
+        (e) => say("Could not save the recording: " + (e?.message || e))
+      );
     }
     function cleanup() {
       clearInterval(timer);
@@ -10093,6 +10290,757 @@ void main(){
       return lastLog;
     } };
   })();
+
+  // src/studio.ts
+  var LAT = 0.028;
+  var LS = "stp.studio.v1";
+  var COLORS = ["#7fe0ff", "#ff8f6b", "#b59cff", "#8fe39a", "#ffd678", "#ff7fb8"];
+  var ROW = { ruler: 54, kicks: 54, lane: 66 };
+  var strength = (rk) => Math.min(3, 1 + (rk - KICK.rise) / 6);
+  var SCAN_WORKER = `const KICK = ${JSON.stringify(KICK)};
+const kickBiquad = ${kickBiquad.toString()};
+const KickDetector = ${KickDetector.toString()};
+let det, pk, bin, n;
+onmessage = (e) => {
+  const d = e.data;
+  if (d.sr) { det = new KickDetector(d.sr); bin = d.bin; n = d.n; pk = new Float32Array(Math.ceil(n / bin)); return; }
+  if (d.end) { postMessage({ kicks: det.out, peaks: pk }, [pk.buffer]); return; }
+  const m = d.m; det.push(m);
+  for (let i = 0; i < m.length; i++) { const j = ((d.pos + i) / bin) | 0, a = Math.abs(m[i]); if (a > pk[j]) pk[j] = a; }
+  postMessage({ done: (d.pos + m.length) / n });
+};`;
+  var studio = (() => {
+    let song = null, key = "";
+    let data = { lanes: [], kicks: null, useKicks: true };
+    let found = null, scan = null;
+    let peaks = null, binHz = 200;
+    let view = { t0: 0, t1: 1 }, open2 = false, follow = true;
+    let prevT = null;
+    const kicks = () => data.kicks || found;
+    const say = (s) => {
+      const m = $("stMsg");
+      if (m) m.textContent = s;
+    };
+    const all = () => {
+      try {
+        return JSON.parse(localStorage.getItem(LS)) || {};
+      } catch {
+        return {};
+      }
+    };
+    function save() {
+      if (!key) return;
+      const a = all();
+      if (data.lanes.length || data.kicks || !data.useKicks)
+        a[key] = { lanes: data.lanes.map(({ id, on, pts }) => ({ id, on, pts })), kicks: data.kicks, useKicks: data.useKicks };
+      else delete a[key];
+      try {
+        localStorage.setItem(LS, JSON.stringify(a));
+      } catch {
+        say("Could not save: browser storage is full.");
+      }
+    }
+    function adopt(d) {
+      data = {
+        lanes: (d?.lanes || []).filter((l) => $(l.id)).map((l) => ({ id: l.id, on: l.on !== false, pts: l.pts || [], held: false, w: null })),
+        kicks: d?.kicks || null,
+        useKicks: d?.useKicks !== false
+      };
+    }
+    function check() {
+      if (audio2.buffer === song) return;
+      song = audio2.buffer;
+      key = song ? `${audio2.name}|${song.duration.toFixed(2)}` : "";
+      adopt(all()[key]);
+      found = null;
+      peaks = null;
+      prevT = null;
+      view = { t0: 0, t1: song ? song.duration : 1 };
+      if (song) analyse(song);
+      build();
+    }
+    function analyse(buf) {
+      const sr = buf.sampleRate, n = buf.length, ch = Array.from({ length: buf.numberOfChannels }, (_, c) => buf.getChannelData(c));
+      const bin = Math.round(sr / binHz), my = scan = { done: 0 }, chunk = sr * 10;
+      const finish = (ks, pk) => {
+        if (scan !== my || song !== buf) return;
+        found = ks.map((k) => [Math.max(0, k.t - LAT), k.rk]);
+        peaks = pk;
+        scan = null;
+        prevT = null;
+        if (open2) {
+          build();
+          draw();
+        }
+      };
+      const mix = (a, b) => {
+        const m = new Float32Array(b - a);
+        for (const d of ch) for (let i = a; i < b; i++) m[i - a] += d[i] / ch.length;
+        return m;
+      };
+      let w = null;
+      try {
+        w = new Worker(URL.createObjectURL(new Blob([SCAN_WORKER], { type: "application/javascript" })));
+      } catch (e) {
+        w = null;
+      }
+      if (w) {
+        w.onmessage = (e) => {
+          if (e.data.done !== void 0) {
+            my.done = e.data.done;
+            return;
+          }
+          finish(e.data.kicks, e.data.peaks);
+          w.terminate();
+        };
+        w.onerror = () => {
+          w.terminate();
+          if (scan === my) slices();
+        };
+        w.postMessage({ sr, n, bin });
+        let pos = 0;
+        const feed = () => {
+          if (scan !== my || song !== buf) {
+            w.terminate();
+            return;
+          }
+          for (let k = 0; k < 3 && pos < n; k++) {
+            const b = Math.min(n, pos + chunk), m = mix(pos, b);
+            w.postMessage({ pos, m }, [m.buffer]);
+            pos = b;
+          }
+          if (pos < n) setTimeout(feed, 0);
+          else w.postMessage({ end: true });
+        };
+        feed();
+        return;
+      }
+      slices();
+      function slices() {
+        const det = new KickDetector(sr), pk = new Float32Array(Math.ceil(n / bin)), slice = Math.round(sr / 4);
+        let pos = 0;
+        const work = () => {
+          if (scan !== my || song !== buf) return;
+          const t0 = performance.now();
+          while (pos < n && performance.now() - t0 < 4) {
+            const b = Math.min(n, pos + slice), m = mix(pos, b);
+            det.push(m);
+            for (let i = pos; i < b; i++) {
+              const j = i / bin | 0, a = Math.abs(m[i - pos]);
+              if (a > pk[j]) pk[j] = a;
+            }
+            pos = b;
+          }
+          my.done = pos / n;
+          if (pos < n) setTimeout(work, 0);
+          else finish(det.out, pk);
+        };
+        work();
+      }
+    }
+    hooks.kicks = () => {
+      check();
+      const ks = kicks();
+      if (!data.useKicks || !ks || !song) {
+        prevT = null;
+        return null;
+      }
+      const t = audio2.time, D = song.duration, out = [];
+      if (prevT !== null) {
+        const due = (a, b) => {
+          for (const [on, rk] of ks) {
+            const f = on + LAT;
+            if (f > a && f <= b) out.push({ t: f, rk });
+          }
+        };
+        if (t >= prevT && t - prevT < 0.25) due(prevT, t);
+        else if (audio2.loop && t < prevT && t + D - prevT < 0.25) {
+          due(prevT, D);
+          due(-1, t);
+        }
+      }
+      prevT = t;
+      return out;
+    };
+    const shape = (u, c) => {
+      const k = c * 6;
+      return Math.abs(k) < 1e-3 ? u : (Math.exp(k * u) - 1) / (Math.exp(k) - 1);
+    };
+    function valueAt(pts, t) {
+      if (!pts.length) return null;
+      if (t <= pts[0].t) return pts[0].v;
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i], b = pts[i + 1];
+        if (t <= b.t) return a.v + (b.v - a.v) * shape((t - a.t) / Math.max(1e-9, b.t - a.t), a.c || 0);
+      }
+      return pts[pts.length - 1].v;
+    }
+    hooks.step = () => {
+      check();
+      if (!song) return;
+      const t = audio2.time;
+      for (const l of data.lanes) {
+        if (!l.on || !l.pts.length) {
+          l.w = null;
+          continue;
+        }
+        const e = $(l.id);
+        if (!e) continue;
+        if (l.held) continue;
+        if (l.w !== null && Math.abs(+e.value - l.w) > 1e-9) {
+          l.held = true;
+          if (open2) build();
+          continue;
+        }
+        const v = valueAt(l.pts, t), before = +e.value;
+        e.value = v;
+        l.w = +e.value;
+        if (l.w !== before) e.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    };
+    function params() {
+      return midi.params.filter((id) => $(id)?.type === "range").map((id) => {
+        const e = $(id), lab = document.querySelector(`label[for="${id}"]`)?.textContent || e.closest(".row")?.querySelector("label")?.textContent || id;
+        const sec = e.closest(".sec")?.querySelector(".sec-t span")?.textContent || "Other";
+        return { id, label: lab.trim(), sec: sec.trim() };
+      });
+    }
+    const nameOf = (id) => {
+      const p = params().find((x) => x.id === id);
+      return p ? p.label : id;
+    };
+    const box = $("studio"), rows = $("stRows");
+    const capture = (el, ev) => {
+      try {
+        el.setPointerCapture(ev.pointerId);
+      } catch (e) {
+      }
+    };
+    const px = (ev) => ev.clientX - ev.currentTarget.getBoundingClientRect().left, py = (ev) => ev.clientY - ev.currentTarget.getBoundingClientRect().top;
+    const X = (t, w) => (t - view.t0) / (view.t1 - view.t0) * w;
+    const T2 = (x, w) => view.t0 + x / w * (view.t1 - view.t0);
+    function laneRow(l, i) {
+      const e = $(l.id), col = COLORS[i % COLORS.length];
+      const r = document.createElement("div");
+      r.className = "st-row";
+      r.dataset.lane = String(i);
+      r.innerHTML = `<div class="st-head"><label class="st-on"><input type="checkbox" ${l.on ? "checked" : ""}><span class="st-sw" style="background:${col}"></span></label>
+      <div class="st-name"><b></b><span class="st-val"></span>
+      <button class="st-back" ${l.held ? "" : "hidden"} title="This slider was moved by hand. Follow the lane again.">Back to lane</button></div>
+      <button class="st-x" aria-label="Remove lane" title="Remove lane">×</button></div><canvas height="${ROW.lane}"></canvas>`;
+      r.querySelector("b").textContent = nameOf(l.id);
+      r.querySelector(".st-val").dataset.id = l.id;
+      r.querySelector("input").addEventListener("change", (ev) => {
+        l.on = ev.target.checked;
+        l.w = null;
+        l.held = false;
+        save();
+        build();
+      });
+      r.querySelector(".st-back").addEventListener("click", () => {
+        l.held = false;
+        l.w = null;
+        build();
+      });
+      r.querySelector(".st-x").addEventListener("click", () => {
+        data.lanes.splice(i, 1);
+        save();
+        build();
+      });
+      const cv = r.querySelector("canvas");
+      laneInput(cv, l, e, col);
+      return r;
+    }
+    function build() {
+      if (!box) return;
+      $("stSong").textContent = song ? audio2.name : "No song loaded";
+      say("");
+      const ks = kicks();
+      $("stKickInfo").textContent = !song ? "" : scan ? `Finding kicks… ${Math.round(100 * scan.done)}%` : `${ks ? ks.length : 0} kicks${data.kicks ? " (edited)" : ""}`;
+      $("stUseKicks").checked = data.useKicks;
+      $("stKickReset").hidden = !data.kicks;
+      const held = data.lanes.filter((l) => l.held).length;
+      $("stBackAll").hidden = !held;
+      $("stBackAll").textContent = held > 1 ? `Back to lanes (${held})` : "Back to lanes";
+      const used = new Set(data.lanes.map((l) => l.id)), groups = /* @__PURE__ */ new Map();
+      for (const p of params()) if (!used.has(p.id)) {
+        if (!groups.has(p.sec)) groups.set(p.sec, []);
+        groups.get(p.sec).push(p);
+      }
+      const sel = $("stAdd");
+      sel.innerHTML = '<option value="">+ Lane…</option>';
+      for (const [sec, ps] of groups) {
+        const g = document.createElement("optgroup");
+        g.label = sec;
+        for (const p of ps) {
+          const o = document.createElement("option");
+          o.value = p.id;
+          o.textContent = p.label;
+          g.appendChild(o);
+        }
+        sel.appendChild(g);
+      }
+      sel.disabled = !song;
+      rows.querySelectorAll(".st-row[data-lane]").forEach((r) => r.remove());
+      data.lanes.forEach((l, i) => rows.appendChild(laneRow(l, i)));
+      $("stEmpty").hidden = !!data.lanes.length || !song;
+      draw();
+    }
+    function fit(cv) {
+      const d = Math.min(2, devicePixelRatio || 1), w = cv.clientWidth, h = +cv.getAttribute("height");
+      if (cv.width !== Math.round(w * d) || cv.height !== Math.round(h * d)) {
+        cv.width = Math.round(w * d);
+        cv.height = Math.round(h * d);
+      }
+      const g = cv.getContext("2d");
+      g.setTransform(d, 0, 0, d, 0, 0);
+      g.clearRect(0, 0, w, h);
+      return { g, w, h };
+    }
+    function ticks(g, w, h, label) {
+      const span = view.t1 - view.t0, steps = [0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300];
+      const st = steps.find((s) => s * w / span >= 70) || 600;
+      g.strokeStyle = "rgba(255,255,255,.07)";
+      g.fillStyle = "rgba(255,255,255,.45)";
+      g.font = "10px system-ui,sans-serif";
+      g.lineWidth = 1;
+      for (let t = Math.ceil(view.t0 / st) * st; t <= view.t1; t += st) {
+        const x = Math.round(X(t, w)) + 0.5;
+        g.beginPath();
+        g.moveTo(x, label ? 12 : 0);
+        g.lineTo(x, h);
+        g.stroke();
+        if (label) g.fillText(st < 1 ? t.toFixed(st < 0.1 ? 2 : 1) + " s" : fmtT(t), x + 3, 10);
+      }
+    }
+    function playhead(g, w, h) {
+      const x = X(audio2.time, w);
+      if (x >= 0 && x <= w) {
+        g.fillStyle = "#fff";
+        g.fillRect(Math.round(x) - 1, 0, 2, h);
+      }
+    }
+    let wcache = null, wkey = "";
+    function drawRuler() {
+      const cv = $("stRuler"), { g, w, h } = fit(cv), k = [view.t0, view.t1, cv.width, cv.height, !!peaks, song && audio2.name].join();
+      if (k !== wkey) {
+        wkey = k;
+        wcache = wcache || document.createElement("canvas");
+        wcache.width = cv.width;
+        wcache.height = cv.height;
+        const c = wcache.getContext("2d");
+        c.setTransform(cv.width / w, 0, 0, cv.width / w, 0, 0);
+        c.clearRect(0, 0, w, h);
+        paintRuler(c, w, h);
+      }
+      g.save();
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.drawImage(wcache, 0, 0);
+      g.restore();
+      if (song) playhead(g, w, h);
+    }
+    function paintRuler(g, w, h) {
+      ticks(g, w, h, true);
+      if (!song) return;
+      const mid = 12 + (h - 12) / 2, amp = (h - 14) / 2, n = song.length, sr = song.sampleRate;
+      g.fillStyle = "rgba(170,190,215,.55)";
+      const spp = (view.t1 - view.t0) * sr / w;
+      if (spp >= 600 && !peaks) return;
+      if (spp < 600) {
+        const chs = Array.from({ length: song.numberOfChannels }, (_, c) => song.getChannelData(c));
+        for (let x = 0; x < w; x++) {
+          const a = Math.max(0, Math.floor(T2(x, w) * sr)), b = Math.min(n, Math.ceil(T2(x + 1, w) * sr)), st = Math.max(1, Math.floor((b - a) / 300));
+          let m = 0;
+          for (let i = a; i < b; i += st) {
+            let s = 0;
+            for (const d of chs) s += d[i];
+            m = Math.max(m, Math.abs(s / chs.length));
+          }
+          if (m) g.fillRect(x, mid - m * amp, 1, Math.max(1, 2 * m * amp));
+        }
+      } else {
+        let top = 0;
+        for (let i = 0; i < peaks.length; i++) if (peaks[i] > top) top = peaks[i];
+        const sc = 1 / Math.max(1e-4, top);
+        for (let x = 0; x < w; x++) {
+          const a = Math.max(0, Math.floor(T2(x, w) * binHz)), b = Math.min(peaks.length, Math.ceil(T2(x + 1, w) * binHz));
+          let m = 0;
+          for (let i = a; i < b; i++) if (peaks[i] > m) m = peaks[i];
+          m *= sc;
+          if (m) g.fillRect(x, mid - m * amp, 1, Math.max(1, 2 * m * amp));
+        }
+      }
+    }
+    function drawKicks() {
+      const { g, w, h } = fit($("stKicks"));
+      ticks(g, w, h, false);
+      const ks = kicks();
+      if (scan) {
+        g.fillStyle = "rgba(255,214,120,.25)";
+        g.fillRect(0, h - 3, w * scan.done, 3);
+      }
+      if (ks) {
+        g.fillStyle = data.useKicks ? "#ffd678" : "rgba(255,214,120,.4)";
+        for (const [on, rk] of ks) {
+          const x = X(on, w);
+          if (x < -3 || x > w + 3) continue;
+          const bh = (h - 8) * strength(rk) / 3;
+          g.fillRect(Math.round(x) - 1, h - 4 - bh, kDrag && kDrag.k[0] === on ? 4 : 2, bh);
+        }
+      }
+      playhead(g, w, h);
+    }
+    function drawLane(r) {
+      const l = data.lanes[+r.dataset.lane], e = $(l.id), cv = r.querySelector("canvas");
+      if (!e) return;
+      const { g, w, h } = fit(cv), lo = +e.min, hi = +e.max, P3 = 6, col = COLORS[+r.dataset.lane % COLORS.length];
+      const Y = (v) => P3 + (1 - (v - lo) / (hi - lo || 1)) * (h - 2 * P3);
+      ticks(g, w, h, false);
+      g.globalAlpha = l.on && !l.held ? 1 : 0.4;
+      if (l.pts.length) {
+        g.beginPath();
+        for (let x = 0; x <= w; x += 2) {
+          const y = Y(valueAt(l.pts, T2(x, w)));
+          x ? g.lineTo(x, y) : g.moveTo(x, y);
+        }
+        g.strokeStyle = col;
+        g.lineWidth = 2;
+        g.stroke();
+        g.lineTo(w, h);
+        g.lineTo(0, h);
+        g.closePath();
+        g.globalAlpha *= 0.15;
+        g.fillStyle = col;
+        g.fill();
+        g.globalAlpha = l.on && !l.held ? 1 : 0.4;
+        for (const p of l.pts) {
+          const x = X(p.t, w);
+          if (x < -6 || x > w + 6) continue;
+          g.beginPath();
+          g.arc(x, Y(p.v), lDrag && lDrag.p === p ? 6 : 4.5, 0, 7);
+          g.fillStyle = "#10141c";
+          g.fill();
+          g.lineWidth = 2;
+          g.strokeStyle = col;
+          g.stroke();
+        }
+      } else {
+        g.fillStyle = "rgba(255,255,255,.45)";
+        g.font = "11px system-ui,sans-serif";
+        g.fillText("Click to add points", 8, h / 2 + 4);
+      }
+      g.globalAlpha = 1;
+      playhead(g, w, h);
+      const out = r.querySelector(".st-val");
+      out.textContent = (+e.value).toFixed(Math.max(0, Math.min(4, -Math.floor(Math.log10(+e.step || 1)))));
+    }
+    function draw() {
+      if (!open2) return;
+      drawRuler();
+      drawKicks();
+      rows.querySelectorAll(".st-row[data-lane]").forEach(drawLane);
+    }
+    function frame() {
+      if (!open2) return;
+      check();
+      if (song && audio2.playing && follow && !lDrag && !kDrag) {
+        const t = audio2.time, s = view.t1 - view.t0;
+        if (t > view.t1 - 0.02 * s || t < view.t0) {
+          view.t0 = clamp(t - 0.05 * s, 0, Math.max(0, song.duration - s));
+          view.t1 = view.t0 + s;
+        }
+      }
+      if (scan && $("stKickInfo")) $("stKickInfo").textContent = `Finding kicks… ${Math.round(100 * scan.done)}%`;
+      draw();
+      requestAnimationFrame(frame);
+    }
+    function wheel(ev) {
+      if (!song) return;
+      ev.preventDefault();
+      const w = ev.currentTarget.clientWidth, x = px(ev), D = song.duration, s = view.t1 - view.t0;
+      const pan = ev.shiftKey ? ev.deltaY : ev.deltaX;
+      if (Math.abs(pan) > Math.abs(ev.shiftKey ? 0 : ev.deltaY)) {
+        const d = pan / w * s;
+        view.t0 = clamp(view.t0 + d, 0, D - s);
+        view.t1 = view.t0 + s;
+      } else {
+        const tc = T2(x, w), f = Math.exp(ev.deltaY * 15e-4), ns = clamp(s * f, 0.5, D);
+        view.t0 = clamp(tc - (tc - view.t0) * ns / s, 0, D - ns);
+        view.t1 = view.t0 + ns;
+      }
+      follow = false;
+      draw();
+    }
+    function zoom(f) {
+      if (!song) return;
+      const D = song.duration, s = view.t1 - view.t0, ns = clamp(s * f, 0.5, D), c = audio2.time;
+      view.t0 = clamp(c - ns / 2, 0, D - ns);
+      view.t1 = view.t0 + ns;
+      follow = true;
+      draw();
+    }
+    function seek(t) {
+      if (!song) return;
+      t = clamp(t, 0, song.duration);
+      prevT = null;
+      if (audio2.playing) audio2.play(t);
+      else audio2.offset = t;
+      waveform.progress(t / song.duration);
+      follow = true;
+      draw();
+    }
+    let kDrag = null;
+    function editKicks() {
+      if (!data.kicks) data.kicks = (found || []).map((k) => k.slice());
+      return data.kicks;
+    }
+    function kickAt(cv, x) {
+      const ks = kicks();
+      if (!ks) return null;
+      let best = null, bd = 6;
+      for (const k of ks) {
+        const d = Math.abs(X(k[0], cv.clientWidth) - x);
+        if (d < bd) {
+          bd = d;
+          best = k;
+        }
+      }
+      return best;
+    }
+    const rkFor = (y, h) => KICK.rise + 6 * (clamp((h - 4 - y) / (h - 8) * 3, 1, 3) - 1);
+    function kickInput(cv) {
+      cv.addEventListener("pointerdown", (ev) => {
+        if (!song || scan || ev.button !== 0) return;
+        capture(cv, ev);
+        const w = cv.clientWidth, h = +cv.getAttribute("height"), ks = editKicks();
+        let k = kickAt(cv, px(ev));
+        if (k) k = ks.find((q) => q[0] === k[0] && q[1] === k[1]) || k;
+        else {
+          const rks = ks.map((q) => q[1]).sort((a, b) => a - b), med = rks.length ? rks[rks.length >> 1] : KICK.rise + 6;
+          k = [clamp(T2(px(ev), w), 0, song.duration), med];
+          ks.push(k);
+          ks.sort((a, b) => a[0] - b[0]);
+        }
+        kDrag = { k, x0: px(ev), y0: py(ev), t0: k[0], moved: false, h };
+        draw();
+      });
+      cv.addEventListener("pointermove", (ev) => {
+        if (!kDrag) return;
+        const w = cv.clientWidth, dx = px(ev) - kDrag.x0, dy = py(ev) - kDrag.y0;
+        if (!kDrag.moved && Math.hypot(dx, dy) < 3) return;
+        kDrag.moved = true;
+        kDrag.k[0] = clamp(kDrag.t0 + dx / w * (view.t1 - view.t0), 0, song.duration);
+        if (Math.abs(dy) > 4) kDrag.k[1] = rkFor(py(ev), kDrag.h);
+        draw();
+      });
+      const end = () => {
+        if (!kDrag) return;
+        data.kicks.sort((a, b) => a[0] - b[0]);
+        kDrag = null;
+        save();
+        build();
+      };
+      cv.addEventListener("pointerup", end);
+      cv.addEventListener("pointercancel", end);
+      cv.addEventListener("dblclick", (ev) => {
+        if (!song || scan) return;
+        const k = kickAt(cv, px(ev));
+        if (!k) return;
+        const ks = editKicks(), i = ks.findIndex((q) => q[0] === k[0] && q[1] === k[1]);
+        if (i >= 0) ks.splice(i, 1);
+        save();
+        build();
+      });
+      cv.addEventListener("wheel", wheel, { passive: false });
+    }
+    let lDrag = null;
+    function laneInput(cv, l, e, col) {
+      const P3 = 6;
+      const val = (y, h) => clamp(+e.min + (1 - (y - P3) / (h - 2 * P3)) * (+e.max - +e.min), +e.min, +e.max);
+      const hit = (x, y, w, h) => l.pts.find((p) => Math.hypot(X(p.t, w) - x, P3 + (1 - (p.v - +e.min) / (+e.max - +e.min || 1)) * (h - 2 * P3) - y) < 8);
+      cv.addEventListener("pointerdown", (ev) => {
+        if (!song || ev.button !== 0) return;
+        capture(cv, ev);
+        const w = cv.clientWidth, h = +cv.getAttribute("height"), x = px(ev), y = py(ev);
+        let p = hit(x, y, w, h);
+        if (!p && (ev.altKey || ev.shiftKey)) {
+          const t = T2(x, w), i = l.pts.findIndex((a, j) => j < l.pts.length - 1 && t >= a.t && t <= l.pts[j + 1].t);
+          if (i >= 0) lDrag = { seg: l.pts[i], y0: y, c0: l.pts[i].c || 0, up: l.pts[i + 1].v > l.pts[i].v };
+          return;
+        }
+        if (!p) {
+          p = { t: clamp(T2(x, w), 0, song.duration), v: val(y, h), c: 0 };
+          l.pts.push(p);
+          l.pts.sort((a, b) => a.t - b.t);
+        }
+        lDrag = { p };
+        l.held = false;
+        l.w = null;
+        draw();
+      });
+      cv.addEventListener("pointermove", (ev) => {
+        if (!lDrag) return;
+        const w = cv.clientWidth, h = +cv.getAttribute("height");
+        if (lDrag.seg) {
+          lDrag.seg.c = clamp(lDrag.c0 + (py(ev) - lDrag.y0) / 60 * (lDrag.up ? 1 : -1), -0.95, 0.95);
+          draw();
+          return;
+        }
+        const i = l.pts.indexOf(lDrag.p), lo = i > 0 ? l.pts[i - 1].t : 0, hi = i < l.pts.length - 1 ? l.pts[i + 1].t : song.duration;
+        lDrag.p.t = clamp(T2(px(ev), w), lo, hi);
+        lDrag.p.v = val(py(ev), h);
+        draw();
+      });
+      const end = () => {
+        if (!lDrag) return;
+        lDrag = null;
+        save();
+        draw();
+      };
+      cv.addEventListener("pointerup", end);
+      cv.addEventListener("pointercancel", end);
+      cv.addEventListener("dblclick", (ev) => {
+        const p = hit(px(ev), py(ev), cv.clientWidth, +cv.getAttribute("height"));
+        if (p) {
+          l.pts.splice(l.pts.indexOf(p), 1);
+          save();
+          draw();
+        }
+      });
+      cv.addEventListener("wheel", wheel, { passive: false });
+    }
+    async function exportJSON() {
+      if (!song) return;
+      const out = {
+        app: "Musical PDEs studio",
+        v: 1,
+        song: audio2.name,
+        duration: +song.duration.toFixed(3),
+        lanes: data.lanes.map(({ id, on, pts }) => ({ id, on, pts })),
+        kicks: data.kicks,
+        useKicks: data.useKicks
+      };
+      const name = (audio2.name.replace(/\.[^.]+$/, "") || "song").replace(/[\\/:*?"<>|]+/g, "_") + " – studio.json";
+      await saveBlob(new Blob([JSON.stringify(out, null, 1)], { type: "application/json" }), name);
+    }
+    async function importJSON(file) {
+      try {
+        const d = JSON.parse(await file.text());
+        if (!d || !Array.isArray(d.lanes)) throw Error("not a studio file");
+        if (song && Math.abs((d.duration || 0) - song.duration) > 1)
+          say(`That file was made for a ${fmtT(d.duration)} song; this one is ${fmtT(song.duration)}.`);
+        adopt(d);
+        save();
+        build();
+      } catch (e) {
+        say("Could not read that file.");
+      }
+    }
+    function show(on = !open2) {
+      open2 = on;
+      box.hidden = !on;
+      document.body.classList.toggle("studio", on);
+      $("studioBtn").setAttribute("aria-pressed", String(on));
+      if (on) {
+        check();
+        build();
+        requestAnimationFrame(frame);
+      }
+    }
+    if (box) {
+      $("studioBtn").addEventListener("click", () => show());
+      $("stClose").addEventListener("click", () => show(false));
+      $("stAdd").addEventListener("change", (ev) => {
+        const id = ev.target.value;
+        ev.target.value = "";
+        if (!id || !song) return;
+        const e = $(id), t = audio2.time;
+        data.lanes.push({ id, on: true, pts: [{ t: 0, v: +e.value, c: 0 }], held: false, w: null });
+        if (t > 0.5) data.lanes[data.lanes.length - 1].pts.push({ t, v: +e.value, c: 0 });
+        save();
+        build();
+      });
+      $("stUseKicks").addEventListener("change", (ev) => {
+        data.useKicks = ev.target.checked;
+        prevT = null;
+        save();
+        build();
+      });
+      $("stKickReset").addEventListener("click", () => {
+        data.kicks = null;
+        save();
+        build();
+      });
+      $("stBackAll").addEventListener("click", () => {
+        for (const l of data.lanes) {
+          l.held = false;
+          l.w = null;
+        }
+        build();
+      });
+      $("stZoomIn").addEventListener("click", () => zoom(0.5));
+      $("stZoomOut").addEventListener("click", () => zoom(2));
+      $("stFit").addEventListener("click", () => {
+        if (song) {
+          view = { t0: 0, t1: song.duration };
+          follow = true;
+          draw();
+        }
+      });
+      $("stExport").addEventListener("click", exportJSON);
+      $("stImport").addEventListener("click", () => $("stFile").click());
+      $("stFile").addEventListener("change", (ev) => {
+        const f = ev.target.files[0];
+        ev.target.value = "";
+        if (f) importJSON(f);
+      });
+      const ruler = $("stRuler");
+      let scrub = false;
+      ruler.addEventListener("pointerdown", (ev) => {
+        if (ev.button !== 0) return;
+        scrub = true;
+        capture(ruler, ev);
+        seek(T2(px(ev), ruler.clientWidth));
+      });
+      ruler.addEventListener("pointermove", (ev) => {
+        if (scrub) seek(T2(px(ev), ruler.clientWidth));
+      });
+      ruler.addEventListener("pointerup", () => {
+        scrub = false;
+      });
+      ruler.addEventListener("wheel", wheel, { passive: false });
+      kickInput($("stKicks"));
+      addEventListener("keydown", (ev) => {
+        if (ev.target.tagName === "INPUT" && ev.target.type !== "range" && ev.target.type !== "checkbox") return;
+        if (ev.target.tagName === "SELECT") return;
+        if ((ev.key === "s" || ev.key === "S") && !ev.ctrlKey && !ev.metaKey && !ev.altKey) show();
+      });
+      addEventListener("resize", draw);
+    }
+    return {
+      show,
+      get open() {
+        return open2;
+      },
+      get data() {
+        return data;
+      },
+      get kicks() {
+        return kicks();
+      },
+      get found() {
+        return found;
+      },
+      get scanning() {
+        return !!scan;
+      },
+      valueAt,
+      get view() {
+        return view;
+      }
+    };
+  })();
+  window.__viz.studio = studio;
 })();
 
 </script>

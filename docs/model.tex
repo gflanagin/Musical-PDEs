@@ -240,7 +240,9 @@ $\Delta\tau_{\mathrm{safe}}(u) = C/(\max(u,10^{-3})\,k_{\max})$. To advance the 
   n_{\mathrm{sub}} = \min\Bigl(16,\ \max\bigl(1,\ \lceil T_n/\Delta\tau_{\mathrm{safe}}(1.3\,u_{\max})\rceil\bigr)\Bigr),\qquad
   \Delta\tau = \begin{cases} T_n/n_{\mathrm{sub}}, & n_{\mathrm{sub}}<16,\\ \min\bigl(T_n/16,\ \Delta\tau_{\mathrm{safe}}(1.3\,u_{\max})\bigr), & n_{\mathrm{sub}} = 16.\end{cases}
 \]
-The factor $1.3$ leaves headroom for growth of $u_{\max}$ within the frame. If the step budget is
+Here $16$ is the cap at $N_f = 64$. With a finer flow grid (WebGPU), $k_{\max}$ grows like $N_f$ and so does the
+cap, $n_{\mathrm{sub,max}} = 16N_f/64$. Above $16$ it is also limited to the substeps that fit in $8\,$ms of
+measured GPU time. The factor $1.3$ leaves headroom for growth of $u_{\max}$ within the frame. If the step budget is
 exhausted, the fluid advances less than $T_n$ in that frame (``time dilation'') rather than going
 unstable. The loop also stops early if $u_{\max}k_{\max}\Delta\tau$ exceeds $1.5C$ after any substep.
 
@@ -1304,7 +1306,7 @@ $\nu,\ \mu$ & $4\times10^{-3},\ 0.2$ & viscosity, linear drag \\
 $u_{\mathrm{cap}},\ \omega_{\mathrm{cap}}$ & $1.2,\ 5$ & soft caps (extra drag gains 6 and 8) \\
 $k_b$ & $2,3,5,7,10,14$ & forced shells (bands sub \dots\ air) \\
 $\sigma_\theta$ & 1.2 & phase random-walk rate \\
-$C$, $n_{\mathrm{sub,max}}$ & 0.5, 16 & spectral CFL number, substep cap \\
+$C$, $n_{\mathrm{sub,max}}$ & 0.5, $16N_f/64$ & spectral CFL number, substep cap (above 16: within $8\,$ms GPU) \\
 scramble interval & $0.35\s$ & min.\ time between shell 0--1 phase scrambles \\
 \midrule
 \multicolumn{3}{@{}l}{\emph{Chemistry}}\\

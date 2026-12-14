@@ -1,6 +1,6 @@
 // Bundle entry (build.py runs esbuild on this file; the result is the page's one script).
 // Load order: every app module imports the one before it first (config → audio → shaders → gpu → state →
-// sim → ui → boot → midiui → vj → rec → lens → lab), so importing the last loads them all in that order,
+// sim → ui → boot → midiui → vj → rec → lens → lab → studio), so importing the last loads them all in that order,
 // even where an earlier module calls into a later one (those calls happen only after loading).
 import './leaf.ts';
-import './lab.ts';
+import './studio.ts';

@@ -2,7 +2,7 @@
 
 ## Getting started
 
-1. Open `index.html` in a desktop browser.
+1. Open `index.html` in a desktop browser, or start the desktop app.
 2. Drop an audio file (mp3, wav, ogg, m4a) anywhere on the page. You can also use **Song…** in the
    bottom bar to pick one, or **Demo** to play a demo track. The demo is synthesized unless a
    `demo.mp3` sits next to `index.html` and the page is served over http.
@@ -29,6 +29,14 @@ In Stirred mode, **Chemistry grid** shows which graphics backend and grid size a
 **Auto** estimates the resolution your GPU can handle each time you open the page.
 You can choose **512²**, **1024²** or **2048²** on WebGPU. Larger grids allow finer patterns.
 Switching resamples the live pattern and saves your preference in this browser.
+The patterns keep their size in grid cells, so a finer grid shows smaller patterns. On WebGPU,
+**Smooth fine grids** (off by default) averages the cells under each screen pixel when the grid is
+finer than the screen, which removes the speckle at 1024² and 2048². This setting is also saved.
+
+**Flow grid** (Flow and reaction, WebGPU) sets the flow resolution. Finer flow grids need more time
+steps per frame. The flow gets as many as fit in its GPU time budget. When that is not enough, a line under
+the menu shows how fast the flow is running compared with real time. In that case the flow reacts
+to the music more slowly, so pick a coarser flow grid.
 
 WebGL 2 runs at 512² if WebGPU is unavailable. Losing the WebGPU device restarts the
 pattern on WebGL 2 when available. To force WebGL 2, open `index.html?gpu=webgl`.
@@ -152,7 +160,7 @@ simulation settings but not the mode, kinetics or view. Presets are kept in this
 ## MIDI controllers
 
 Any class-compliant MIDI controller works. DJ controllers get extra support (decks, jog wheels, EQs,
-pads, crossfader). Serve the page over http (see the README), open the **MIDI controller** section
+pads, crossfader). Serve the page over http (see the README) or use the desktop app, open the **MIDI controller** section
 and press **Connect**.
 
 - **Guided setup** asks you to move each control in turn: jog, jog touch, mode button, page button,
@@ -182,13 +190,35 @@ shows the song, the main settings, and each deck's current page, knobs, toggles 
 still waits for pickup shows in orange. Everything in the overlay also works with the mouse.
 
 **Pop out** moves the overlay into its own window, which you may need to allow pop-ups for. Put that
-window on your laptop screen and make the main window full screen (F11) on the projector. Only the
+window on your laptop screen and make the main window full screen (F11, or F in the desktop app) on
+the projector. Only the
 simulation shows there. Keys typed in the pop-out window act on the main window.
+
+## Studio
+
+Press **Studio** in the bottom bar (or **S**) to edit how the visuals follow one song. Studio shows the
+song's waveform, the kicks found in it, and any automation lanes. Everything you change is saved for that
+song (matched by file name and length) and comes back when you load it again.
+
+- **Song row**: click or drag to seek. Scroll to zoom around the pointer, Shift+scroll to pan; **−**, **+**
+  and **Fit** do the same. The view follows the playhead while the song plays.
+- **Kicks row**: every bar is a kick; its height is the kick's strength. Click an empty spot to add a kick,
+  drag a kick to move it (up and down changes its strength), double-click it to delete it. While **Use
+  these kicks** is on, this track drives the kick effects instead of the live detector. **Reset kicks**
+  goes back to the kicks as found.
+- **Lanes**: **+ Lane…** picks a panel slider to automate. A lane starts flat at the slider's current value.
+  Click to add a point, drag points, double-click a point to delete it, and Alt- or Shift-drag between two
+  points to bend that segment. The checkbox turns a lane off, **×** removes it.
+- Moving an automated slider by hand, by MIDI or with a preset takes it over: its lane dims and stops until
+  you press **Back to lane** (or **Back to lanes** for all of them).
+- **Export** saves the song's lanes and kicks as a file; **Import** loads one, for example on another computer.
+
+Lanes keep playing while Studio is closed.
 
 ## Recording a video
 
 Press **● Rec** in the bottom bar (or **E**, or **Rec** in the VJ overlay) to record the picture
-with the song's audio. Press it again to stop, and the file downloads. A song that ends also stops
+with the song's audio. Press it again to stop, and the file downloads (the desktop app asks where to save it). A song that ends also stops
 the recording.
 
 - Only the simulation is recorded. The panels, the bar, the VJ overlay and messages are left out,

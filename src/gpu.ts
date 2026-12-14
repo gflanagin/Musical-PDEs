@@ -101,6 +101,13 @@ const grid = $('chemGrid'), gridKey = 'stp.grid.v1';
 let pref = new URLSearchParams(location.search).get('grid');
 try { pref ??= localStorage.getItem(gridKey); } catch {}
 if (!['512','1024','2048'].includes(pref)) pref = 'auto';
+// "Smooth fine grids" (WebGPU draw only; like the grid choices, kept outside presets)
+const smoothView = $('smoothView'), smoothKey = 'stp.smoothView.v1';
+try { smoothView.checked = localStorage.getItem(smoothKey) === '1'; } catch {}
+smoothView.addEventListener('change', () => {
+  if (wgx.st) wgx.st.smooth = smoothView.checked;
+  try { localStorage.setItem(smoothKey, smoothView.checked ? '1' : '0'); } catch {}
+});
 const flowGrid = $('flowGrid'), flowKey = 'stp.flowGrid.v1';
 const flowSizes = [64, 128, 256, 512];
 let flowSide = NFL;
@@ -122,6 +129,7 @@ flowGrid.addEventListener('change', () => {
   Object.assign(wgx, { gf, link });
   setFluid(link);
   for (const b of Object.values(old.buf) as GPUBuffer[]) b.destroy();
+  if (old.ts) { old.ts.q.destroy(); old.ts.res.destroy(); for (const r of old.ts.ring) if (!r.busy) r.b.destroy(); }
   for (const r of previous.ring) {
     if (!r.busy) { r.c.destroy(); r.v.destroy(); }
   }
@@ -129,6 +137,8 @@ flowGrid.addEventListener('change', () => {
   try { localStorage.setItem(flowKey, String(n)); } catch {}
 });
 function showGrid() {
+  smoothView.disabled = !wgx.on;
+  if (wgx.st) wgx.st.smooth = smoothView.checked;
   flowGrid.disabled = !wgx.on;
   flowGrid.value = String(wgx.on ? wgx.gf.n : NFL);
   grid.disabled = !wgx.on;
@@ -433,7 +443,7 @@ async function initWebGPU() {
     if (!navigator.gpu) throw new Error('this browser has no WebGPU');
     const ad = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
     if (!ad) throw new Error('no WebGPU adapter');
-    dev = await ad.requestDevice();
+    dev = await ad.requestDevice({ requiredFeatures: ad.features.has('timestamp-query') ? ['timestamp-query'] : [] });   // timing: the flow's substep cap
     const fail = reason => {
       if (failed) return;
       failed = true;

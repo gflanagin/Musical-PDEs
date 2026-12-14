@@ -122,6 +122,8 @@ export class SpectralFluid {
   declare wi: Float64Array;
   declare wr: Float64Array;
   declare wrms: number;
+  declare maxSub: number;
+  declare speed: number;
   constructor(opts: any = {}) {
     const n = (this.n = opts.n || 64);
     this.cfl = opts.cfl ?? 0.5;
@@ -131,6 +133,8 @@ export class SpectralFluid {
     this.wCap = opts.wCap ?? 5.0;       // soft vorticity (strain-rate) cap: limits how fast the flow mixes
     this.shells = opts.shells || [2, 3, 5, 7, 10, 14];
     this.phaseRate = opts.phaseRate ?? 1.2; // phase random-walk rate (rad / sqrt(time))
+    this.maxSub = opts.maxSub ?? Math.max(16, 16 * n / 64);   // substep cap: finer grids need more for real time
+    this.speed = 1;                     // fluid time advanced / time asked, last frame
     this.rng = opts.rng || Math.random;
 
     const N2 = n * n;
@@ -270,21 +274,23 @@ export class SpectralFluid {
   }
 
   // advance by time T, substepping so the spectral CFL number umax*kmax*dt stays below this.cfl.
-  // If that would need more than 16 substeps (very slow frame + very strong flow), the fluid advances
-  // less than T this frame (runs slightly slow) instead of going unstable.
+  // If that would need more than maxSub substeps (16 at 64²; very slow frame + very strong flow), the fluid
+  // advances less than T this frame (runs slow, recorded in this.speed) instead of going unstable.
   advance(T, amps, gain) {
     const kmax = Math.SQRT2 * Math.floor(this.n / 3);
     const safe = (u) => this.cfl / (Math.max(u, 1e-3) * kmax);       // largest stable dt for speed u
     let nsub = Math.ceil(T / safe(1.3 * (this.umax || 0)));          // 1.3: headroom for growth within the frame
-    nsub = Math.max(1, Math.min(16, nsub));
+    nsub = Math.max(1, Math.min(this.maxSub, nsub));
     let dt = T / nsub;
-    if (nsub === 16) dt = Math.min(dt, safe(1.3 * (this.umax || 0)));
+    if (nsub === this.maxSub) dt = Math.min(dt, safe(1.3 * (this.umax || 0)));
     if (this.lastDt && Math.abs(dt - this.lastDt) > 1e-3 * dt) this.hasPrev = false; // AB2 restart
     this.lastDt = dt;
+    let done = 0;
     for (let i = 0; i < nsub; i++) {
-      this.step(dt, amps, gain);
+      this.step(dt, amps, gain); done += dt;
       if (this.umax * kmax * dt > 1.5 * this.cfl) break;              // flow outran the step: stop for this frame
     }
+    this.speed = T > 0 ? Math.min(1, done / T) : 1;
     if (!(this.urms < 25)) this.reset();                               // catches NaN/inf and runaway growth
     return nsub;
   }

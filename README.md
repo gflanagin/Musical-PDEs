@@ -29,8 +29,11 @@ To use a MIDI controller, serve the page instead of opening the file:
 python3 -m http.server 8765    # then open http://localhost:8765
 ```
 
+There is also a Windows desktop app (see Build). It runs the same page, with MIDI and WebGPU always
+available and a Save dialog for recordings.
+
 Keys: **Space** play/pause · **H** hide panels · **F** full screen · **R** reseed · **V** VJ mode · **E** record a
-video. The **Info** button explains every control.
+video · **S** Studio. The **Info** button explains every control.
 
 ## Documentation
 
@@ -49,6 +52,13 @@ video. The **Info** button explains every control.
 npm install         # once: esbuild and TypeScript
 python3 build.py    # bundles and inlines src/ into src/template.html -> index.html
 npm run typecheck   # optional: type-check the TypeScript modules
+```
+
+The desktop app (Tauri, in `src-tauri/`) needs Rust and the Visual Studio C++ build tools:
+
+```bash
+npx tauri dev       # build the page and run the app
+npx tauri build     # installer in src-tauri/target/release/bundle/nsis/
 ```
 
 ## Privacy

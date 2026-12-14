@@ -171,7 +171,7 @@ async function wgCompare(kin = prm.kin) {
     ['wfill ripple', K.wfill, 'wfill', { uMu: 3, uDt: 1 / 60, uE0: WAVE.e0, uRip: 30, uSS: ss, uLo: M.lo, uHi: M.hi }, 'chem', 1],
   ];
   const w = canvas.width, h = canvas.height, base = { uRes: [w, h], uZoom: 1.3, uTrOn: 0, uFocus: 0.4, uHue: 0.1, uTint: [0.8, 0.6], uMaterial: 0, uAngle: 0.7,
-    uDetail: [0.6, 0.5, 0.5], uRelief: 1, uFlash: 0.3, uView: 0, uWaveVis: 1, uE0: WAVE.e0, uCm: sim.cm.a, uCmN: sim.cm.n };
+    uDetail: [0.6, 0.5, 0.5], uRelief: 1, uFlash: 0.3, uView: 0, uWaveVis: 1, uE0: WAVE.e0, uCm: sim.cm.a, uCmN: sim.cm.n, smooth: false };
   const cm = Float32Array.from({ length: 48 }, (_, i) => [0.1, 0.4, 0.9, 0.95, 0.85, 0.2][i % 3 + 3 * ((i / 3 | 0) % 2)] * (0.4 + 0.6 * (i / 48)));   // a test colormap
   const draws: [string, any][] = [...Array(9).keys()].map((m) => ['material ' + m, { ...base, uMaterial: m }] as [string, any])
     .concat([1, 2, 3].map((v) => ['view ' + v, { ...base, uView: v }]), [['colormap', { ...base, uCm: cm, uCmN: 16 }], ['palette', { ...base, uCmN: 0 }]]);

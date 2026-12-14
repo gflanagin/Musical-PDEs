@@ -6,6 +6,7 @@ import { step } from './sim.ts';
 import { fmtT, resize, start } from './ui.ts';
 import { loop } from './boot.ts';
 import { vj } from './vj.ts';
+import { saveBlob } from './desktop.ts';
 
 // ---------------------------------------------------------------------------
 // Recording (live take): saves the picture with the song's audio as a video file. Only the simulation
@@ -115,10 +116,9 @@ export const rec = (() => {
     if (!blob.size) return say('The recording is empty.');
     const base = (audio.buffer ? audio.name.replace(/\.[^.]+$/, '') : 'Musical PDEs').replace(/[\\/:*?"<>|]+/g, '_').trim() || 'Musical PDEs';
     const file = base === 'Musical PDEs' ? base + '.' + ext : `${base} – Musical PDEs.${ext}`;
-    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file;
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
-    say(`Saved “${file}” (${fmtT(secs)}, ${(blob.size / 1048576).toFixed(1)} MB).`);
+    const info = `(${fmtT(secs)}, ${(blob.size / 1048576).toFixed(1)} MB)`;
+    saveBlob(blob, file).then((path) => say(path === null ? `Recording not saved ${info}.` : `Saved “${path || file}” ${info}.`),
+      (e) => say('Could not save the recording: ' + (e?.message || e)));
   }
   function cleanup() {
     clearInterval(timer); timer = 0;

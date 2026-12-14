@@ -3,7 +3,7 @@ import './config.ts';   // load order: the previous module first (see src/main.t
 import { FFT } from './fluid.ts';
 import { KICK, KICK_WORKLET, KickDetector } from './kick.ts';
 import { BAND_EDGES, clamp, ema } from './config.ts';
-import { trial } from './state.ts';
+import { hooks, trial } from './state.ts';
 import { wave } from './gpu.ts';
 import { ui } from './ui.ts';
 import { last, loop } from './boot.ts';
@@ -267,7 +267,9 @@ export const feat: any = {
     this.bassFluxMean = ema(this.bassFluxMean, bflux, dt, 1.0);
     const r = flux / (this.fluxMean + 1e-6), rb = bflux / (this.bassFluxMean + 1e-6);
     if (r > 1.6 && this.t - this.lastOnset > 0.12 && this.loud > 0.12) { this.onset = Math.min(3, r - 1); this.lastOnset = this.t; }
-    const ks = trial ? trial.kicks() : offline.on ? offline.kicks() : audio.kickNode ? this.kickQ.splice(0) : null;
+    const track = trial ? null : hooks.kicks?.();   // the Studio kick track replaces the detector when it is on
+    if (track) { this.kickQ.length = 0; if (offline.on) offline.kicks(); }
+    const ks = trial ? trial.kicks() : track || (offline.on ? offline.kicks() : audio.kickNode ? this.kickQ.splice(0) : null);
     if (ks) {
       for (const k of ks) this.kick = Math.max(this.kick, Math.min(3, 1 + (k.rk - KICK.rise) / 6));
       if (this.kick) this.lastKick = this.t;

@@ -9,6 +9,7 @@ import { COLORMAPS, cmapData, surfaceLooks } from './shaders.ts';
 import { P0, fluid, guard, prm, sim, spatialMaps } from './state.ts';
 import { KP, P, canvas, renderReady, imgMask, imgS, imgSeed, imgUpload, mfg, parts, plate, pourSand, reseed, state, trail, wave } from './gpu.ts';
 import { analyzedSong, bassReturns, chooseFK, reseedAll, retuneBands, setMode, step, forgetCrossings } from './sim.ts';
+import { isDesktop, fullscreen as desktopFullscreen } from './desktop.ts';
 
 // ---------------------------------------------------------------------------
 // UI
@@ -217,8 +218,9 @@ export const ui: any = {
     waveform.sync();
     $('reseed').addEventListener('click', reseedAll);
     $('hide').addEventListener('click', () => toggleUI());
-    $('fullBtn').addEventListener('click', toggleFull);
-    addEventListener('fullscreenchange', () => ($('fullBtn').textContent = document.fullscreenElement ? 'Exit full screen' : 'Full screen'));
+    $('fullBtn').addEventListener('click', () => toggleFull());
+    addEventListener('fullscreenchange', () => syncFull(!!document.fullscreenElement));
+    if (isDesktop) addEventListener('resize', () => desktopFullscreen().then(syncFull, () => {}));
     $('seek').addEventListener('input', (e: any) => { if (!audio.buffer) return; const t = +e.target.value * audio.duration; audio.playing ? audio.play(t) : (audio.offset = t); });
     $('presets').addEventListener('click', (e: any) => {
       const b = e.target.closest('.preset'); if (!b) return;
@@ -234,6 +236,7 @@ export const ui: any = {
       else if (e.key === 'h' || e.key === 'H') toggleUI();
       else if ((e.key === 'f' || e.key === 'F') && !e.ctrlKey && !e.metaKey && !e.altKey) toggleFull();
       else if (e.key === 'r' || e.key === 'R') reseedAll();
+      else if (e.key === 'Escape' && isDesktop && isFull) toggleFull(false);   // as a browser's full screen does
     });
     addEventListener('dragover', (e: any) => { e.preventDefault(); document.body.classList.add('drag'); });
     addEventListener('dragleave', (e: any) => { if (!e.relatedTarget) document.body.classList.remove('drag'); });
@@ -286,6 +289,9 @@ export const ui: any = {
 
     const M = RD[prm.kin];
     $('rF').textContent = sim.F.toFixed(M.fmt); $('rk').textContent = sim.k.toFixed(M.fmt); $('rd').textContent = M.dist.f(sim.F, sim.k);
+    const sp = fluid.speed ?? 1, fs = $('flowStatus');
+    fs.hidden = sp >= 0.97;
+    if (!fs.hidden) fs.textContent = `Flow running at ${(100 * sp).toFixed(0)}% speed: grid too fine for this GPU's frame budget`;
     $('ru').textContent = fluid.urms.toFixed(2); $('rw').textContent = (fluid.wrms || 0).toFixed(2);
     $('rs').textContent = (100 * sim.cover).toFixed(0) + '%';
     $('kD').textContent = feat.kickD.toFixed(2); $('kT').textContent = (1000 * feat.kickTau).toFixed(0) + ' ms'; $('kA').textContent = sim.alpha.toFixed(2); $('kS').textContent = feat.kickGain.toFixed(2); $('rg').textContent = guard.state;
@@ -299,9 +305,12 @@ export const ui: any = {
 };
 export const fmtT = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 export function toggleUI(force?) { document.body.classList.toggle('bare', force); }
-// browser full screen for the whole page (the panels stay; H hides them)
-export function toggleFull() {
-  if (document.fullscreenElement) document.exitFullscreen?.();
+// browser full screen for the whole page (the panels stay; H hides them); in the desktop app the window itself
+let isFull = false;
+function syncFull(on) { isFull = on; $('fullBtn').textContent = on ? 'Exit full screen' : 'Full screen'; }
+export function toggleFull(on = !isFull) {
+  if (isDesktop) desktopFullscreen(on).then(syncFull, () => {});
+  else if (!on) document.exitFullscreen?.().catch(() => {});
   else document.documentElement.requestFullscreen?.().catch(() => {});
 }
 

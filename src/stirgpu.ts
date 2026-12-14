@@ -66,7 +66,7 @@ const SPEC = {
   red: layout([['uPad', 'f']]),
   draw: layout([['uRes', 'v2'], ['uZoom', 'f'], ['uTrOn', 'f'], ['uFocus', 'f'], ['uHue', 'f'], ['uTint', 'v2'], ['uMaterial', 'i'],
     ['uAngle', 'f'], ['uDetail', 'v3'], ['uRelief', 'f'], ['uFlash', 'f'], ['uView', 'i'], ['uWaveVis', 'f'], ['uE0', 'f'],
-    ['uCm', 'a3:16'], ['uCmN', 'i'], ['uVib','f'], ['uFlatSand','i'], ['uMref','f']]),
+    ['uCm', 'a3:16'], ['uCmN', 'i'], ['uVib','f'], ['uFlatSand','i'], ['uMref','f'], ['uCell','f']]),
 };
 const UBIND = 2304;           // uniform binding size (≥ every struct above)
 
@@ -548,7 +548,8 @@ ${FULLSCREEN}
   let b = heightAt(pc);
   let c = smoothstep(HS.x, HS.y, b);
   let fwc = fwidthFine(c);   // (GLSL fwidth: implementation-defined; fine is closer to WebGL here)
-  var chem = vec3f(0.0); if (u.uView < 2) { chem = shadeSurface(pc, b, c, HS.z, fwc); }
+  // relief per chemistry cell (a smoothed draw's cell spans uCell of them), so smoothing keeps the slopes
+  var chem = vec3f(0.0); if (u.uView < 2) { chem = shadeSurface(pc, b, c, HS.z/max(u.uCell, 1.0), fwc); }
   let w = velUV(fract(uv) + 0.5/f32(NV)).z;
   let tw = tanh(clamp(0.35*w, -20.0, 20.0));
   let flow = mix(vec3f(0.10, 0.55, 0.95), vec3f(0.98, 0.35, 0.30), 0.5 + 0.5*tw)*min(1.0, abs(tw)*1.4);
@@ -638,6 +639,7 @@ export class StirGPU {
   declare dev: GPUDevice;
   declare imageSide: number;
   declare ngs: number; declare nw: number; declare nfl: number;
+  declare smooth: boolean; declare disp: GPUBuffer | null;   // "Smooth fine grids": box-filtered copy of the chemistry for the draw
   declare plate: GPUBuffer;
   declare plateSide: number;
   declare particles: { s: GPUBuffer[], cur: number };
@@ -691,19 +693,19 @@ export class StirGPU {
       { binding: 1, visibility: Fr, buffer: ro }, { binding: 3, visibility: Fr, buffer: ro }, { binding: 4, visibility: Fr, buffer: ro }] });
     this.pipes = new Map(); this.groups = new Map();
     this.enc = null; this.cp = null; this.pend = null; this.after = [];
-    this.ids = new WeakMap(); this.nid = 0; this.lost = false; this.warned = new Set();
+    this.ids = new WeakMap(); this.nid = 0; this.lost = false; this.warned = new Set(); this.smooth = false; this.disp = null;
   }
 
   // ---- pipelines (compiled on first use, per kinetics) ----
-  pipe(id, kin, fmt?: GPUTextureFormat) {
-    const key = this.ngs + ':' + id + ':' + (id === 'trk' ? this.side : kin) + ':' + (fmt || '');
+  pipe(id, kin, fmt?: GPUTextureFormat, side = this.ngs) {
+    const key = side + ':' + id + ':' + (id === 'trk' ? this.side : kin) + ':' + (fmt || '');
     let p = this.pipes.get(key);
     if (p) return p;
     const M = RD[kin], dev = this.dev, n = { NS: this.ngs, NA: this.nw, NV: this.nfl, NI: this.imageSide };
     if (id === 'draw' || id === 'clad' || id === 'crowd') {
       const module = dev.createShaderModule({ code: id === 'draw' ? DRAW(M) : FIELD_DRAW(id === 'clad'), label: 'draw ' + kin });
       p = dev.createRenderPipeline({ layout: dev.createPipelineLayout({ bindGroupLayouts: [this.ld] }),
-        vertex: { module, entryPoint: 'vs' }, fragment: { module, entryPoint: 'fs', targets: [{ format: fmt }], constants: { NS: id === 'draw' ? this.ngs : Number(kin), NA: this.nw, NV: this.nfl } },
+        vertex: { module, entryPoint: 'vs' }, fragment: { module, entryPoint: 'fs', targets: [{ format: fmt }], constants: { NS: id === 'draw' ? side : Number(kin), NA: this.nw, NV: this.nfl } },
         primitive: { topology: 'triangle-list' } });
     } else {
       const wave = id === 'wave' || id === 'advw';
@@ -905,8 +907,22 @@ export class StirGPU {
     if (!target && !this.ctx) { this.flush(); return; }
     const post = !target && this.needsLens?.();
     const view = target || (post ? this.lensSource(params.uRes[0], params.uRes[1]) : this.ctx.getCurrentTexture().createView());
-    const pipe = this.pipe(kind, kin, post ? 'rgba8unorm' : fmt || this.format);
-    const off = this.uni(SPEC.draw, params);
+    // smoothing: with more than ~1.4 chemistry cells per screen pixel, draw a 2^j-box-averaged copy
+    // (2^j ≈ cells per pixel; every kinetics' H is linear, so this is the pixel average of H)
+    let side = this.ngs, cell = 1;
+    if (kind === 'draw' && (params.smooth ?? this.smooth)) {
+      const k = this.ngs / (params.uZoom * Math.min(params.uRes[0], params.uRes[1]));
+      const j = Math.min(Math.log2(this.ngs / 64), Math.max(0, Math.floor(Math.log2(k) + 0.5)));
+      if (j >= 1) {
+        side = this.ngs >> j; cell = 1 << j;
+        const size = (this.ngs / 2) ** 2 * 8;
+        if (this.disp?.size !== size) { this.disp?.destroy(); this.disp = this.dev.createBuffer({ label: 'disp', size, usage: GPUBufferUsage.STORAGE }); }
+        this.kernel('resample', RESAMPLE, SPEC.red, {}, this.chem.s[this.chem.cur], this.disp, this.wave.s[this.wave.cur], side, this.ngs, Math.ceil(side / 16), Math.ceil(side / 16));
+        field = this.disp;
+      }
+    }
+    const pipe = this.pipe(kind, kin, post ? 'rgba8unorm' : fmt || this.format, side);
+    const off = this.uni(SPEC.draw, params, { uCell: cell });
     field ||= this.chem.s[this.chem.cur];
     const key = 'draw' + this.bid(field) + ',' + this.bid(this.vel) + ',' + this.bid(this.wave.s[this.wave.cur]);
     let g = this.groups.get(key);
@@ -1013,11 +1029,12 @@ export class FluidLink {
   declare gf: any; declare st: StirGPU; declare n: number;
   declare u: Float64Array; declare v: Float64Array; declare w: Float64Array;
   declare urms: number; declare wrms: number; declare umax: number; declare nsub: number;
+  declare speed: number; declare lastT: number;
   declare did: boolean; declare ring: { c: GPUBuffer, v: GPUBuffer, busy: boolean }[];
   constructor(gf, st: StirGPU) {
     this.gf = gf; this.st = st; this.n = gf.n;
     const n2 = gf.n * gf.n; this.u = new Float64Array(n2); this.v = new Float64Array(n2); this.w = new Float64Array(n2);
-    this.urms = 0; this.wrms = 0; this.umax = 0; this.nsub = 1; this.did = false;
+    this.urms = 0; this.wrms = 0; this.umax = 0; this.nsub = 1; this.did = false; this.speed = 1; this.lastT = 0;
     const R = GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST;
     this.ring = [0, 1, 2].map(() => ({ c: st.dev.createBuffer({ size: 64, usage: R }), v: st.dev.createBuffer({ size: n2 * 16, usage: R }), busy: false }));
   }
@@ -1027,10 +1044,15 @@ export class FluidLink {
   kickBand(b) { this.gf.kickBand(b); }
   reset() { this.gf.reset(); this.u.fill(0); this.v.fill(0); this.w.fill(0); this.urms = this.wrms = this.umax = 0; }
   addVortex(x0, y0, wpk, sigma) { this.gf.addVortex(x0, y0, wpk, sigma); }
-  advance(T, amps, gain) { this.gf.advance(T, amps, gain, this.st.encoder()); this.did = true; return this.nsub; }
+  advance(T, amps, gain) {
+    this.gf.advance(T, amps, gain, this.st.encoder()); this.did = true; this.lastT = T;
+    this.st.after.push(() => this.gf.afterSubmit());   // the substep cap's GPU timing
+    return this.nsub;
+  }
   synthesize() {
-    if (!this.did) this.gf.advance(0, [], 0, this.st.encoder());   // applies pending jog vortices, re-synthesizes
+    if (!this.did) { this.gf.advance(0, [], 0, this.st.encoder()); this.lastT = 0; }   // applies pending jog vortices, re-synthesizes
     this.did = false;
+    const T = this.lastT, gf = this.gf;
     const r = this.ring.find((x) => !x.busy); if (!r) return;
     const e = this.st.encoder();
     e.copyBufferToBuffer(this.gf.buf.ctrl, 0, r.c, 0, 64); e.copyBufferToBuffer(this.gf.buf.vel, 0, r.v, 0, r.v.size);
@@ -1039,6 +1061,9 @@ export class FluidLink {
       Promise.all([r.c.mapAsync(GPUMapMode.READ), r.v.mapAsync(GPUMapMode.READ)]).then(() => {
         const cb = r.c.getMappedRange(), c = new Float32Array(cb), cu = new Uint32Array(cb), v = new Float32Array(r.v.getMappedRange());
         this.umax = c[0]; this.nsub = cu[4] || 1; this.urms = c[12]; this.wrms = c[13];
+        if (this.gf === gf) gf.umaxHint = this.umax;
+        // fluid time done / asked (nsub·dt / T; dt < T/nsub only when capped), smoothed over a few frames
+        if (T > 0) this.speed += (Math.min(1, (cu[4] || 1) * c[5] / T) - this.speed) * 0.3;
         for (let i = 0; i < this.u.length; i++) { this.u[i] = v[4 * i]; this.v[i] = v[4 * i + 1]; this.w[i] = v[4 * i + 2]; }
         r.c.unmap(); r.v.unmap(); r.busy = false;
       }).catch((e) => { console.warn('FluidLink readback:', e); if (r.c.mapState === 'mapped') r.c.unmap(); if (r.v.mapState === 'mapped') r.v.unmap(); r.busy = false; });

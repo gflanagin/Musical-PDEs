@@ -8,7 +8,7 @@ import { CLA } from './chladni.ts';
 import { MusicLab, crossing, drive } from './music.ts';
 import { $, BAND_EDGES, NFL, NGS, NW, SHELLS, clamp, ema, lerp } from './config.ts';
 import { audio, feat, offline } from './audio.ts';
-import { IDLE_AMPS, WAVE, fluid, guard, prm, randomFor, sim, trial, velData } from './state.ts';
+import { IDLE_AMPS, WAVE, fluid, guard, hooks, prm, randomFor, sim, trial, velData } from './state.ts';
 import { KP, P, canvas, chem, claField, clearWave, gl, renderReady, chemSide, imgS, imgSeed, measure, mfg, partAlloc, partDraw, parts, pass, plate, pourSand, rdParams, reseed, state, tracerStep, trailFade, velTex, wave, uploadVel, wgActive, wgSync } from './gpu.ts';
 import { fmtT, start } from './ui.ts';
 import { last } from './boot.ts';
@@ -309,6 +309,7 @@ export function fileCrossing() {
 
 export function step(dt) {
   if (sim.hold) return;   // __viz.rdCompare owns the chemistry texture
+  if (!trial) hooks.step?.(dt);   // Studio automation lanes (src/studio.ts)
   const live = audio.playing || offline.on || !!trial?.rendering;
   feat.update(dt, live);
   if (trial) trial.tick(trial.time);
