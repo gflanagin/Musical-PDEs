@@ -63,7 +63,9 @@ src/kickeditor.ts  Parameter routes and interactive envelope graph
 src/kicksections.ts Section timeline, scope selection and local envelope editing
 src/kickpresets.ts  Built-in multi-parameter kick presets
 src/kickbank.ts    Type management, kick selection and assignment
-src/studio.ts      Studio: per-song automation lanes and the editable kick track
+src/studio.ts      Studio: per-song automation lanes and the editable kick track; panel settings snapshot
+src/render.ts      HD render: fixed-step offline re-simulation of the song, WebCodecs encode, seeded
+src/mp4.ts         MP4 muxer (H.264 + AAC, samples streamed, moov last); no DOM, Node-testable
 
 build.py           bundles src/main.ts with esbuild into index.html
 package.json       dev tools (esbuild, TypeScript); tsconfig.json: type-check settings
@@ -210,7 +212,7 @@ when **Stir the sand** is on.
   evaluated every 128 samples in an AudioWorklet. A kick is a fast rise in the low band that the rest
   of the spectrum doesn't share. The median latency is about 28 ms. Without AudioWorklet support, an
   FFT-based detector in `src/audio.ts` is used instead.
-- **Kick modulation** uses Studio JSON v6. Edited hits store onset, rise, optional zero-based
+- **Kick modulation** uses Studio JSON v6 (v7 adds `settings`: see HD render). Edited hits store onset, rise, optional zero-based
   type slot and optional per-hit routes. The bank stores sorted, nonoverlapping sections with
   half-open onset intervals, intensity and sparse routes by type. Per-hit routes override section
   routes, which override type routes independently for each parameter. Legacy pairs use slot zero. The latest kick at song time minus 28 ms determines which
@@ -278,6 +280,41 @@ keeps working while recording.
 - The video gets one frame per animation frame, so it has the real frame rate (no fixed 60 fps), and
   hidden tabs record very few frames. `audio.onEnd` stops a take when a non-looping song ends.
 
+## HD render
+
+`src/render.ts` (the **Render HD…** dialog in the Rec menu, or `__viz.render.run(options)`) re-simulates the loaded song in offline mode and encodes every
+frame, so the file has an exact frame rate and any size, whatever the GPU manages in real time.
+
+- **Base settings** are the page's. A Studio file of v7 carries them (`settings`: every panel input and select
+  by id except the grid choices, the look and shape recipes, files and the MIDI, preset and readout sections;
+  plus `prm.man`, `prm.kapM` and music/manual), and importing it applies them. The render captures them at
+  the start and applies them again at the end.
+- **Overrides** for the render only: chemistry and flow grids and smoothing (`setGrids` in `src/gpu.ts`,
+  not saved), the surface look, the canvas size (`renderState.on` stops `resize()` and the frame loop).
+- **Fresh, seeded start:** `renderState.rng` (the lab's named streams) replaces `Math.random` in
+  `randomFor`; features, `sim`, the fluid's band phases, the lens phases and Studio's lane state are reset;
+  the chemistry is reseeded. The spectrum is taken of the stereo mix (`offline.mix`), as the AnalyserNode
+  hears it.
+- **Start:** `warmup` seconds before `from` (null: 0). `offline.seek` starts a fresh kick detector there, so
+  the samples before are skipped rather than replayed. Kicks come from Studio's kick track when it is on; the
+  render waits for Studio's scan rather than fall back to the detector. Live, a track kick fires `LAT`
+  (28 ms) after its onset, as the detector would, and the 60 ms audio delay covers it; in a render
+  (`renderState.on`) it fires on the onset, since the audio is written undelayed: the first frame at or after
+  it, so 0–1 frame late.
+- **Frames:** frame k sets `offline.t = k/fps`, runs `step(1/fps)` and the lens, and, from `from` on, is
+  encoded at time k/fps − from. Studio lanes, kick track and bank run through their usual hooks on
+  `audio.time` = `offline.t`. The flow has no GPU time limit while rendering (`GpuFluid.unlimited`), so it
+  runs at full speed on any grid. One frame is in flight at a time.
+- **Encoding:** `VideoEncoder` H.264 High, a key frame every 2 s. With `quantizer` set (the dialog's High and
+  Master: 20 and 16), `bitrateMode: 'quantizer'` gives constant quality at level 6.2; otherwise a target
+  `bitrate` at the lowest level that fits (`avcCodec`). Smoothing follows the panel unless `smooth` is given; the song's slice through `AudioEncoder` AAC up front, interleaved by time. `Mp4Muxer` writes ftyp,
+  a 64-bit mdat and the samples as they come, and moov at the end; the header is patched last. The sink is
+  a file handle (`options.file`, streamed) or memory and `saveBlob` (at most 1.5 GB). The page is restored
+  before the file handle closes: the browser checks a large file then, which can take minutes.
+- **Options** (defaults): `from` 0, `to` the song's end, `width` 1080, `height` 1920, `fps` 60, `chem`
+  '2048', `flow` 512, `smooth` true, `look` null, `seed` 1, `bitrate` 40e6, `audioBitrate` 256000,
+  `encode` true, `hashes` (frames whose chemistry hash goes into the log).
+
 ## Persistent state
 
 Everything is stored in `localStorage`:
@@ -294,6 +331,7 @@ Everything is stored in `localStorage`:
 | `stp.smoothView.v1` | "Smooth fine grids" |
 | `stp.studio.v1` | Studio lanes (with music sources), kick bank, edited kicks with optional slot numbers, "Use these kicks" and a hand-set grid, per song (name and length) |
 | `stp.studioSnap.v1` | Studio's Snap setting |
+| `stp.render.v1` | Render HD dialog choices, and the range per song |
 
 The defaults live in `P0` in `src/state.ts`. They must match the `value` / `checked` attributes in the
 template. `ui.init` also reads the checkboxes back into `prm`, because browsers can restore form

@@ -6,7 +6,7 @@ import { sections } from './music.ts';
 import { $, BAND_NAMES, NGS, SHELLS } from './config.ts';
 import { audio, feat, makeDemo } from './audio.ts';
 import { COLORMAPS, cmapData, surfaceLooks } from './shaders.ts';
-import { P0, fluid, guard, prm, sim, spatialMaps } from './state.ts';
+import { P0, fluid, guard, prm, renderState, sim, spatialMaps } from './state.ts';
 import { KP, P, canvas, renderReady, imgMask, imgS, imgSeed, imgUpload, mfg, parts, plate, pourSand, reseed, state, trail, wave } from './gpu.ts';
 import { analyzedSong, bassReturns, chooseFK, reseedAll, retuneBands, setMode, step, forgetCrossings } from './sim.ts';
 import { isDesktop, fullscreen as desktopFullscreen } from './desktop.ts';
@@ -530,6 +530,7 @@ export async function togglePlay() {
 }
 
 export function resize() {
+  if (renderState.on) return;   // src/render.ts owns the canvas size while rendering
   const dpr = Math.min(1.5, devicePixelRatio || 1);
   canvas.width = Math.round(canvas.clientWidth * dpr); canvas.height = Math.round(canvas.clientHeight * dpr);
   const g = $('viewgpu'); if (g) { g.width = canvas.width; g.height = canvas.height; }

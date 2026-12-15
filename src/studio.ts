@@ -14,13 +14,15 @@ import './lab.ts';   // load order: the previous module first (see src/main.ts)
 //   moves (or the pointer holds it), then the lane takes over again.
 // - Beat grid: tempo and bar start estimated from the kick track (or typed / tapped); optional snapping.
 // Lanes, edited kicks and the grid are stored per song (name + duration) in localStorage, and export/import as JSON.
+// An exported file (v7) also carries the panel's settings (every control, the kinetics' (F, k) and ω swing), so
+// a render can be reproduced from the file and the song alone; importing it applies them.
 // ---------------------------------------------------------------------------
 import { $, BAND_EDGES, clamp } from './config.ts';
 import { FFT } from './fluid.ts';
 import { KickDetector, KICK, kickBiquad } from './kick.ts';
 import { audio, offline } from './audio.ts';
-import { hooks } from './state.ts';
-import { fmtT, waveform } from './ui.ts';
+import { hooks, prm, renderState } from './state.ts';
+import { fmtT, ui, waveform } from './ui.ts';
 import { midi } from './midiui.ts';
 import { saveBlob } from './desktop.ts';
 
@@ -179,6 +181,43 @@ function estimateGrid(ks, D) {
 }
 function normG(G) { const B = 4 * 60 / G.bpm; return { bpm: G.bpm, t0: ((G.t0 % B) + B) % B }; }
 
+// ---- panel settings snapshot (studio files v7, src/render.ts) ----
+// Every input and select of the panel by id, except: the grid choices (kept outside presets; a render sets its
+// own), the look and shape recipes (they only set other controls, which are stored themselves), the (F, k) and
+// swing sliders (stored per kinetics as prm.man / prm.kapM), files, and the MIDI, preset and readout sections
+// (but drive and jog swirl, which are settings).
+const SNAP_SKIP = new Set(['chemGrid', 'flowGrid', 'smoothView', 'surfaceLook', 'geoPreset', 'fF', 'fk', 'kap', 'seek']);
+function settingEls(): any[] {
+  return [...document.querySelectorAll('#panel input[id], #panel select[id]')].filter((e: any) =>
+    !SNAP_SKIP.has(e.id) && e.type !== 'file' && e.type !== 'button' &&
+    (!e.closest('[data-sec="midi"], [data-sec="presets"], [data-sec="readout"]') || e.id === 'drive' || e.id === 'swirl'));
+}
+export function captureSettings() {
+  const controls = {};
+  for (const e of settingEls()) controls[e.id] = e.type === 'checkbox' || e.type === 'radio' ? e.checked : e.value;
+  return { controls, man: JSON.parse(JSON.stringify(prm.man)), kapM: { ...prm.kapM }, audioFK: prm.audioFK };
+}
+// Applies a snapshot the way a hand would (set the value, fire the control's events): mode and kinetics first,
+// then selects, switches and sliders, twice, since a select can re-range or reset other controls. Returns the
+// ids that still differ (e.g. a control this page doesn't have).
+export function applySettings(s) {
+  if (!s?.controls) return [];
+  const c = s.controls, fire = (e, ...evs) => { for (const ev of evs) e.dispatchEvent(new Event(ev, { bubbles: true })); };
+  for (const id in s.man || {}) if (prm.man[id] && Array.isArray(s.man[id])) prm.man[id] = s.man[id].slice();
+  for (const id in s.kapM || {}) if (id in prm.kapM && Number.isFinite(s.kapM[id])) prm.kapM[id] = s.kapM[id];
+  for (const id of ['mode-sel', 'kin-sel']) { const e = $(id); if (e && id in c) { e.value = c[id]; fire(e, 'change'); } }   // always: setKin reloads (F, k)
+  const set = (e) => {
+    if (!(e.id in c) || e.id === 'mode-sel' || e.id === 'kin-sel') return;
+    if (e.type === 'checkbox' || e.type === 'radio') { if (e.checked !== !!c[e.id]) { e.checked = !!c[e.id]; fire(e, 'change'); } }
+    else if (String(e.value) !== String(c[e.id])) { e.value = c[e.id]; fire(e, ...(e.tagName === 'SELECT' ? ['change'] : ['input', 'change'])); }
+  };
+  const order = (e) => e.tagName === 'SELECT' ? 0 : e.type === 'checkbox' || e.type === 'radio' ? 1 : 2;
+  for (let pass = 0; pass < 2; pass++) for (const e of settingEls().sort((a, b) => order(a) - order(b))) set(e);
+  if (typeof s.audioFK === 'boolean') ui.setFK(s.audioFK);
+  const now = captureSettings().controls;
+  return Object.keys(c).filter((id) => String(now[id]) !== String(c[id]));
+}
+
 export const studio: any = (() => {
   let song = null, key = '';                // the buffer the data below belongs to
   let data = { bank: loadBank(), lanes: [], kicks: null, useKicks: true, grid: null };   // kicks: [[onset, rk, slot?]] once edited, else null; grid: {bpm, t0} if set by hand
@@ -196,7 +235,10 @@ export const studio: any = (() => {
   // ---- per-song storage ----
   const all = () => { try { return JSON.parse(localStorage.getItem(LS)) || {}; } catch { return {}; } };
   const laneOut = ({ id, on, pts, src }) => (src ? { id, on, pts, src } : { id, on, pts });
-  let motion:ReturnType<typeof motionTrack> = null;
+  let motion:ReturnType<typeof motionTrack> = null, motionLat = LAT;
+  // how long after its onset a kick fires: LAT live (as the detector would, and the 60 ms audio delay covers it),
+  // 0 in an HD render (no detector to match, and the audio is written undelayed)
+  const fireLat = () => renderState.on ? 0 : LAT;
   function save() {
     motion = null;
     if (!key) return;
@@ -309,7 +351,7 @@ export const studio: any = (() => {
     if (!data.useKicks || !ks || !song) { prevT = null; return null; }
     const t = audio.time, D = song.duration, out = [];
     if (prevT !== null) {
-      const due = (a, b) => { for (const [on, rk] of ks) { const f = on + LAT; if (f > a && f <= b) out.push({ t: f, rk }); } };
+      const lat = fireLat(), due = (a, b) => { for (const [on, rk] of ks) { const f = on + lat; if (f > a && f <= b) out.push({ t: f, rk }); } };
       if (t >= prevT && t - prevT < 0.25) due(prevT, t);
       else if (audio.loop && t < prevT && t + D - prevT < 0.25) { due(prevT, D); due(-1, t); }   // looped around
     }
@@ -375,8 +417,9 @@ export const studio: any = (() => {
     if (!song) { hooks.motion = preview ? previewMotion(preview.route,preview.age) : null; return; }
     const t = audio.time;
     if (hooks.custom) {
-      trigger = kickAtTime(data.bank, kicks(), t);
-      motion ??= motionTrack(data.bank,kicks());
+      trigger = kickAtTime(data.bank, kicks(), t, fireLat());
+      if (motion && motionLat !== fireLat()) motion = null;
+      motion ??= motionTrack(data.bank,kicks(),motionLat = fireLat());
     }
     hooks.motion = preview ? previewMotion(preview.route,preview.age) : hooks.custom ? motion(t) : null;
     if (active?.id==='spin') hooks.reading={base:0,result:hooks.motion?.spin || 0};
@@ -933,8 +976,8 @@ export const studio: any = (() => {
   // ---- export / import ----
   async function exportJSON() {
     if (!song) return;
-    const out = { app: 'Musical PDEs studio', v: 6, song: audio.name, duration: +song.duration.toFixed(3),
-      lanes: data.lanes.map(laneOut), kicks: data.kicks, useKicks: data.useKicks, grid: data.grid, bank: data.bank };
+    const out = { app: 'Musical PDEs studio', v: 7, song: audio.name, duration: +song.duration.toFixed(3),
+      lanes: data.lanes.map(laneOut), kicks: data.kicks, useKicks: data.useKicks, grid: data.grid, bank: data.bank, settings: captureSettings() };
     const name = (audio.name.replace(/\.[^.]+$/, '') || 'song').replace(/[\\/:*?"<>|]+/g, '_') + ' – studio.json';
     await saveBlob(new Blob([JSON.stringify(out, null, 1)], { type: 'application/json' }), name);
   }
@@ -944,8 +987,10 @@ export const studio: any = (() => {
       if (d?.kicks != null && (!Array.isArray(d.kicks) || !d.kicks.every(k => Array.isArray(k) && Number.isFinite(k[0]) && Number.isFinite(k[1])))) throw Error('invalid kick track');
       if (!d || !Array.isArray(d.lanes)) throw Error('not a studio file');
       adopt(d); save(); build();
+      const missing = d.settings ? applySettings(d.settings) : [];
       if (song && Math.abs((d.duration || 0) - song.duration) > 1)
         say(`That file was made for a ${fmtT(d.duration)} song; this one is ${fmtT(song.duration)}.`);
+      else if (d.settings) say(missing.length ? `Settings applied, except ${missing.join(', ')}.` : 'Lanes, kicks and the file\'s settings loaded.');
     } catch (e) { say('Could not read that file.'); }
   }
 
@@ -1020,7 +1065,14 @@ export const studio: any = (() => {
     });
     addEventListener('resize', draw);
   }
-  return { show, get open() { return open; }, get data() { return data; }, get kicks() { return kicks(); }, get found() { return found; },
+  // src/render.ts: the song starts over (lanes write again from their first point, the kick track from 0:00)
+  function rewind() {
+    check();
+    for (const l of data.lanes) { l.held = false; l.w = null; }
+    prevT = null; motion = null; preview = null; trigger = kickAtTime(data.bank, [], 0);
+    if (open) build();
+  }
+  return { show, rewind, captureSettings, applySettings, get song() { return song; }, get open() { return open; }, get data() { return data; }, get kicks() { return kicks(); }, get found() { return found; },
     get scanning() { return !!scan; }, get featScanning() { return !!fscan; }, get feats() { return feats; }, get view() { return view; }, get armed() { return armed; },
     grid, valueAt, laneAt, baseAt, simplify, estimateGrid, setArm, bake };
 })();

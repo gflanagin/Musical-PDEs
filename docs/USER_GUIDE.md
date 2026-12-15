@@ -401,8 +401,8 @@ song (matched by file name and length) and comes back when you load it again.
   first beat of a bar and keep tapping along (while paused, Tap puts a bar line at the playhead); **◂ ▸**
   move the grid by 10 ms (Shift: one beat), **Auto** goes back to the estimate. **Snap** makes new and dragged
   points and kicks land on the grid; hold Alt to place freely.
-- **Export** saves the song's lanes, kicks and grid as a file; **Import** loads one, for example on another
-  computer.
+- **Export** saves the song's lanes, kicks and grid as a file, with the panel's current settings; **Import**
+  loads one, for example on another computer, and applies the settings it carries.
 
 Lanes keep playing while Studio is closed.
 
@@ -425,6 +425,41 @@ the recording.
 - The video has the window's resolution and the frame rate your computer manages. Make the window
   large (or full screen) for a sharper video. Keep the tab in front while recording: browsers slow
   down hidden tabs, and the video then has very few frames.
+
+## Rendering an HD video
+
+A render plays the song again offline and saves every frame, at any size, so the video never drops a frame and
+the grids can be finer than your computer runs live. It uses everything the page shows (mode, view, settings,
+Studio lanes and kicks) and can change the grids and the look for the render only.
+
+Load the song (and its Studio file), open the Rec options (**▾** next to **● Rec**) and press **Render HD…**:
+
+- **From / To**: the range, as m:ss (remembered per song).
+- **Size**: 1080 × 1920 (vertical) by default, up to 4K.
+- **Chemistry grid / Flow grid**: finer grids show finer detail and take longer. With a 2048² chemistry grid
+  and a 512² flow, expect around a second per frame on a laptop GPU, so an hour or more per minute of video.
+- **Look**: a surface look for the render, or the current one.
+- **Quality**: **High** (the default) keeps the fine texture at constant quality; **Master** is near-lossless
+  and about twice the size; **Small** caps the video at 40 Mbit/s, which visibly blurs and blocks dense
+  patterns. Fine patterns need a lot of data: High is roughly 3 GB per minute of busy 1080 × 1920 video, less
+  while the picture is sparse.
+- **Smooth fine grids**: averages the chemistry cells under each pixel, as the panel option does. It starts as
+  the panel's setting; off keeps the sharpest detail.
+- **Start simulating**: how long before **From** the simulation starts (10 s by default), or at the song's start.
+  The pattern needs a few seconds to fill in; starting closer saves time on clips late in the song. Studio lanes
+  and kicks pick up wherever it starts. A different start gives a different (equally valid) pattern.
+- **Seed**: the random start; the same seed and start give the same video.
+
+Kicks come from your Studio kick track, edited or found by Studio, as they do live; the render waits for Studio
+to finish finding them, and each kick lands on the first frame at or after its onset. Only with the kick track off are kicks detected from the audio.
+
+**Start render** asks where to save the file, then writes it as it renders. A bar at the top shows progress
+and time left, with **Cancel**. At the end the page comes back while the browser checks and saves the file;
+for a file of several GB this can take a few minutes, and the bar shows how long it has been. Keep the window open and visible. The page goes back to its own grids, look and
+settings afterwards.
+
+Exporting a Studio file saves the panel's settings in it, and importing that file restores them, so a render
+can be repeated from the song and the file alone.
 
 ## Troubleshooting
 

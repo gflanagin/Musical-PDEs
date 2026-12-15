@@ -153,6 +153,6 @@ export const rec = (() => {
   setFrame(st.frame);
   if (!mimeType()) { btn.disabled = true; btn.title = 'This browser cannot record video'; }
   show();
-  return { frame, begin, end, toggle, get on() { return !!mr; }, get state() { return mr ? mr.state : 'off'; }, crop, mimeType, st };
+  return { frame, begin, end, toggle, closeMenu: () => openMenu(false), get on() { return !!mr; }, get state() { return mr ? mr.state : 'off'; }, crop, mimeType, st };
 })();
 window.__viz.rec = rec;

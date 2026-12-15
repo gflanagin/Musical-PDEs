@@ -513,6 +513,7 @@ export class GpuFluid {
   declare params: ArrayBuffer;
   declare vort: { x0: number, y0: number, target: number, rate: number, sigma: number, direct: boolean }[];
   declare maxSub: number; declare subCap: number; declare umaxHint: number | null; declare nEnc: number;
+  declare unlimited: number;   // > 0 (src/render.ts): the substep cap, with no GPU time limit
   declare subMs: number; declare ts: { q: GPUQuerySet, res: GPUBuffer, ring: { b: GPUBuffer, busy: boolean }[], pend: { b: GPUBuffer, busy: boolean, n: number } | null } | null;
 
   constructor(device: GPUDevice, opts: any = {}) {
@@ -532,7 +533,7 @@ export class GpuFluid {
     this.cfl = opts.cfl ?? 0.5; this.nu = opts.nu ?? 4e-3; this.mu = opts.mu ?? 0.2;
     this.uCap = opts.uCap ?? 1.2; this.wCap = opts.wCap ?? 5.0; this.phaseRate = opts.phaseRate ?? 1.2;
     this.rng = opts.rng || Math.random;
-    this.maxSub = opts.maxSub ?? maxSubFor(Math.sqrt(nx * ny / (this.sx * this.sy))); this.umaxHint = null; this.nEnc = this.maxSub; this.subMs = 0;
+    this.maxSub = opts.maxSub ?? maxSubFor(Math.sqrt(nx * ny / (this.sx * this.sy))); this.umaxHint = null; this.nEnc = this.maxSub; this.subMs = 0; this.unlimited = 0;
     // timed (the app): the cap starts at 16 and follows the measured cost per substep; untimed: 16. Tests that
     // pass opts.maxSub get that cap with no time limit.
     this.ts = opts.maxSub === undefined && device.features.has('timestamp-query') ? {
@@ -668,7 +669,7 @@ export class GpuFluid {
   // substeps to encode this frame: the cap, or (given a recent umax read back by FluidLink) what the CFL rule is
   // expected to need plus a margin, so idle substeps don't cost dispatches
   encodeCount(T: number) {
-    const cap = Math.min(this.maxSub, Math.floor(this.subCap));
+    const cap = this.unlimited && this.umaxHint !== null ? this.unlimited : Math.min(this.maxSub, Math.floor(this.subCap));
     if (this.umaxHint === null) return cap;
     const kmax = this.kmx || (this.nx === this.ny && this.sx === 1 && this.sy === 1 ? Math.SQRT2 * Math.floor(this.nx / 3)
       : Math.hypot(Math.floor(this.nx / 3) / this.sx, Math.floor(this.ny / 3) / this.sy)), safe = this.cfl / (Math.max(1.3 * this.umaxHint, 1e-3) * kmax);

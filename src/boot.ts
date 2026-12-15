@@ -7,7 +7,7 @@ import { CLA } from './chladni.ts';
 import { MAP, NFL, NGS, NW, ema } from './config.ts';
 import { StirGPU } from './stirgpu.ts';
 import { audio, feat, offline } from './audio.ts';
-import { WAVE, fluid, guard, prm, sim, trial, velData } from './state.ts';
+import { WAVE, fluid, guard, prm, renderState, sim, trial, velData } from './state.ts';
 import { KP, P, renderReady, canvas, chem, claF, gl, imgMask, imgUpload, imgS, measure, mfg, parts, pass, plate, pourSand, rdParams, reseed, state, uploadVel, wave, wgx } from './gpu.ts';
 import { COVER, reseedAll, setMode, step } from './sim.ts';
 import { imgRestore, loadDemo, setImage, setKin, start, ui } from './ui.ts';
@@ -17,7 +17,7 @@ import { lens } from './lens.ts';
 ui.init(); reseed(); imgRestore();
 export let last = performance.now(), fpsS = 60, cpuMs = 0;
 export function loop(now) {
-  if (trial?.rendering) { last=now; requestAnimationFrame(loop); return; }
+  if (trial?.rendering || renderState.on) { last=now; requestAnimationFrame(loop); return; }
   let dt = Math.min(0.05, Math.max(0, (now - last) / 1000)); last = now;
   if (offline.on) { dt = 1 / 60; offline.t += dt; if (offline.t > offline.buf.duration) offline.on = false; }
   if (dt > 0) fpsS = ema(fpsS, 1 / dt, dt, 0.5);

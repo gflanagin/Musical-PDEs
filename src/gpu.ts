@@ -224,6 +224,16 @@ export function syncDomain() {
     : $('metricFlow').disabled ? 'Flat flow on the chart. Set both repeat counts to 1 for surface flow.' : 'Flat flow on the chart';
   showGrid();
 }
+// src/render.ts: set the chemistry grid ('auto' or a side), flow grid and smoothing for a render without saving
+// them; returns the previous choices, to pass back afterwards
+export function setGrids(o: { chem?: string, flow?: number, smooth?: boolean }) {
+  const old = { chem: pref, flow: flowSide, smooth: smoothView.checked };
+  if (o.chem !== undefined) { if (!['auto','256','512','1024','2048'].includes(o.chem)) throw Error('Chemistry grid: auto, 256, 512, 1024 or 2048'); pref = o.chem; }
+  if (o.flow !== undefined) { if (!flowSizes.includes(o.flow)) throw Error('Flow grid: 64, 128, 256 or 512'); flowSide = o.flow; }
+  if (o.smooth !== undefined) smoothView.checked = o.smooth;
+  syncDomain(); showGrid();
+  return old;
+}
 grid.addEventListener('change', () => {
   if (!wgx.on) return;
   pref = grid.value;

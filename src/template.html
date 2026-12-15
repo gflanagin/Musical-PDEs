@@ -555,6 +555,17 @@ body[data-theme] #rec.on{background:#b3261e;border-color:#e0453a;color:#fff}
 #recMenu .seg{grid-template-columns:repeat(4,1fr)}
 #recMenu .chk{display:flex;align-items:center;gap:6px;margin:6px 0}
 #recNote{margin:6px 0 0;color:var(--dim);font-size:11.5px;line-height:1.4}
+#renderOpen{width:100%;margin-top:8px}
+#renderDlg{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:40;width:360px;max-width:calc(100vw - 24px);background:rgba(30,31,34,.98);border:1px solid #0c0d0e;box-shadow:inset 0 0 0 1px #2d2f33,0 14px 34px rgba(0,0,0,.55);border-radius:4px;padding:14px 16px;font-size:12.5px}
+#renderDlg h3{margin:0 0 4px;font-size:14px}
+#renderDlg .rd-sub,#rdNote{color:var(--dim);font-size:11.5px;line-height:1.4;margin:0 0 10px}
+#rdNote{margin:10px 0 0;min-height:1.4em}
+#renderDlg .rd-grid{display:grid;grid-template-columns:110px 1fr;gap:6px 10px;align-items:center}
+#renderDlg input,#renderDlg select{width:100%;box-sizing:border-box}
+#renderDlg input[type=checkbox]{width:auto}
+#renderDlg .chk{display:flex;align-items:center;gap:6px;margin:0;color:var(--dim)}
+#renderDlg .rd-btns{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
+#renderDlg button.primary{background:#ff8f3f;color:#1a0f06;font-weight:600}
 #recMask{position:fixed;pointer-events:none;outline:1px solid rgba(255,255,255,.5);box-shadow:0 0 0 100vmax rgba(5,7,11,.6)}
 #studio{position:fixed;left:14px;right:14px;bottom:86px;max-height:46vh;display:flex;flex-direction:column;background:var(--glass);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:14px;padding:8px 12px 10px;font-size:12.5px;transition:opacity .25s}
 #studio[hidden]{display:none}
@@ -761,6 +772,33 @@ body.rec #recMask{outline-color:#e0453a}
   <div class="seg" id="recFrame" role="radiogroup" aria-label="Frame"><button role="radio" data-f="win" aria-checked="true">Window</button><button role="radio" data-f="16:9" aria-checked="false">16:9</button><button role="radio" data-f="9:16" aria-checked="false">9:16</button><button role="radio" data-f="1:1" aria-checked="false">1:1</button></div>
   <label class="chk"><input type="checkbox" id="recRestart" checked> Start the song from the beginning</label>
   <p id="recNote"></p>
+  <button id="renderOpen" type="button" title="Render the song offline at any size, frame by frame (slower than real time)">Render HD…</button>
+</div>
+
+<div id="renderDlg" role="dialog" aria-modal="true" aria-labelledby="rdTitle" hidden>
+  <h3 id="rdTitle">Render HD video</h3>
+  <p class="rd-sub">Plays the song again offline and saves every frame, so nothing is dropped. Uses the current settings,
+    Studio lanes and kicks; the grids and look below apply to the render only.</p>
+  <div class="rd-grid">
+    <label for="rdFrom">From</label><input id="rdFrom" type="text" inputmode="numeric" value="0:00" aria-label="Start time (m:ss)">
+    <label for="rdTo">To</label><input id="rdTo" type="text" inputmode="numeric" value="" aria-label="End time (m:ss)">
+    <label for="rdSize">Size</label>
+    <select id="rdSize"><option value="1080x1920">1080 × 1920 (vertical)</option><option value="1920x1080">1920 × 1080</option>
+      <option value="1080x1080">1080 × 1080</option><option value="2160x3840">2160 × 3840 (4K vertical)</option><option value="3840x2160">3840 × 2160 (4K)</option></select>
+    <label for="rdChem">Chemistry grid</label>
+    <select id="rdChem"><option value="512">512²</option><option value="1024">1024²</option><option value="2048">2048²</option></select>
+    <label for="rdFlow">Flow grid</label>
+    <select id="rdFlow"><option value="64">64²</option><option value="128">128²</option><option value="256">256²</option><option value="512">512²</option></select>
+    <label for="rdLook">Look</label><select id="rdLook"><option value="">As now</option></select>
+    <label for="rdQuality">Quality</label>
+    <select id="rdQuality"><option value="q20">High: constant quality</option><option value="q16">Master: near-lossless (largest)</option><option value="b40">Small: 40 Mbit/s (visibly compressed)</option></select>
+    <label for="rdSmooth">Smooth fine grids</label><label class="chk"><input type="checkbox" id="rdSmooth"> Average the cells under each pixel</label>
+    <label for="rdWarm">Start simulating</label>
+    <select id="rdWarm" aria-label="How long before the start time the simulation begins"><option value="all">At the song's start</option><option value="30">30 s before</option><option value="10">10 s before</option><option value="5">5 s before</option></select>
+    <label for="rdSeed">Seed</label><input id="rdSeed" type="number" min="1" step="1" value="1" aria-label="Random seed (the same seed gives the same video)">
+  </div>
+  <p id="rdNote"></p>
+  <div class="rd-btns"><button id="rdCancel" type="button">Cancel</button><button id="rdStart" type="button" class="primary">Start render</button></div>
 </div>
 
 <style>

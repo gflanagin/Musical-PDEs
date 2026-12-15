@@ -18,7 +18,10 @@ import { mfg, state, trail } from './gpu.ts';
 export const hooks: any = { step: null, kicks: null };
 export let trial = null;
 export function setTrial(t) { trial = t; }   // src/lab.ts
-export const randomFor = name => trial ? trial.random(name) : Math.random();
+// HD render (src/render.ts): while on, the frame loop and window resizes leave the simulation and canvas
+// alone, and rng(name) replaces Math.random (seeded streams, as the lab's)
+export const renderState: { on: boolean, rng: ((name: string) => number) | null } = { on: false, rng: null };
+export const randomFor = name => trial ? trial.random(name) : renderState.rng ? renderState.rng(name) : Math.random();
 export let fluid: any = new SpectralFluid({ n: NFL, shells: SHELLS, rng: () => randomFor('fluid') });
 export function setFluid(f) { fluid = f; }   // src/gpu.ts: the GPU fluid while the WebGPU backend runs the stirred mode
 export const velData = new Float32Array(NFL * NFL * 4);

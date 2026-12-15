@@ -103,7 +103,8 @@ export async function makeDemo(sr) {
 }
 
 // ---- offline mode: fixed 60 Hz timestep, spectrum computed from the buffer (mimics AnalyserNode) ----
-export const offline = { on: false, t: 0, buf: null, fft: new FFT(2048), re: new Float64Array(2048), im: new Float64Array(2048),
+export const offline = { on: false, t: 0, buf: null, mix: false,   // mix: the spectrum of the stereo mix (as the AnalyserNode hears it), not channel 0
+  fft: new FFT(2048), re: new Float64Array(2048), im: new Float64Array(2048),
   win: Float64Array.from({ length: 2048 }, (_, i) => 0.42 - 0.5 * Math.cos(2 * Math.PI * i / 2048) + 0.08 * Math.cos(4 * Math.PI * i / 2048)),
   spectrum(db, buffer=this.buf, time=this.t, mix=false) {
     const ch = buffer.getChannelData(0), N = 2048, end = Math.floor(time * buffer.sampleRate);
@@ -114,6 +115,8 @@ export const offline = { on: false, t: 0, buf: null, fft: new FFT(2048), re: new
   },
   // kick detections in the samples since the last call (mono mix, as the worklet hears it)
   det: null, pos: 0, mono: null,
+  // start detecting at song time t (a fresh detector: the samples before t are skipped, not replayed)
+  seek(t: number) { const sr = this.buf.sampleRate; this.det = new KickDetector(sr); this.pos = Math.min(Math.floor(t * sr), this.buf.length); this.t = t; },
   kicks() {
     const b = this.buf, sr = b.sampleRate, end = Math.min(Math.floor(this.t * sr), b.length);
     if (!this.det || this.det.sr !== sr || end < this.pos) { this.det = new KickDetector(sr); this.pos = 0; }
@@ -217,7 +220,7 @@ export const feat: any = {
     }
     const an = audio.analyser, n = 1024, sr = offline.on ? offline.buf.sampleRate : audio.ctx.sampleRate;
     if (!this.db || this.db.length !== n) { this.db = new Float32Array(n); this.prev = new Float32Array(n); }
-    if (trial) offline.spectrum(this.db,audio.buffer,trial.time,true); else if (offline.on) offline.spectrum(this.db); else an.getFloatFrequencyData(this.db);
+    if (trial) offline.spectrum(this.db,audio.buffer,trial.time,true); else if (offline.on) offline.spectrum(this.db,offline.buf,offline.t,offline.mix); else an.getFloatFrequencyData(this.db);
     const hz = this.hz = sr / 2048;
     let flux = 0, bflux = 0, num = 0, den = 0, tot = 0;
     const E = new Float64Array(this.nb), cnt = new Float64Array(this.nb);

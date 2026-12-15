@@ -26,11 +26,11 @@ function add(out:Motion,r:Route,age:number,gain:number) {
 
 // Prefix sums describe fully settled kicks. Only kicks from the last five seconds
 // can still be moving, so seeks cost a binary search plus a bounded local scan.
-export function motionTrack(bank:Bank, kicks:Parameters<typeof resolveKick>[1][]) {
+export function motionTrack(bank:Bank, kicks:Parameters<typeof resolveKick>[1][], lat = LAT) {
   const entries:{t:number,route:Route,gain:number,total:Motion}[]=[];
   const total=zero();
   for (const kick of kicks) {
-    const {routes,intensity}=resolveKick(bank,kick), t=kick[0]+LAT;
+    const {routes,intensity}=resolveKick(bank,kick), t=kick[0]+lat;
     for (const r of routes) {
       if (!r.on || (r.mode!=='accumulate' && !isSpeed(r.id))) continue;
       const delta=zero(), duration=r.ms/1000;

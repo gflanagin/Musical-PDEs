@@ -238,5 +238,7 @@ void main(){
   bind('lnBul', 'bul', (v) => (v ? (v > 0 ? '+' : '−') + Math.abs(v).toFixed(2) : 'off'));
   bind('lnKick', 'kick', (v) => (v ? (v > 0 ? '+' : '−') + Math.abs(v).toFixed(2) : 'off'));
   place();
-  return { st, on, apply, applyGL };
+  // src/render.ts: start the spin and the camera's travel from 0, as a fresh page does
+  function rewind() { st.phase = 0; phase = 0; }
+  return { st, on, apply, applyGL, rewind };
 })();

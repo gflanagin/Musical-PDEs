@@ -103,16 +103,17 @@ export function overlay(base:Route[], extra?:Route[]) {
   if (!extra?.length) return base;
   return [...extra, ...base.filter(r => !extra.some(x => x.id === r.id))];
 }
-// Resolve the most recent trigger directly from the timeline, including after seeks.
-export function kickAtTime(bank: Bank, ks: [number,number,number?,Route[]?][], time: number) {
+// Resolve the most recent trigger directly from the timeline, including after seeks. lat: how long after its
+// onset a kick fires (LAT live, as the detector would; 0 in a render, which has no detector to match).
+export function kickAtTime(bank: Bank, ks: [number,number,number?,Route[]?][], time: number, lat = LAT) {
   let lo = 0, hi = ks.length;
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
-    if (ks[mid][0] + LAT <= time) lo = mid + 1;
+    if (ks[mid][0] + lat <= time) lo = mid + 1;
     else hi = mid;
   }
   const kick = ks[lo-1];
-  return {...resolveKick(bank,kick), age:kick ? (time - (kick[0]+LAT))*1000 : Infinity};
+  return {...resolveKick(bank,kick), age:kick ? (time - (kick[0]+lat))*1000 : Infinity};
 }
 export function resolveKick(bank:Bank, kick:[number,number,number?,Route[]?]) {
   const slot = slotOf(bank, kick), key = slots[slot];
