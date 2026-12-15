@@ -13,7 +13,7 @@
 // buffers are laid out as readPixels returns a texture (row-major from row 0).
 // ---------------------------------------------------------------------------
 import { RD } from './rd.ts';
-import { surfaceShader, strips, segments } from './geometry.ts';
+import { surfaceShader, surfaceLight, strips, segments } from './geometry.ts';
 import { uniformPath } from './domain.ts';
 import { surfaceMetric, type MetricSettings } from './metric.ts';
 
@@ -58,7 +58,8 @@ const SPEC = {
   lens: layout([['uRes','v2'], ['uBloom','f'], ['uMir','i'], ['uN','f'], ['uRot','f'], ['uTw','f'], ['uExp','f'], ['uSpan','v2']]),
   surface: layout([['res','v2'], ['shape','i'], ['exterior','i'], ['phase','f'], ['fov','f'], ['roll','f'],
     ['bend','f'], ['tiles','f'], ['tilt','f'], ['distance','f'], ['lobes','f'], ['depth','f'], ['twists','f'],
-    ['displace','f'], ['wind','v2'], ['radius','f'], ['copies','f'], ['clipScale','v2'], ['softness','f'], ['boundary','i'], ['across','f']]),
+    ['displace','f'], ['wind','v2'], ['radius','f'], ['copies','f'], ['clipScale','v2'], ['softness','f'], ['boundary','i'], ['across','f'],
+    ['material','i'], ['angle','f'], ['focus','f']]),
   trk: layout([['uH','f'], ['uDt','f'], ['uSeed','f'], ['uNG','f'], ['uPush','v2'], ['uSub','i']]),
   pt: layout([['uRes','v2'], ['uT0','v2'], ['uZoom','f'], ['uWs','f'], ['uUs','f'], ['uA','f'], ['uHue','f'],
     ['uPer','f'], ['uTN','u'], ['uCol','i'], ['uLine','u'], ['uCm','a3:16'], ['uCmN','i'], ['uPeriod','f'], ['uBC','i'], ['uStretch','v2']]),
@@ -575,7 +576,9 @@ struct Point { @builtin(position) pos: vec4f, @location(0) color: vec3f };
 const SURFACE = `fn tint(rgb: vec3f) -> vec3f {
   let axis = vec3f(0.577350269);
   return clamp(rgb*u.uTint.x + cross(axis, rgb)*u.uTint.y + axis*dot(axis, rgb)*(1.0 - u.uTint.x), vec3f(0.0), vec3f(1.0)); }
-fn shadeSurface(pc: vec2f, b: f32, c: f32, gain: f32, fwc: f32) -> vec3f {
+// The relief's slopes (ns lights, slope feeds the materials) and the Curvature and Occlusion factors.
+struct Terms { ns: vec2f, slope: vec2f, crest: f32, cavity: f32 }
+fn surfaceTerms(pc: vec2f, b: f32, gain: f32) -> Terms {
   let xp = heightAt(pc + vec2f(1, 0)); let xm = heightAt(pc - vec2f(1, 0));
   let yp = heightAt(pc + vec2f(0, 1)); let ym = heightAt(pc - vec2f(0, 1));
   let gx = xp - xm; let gy = yp - ym;
@@ -592,47 +595,28 @@ fn shadeSurface(pc: vec2f, b: f32, c: f32, gain: f32, fwc: f32) -> vec3f {
       cavity += dot(walls, vec2f(1.0));
     }
   }
-  let N = normalize(vec3f(-normalSlope*u.uRelief, 1.0));
+  var crest = 1.0;
+  if (u.uDetail.y > 0.0) { crest = 1.0 + 0.65*u.uDetail.y*tanh(clamp((4.0*b - xp - xm - yp - ym)*gain*u.uRelief*2.0, -20.0, 20.0)); }
+  var hollow = 1.0;
+  if (u.uDetail.z > 0.0) { hollow = 1.0 - 0.8*u.uDetail.z*(1.0 - exp(-2.0*cavity)); }
+  return Terms(normalSlope, slope, crest, hollow);
+}
+${surfaceLight}
+fn shadeSurface(pc: vec2f, b: f32, c: f32, gain: f32, fwc: f32) -> vec3f {
+  let tm = surfaceTerms(pc, b, gain);
+  let N = normalize(vec3f(-tm.ns*u.uRelief, 1.0));
   let turn = mat2x2f(cos(u.uAngle), sin(u.uAngle), -sin(u.uAngle), cos(u.uAngle));
   let L = normalize(vec3f(turn*vec2f(-0.45, 0.55), 0.75));
-  let dif = max(dot(N, L), 0.0); let spec = pow(max(dot(reflect(-L, N), vec3f(0, 0, 1)), 0.0), 28.0);
-  let base = tint(cmap(c));
-  var col = base*(0.35 + 0.85*dif) + 0.35*spec*c;
-  let rim = 1.0 - N.z;
-  if (u.uMaterial == 1 || u.uMaterial == 2) {
-    let r = reflect(vec3f(0, 0, -1), N);
-    let y = dot(r.xy, L.xy) + 0.16*r.z;
-    let sky = smoothstep(-0.12, 0.35, y);
-    let strips = exp(-70.0*(y - 0.39)*(y - 0.39)) + 0.6*exp(-180.0*(y + 0.28)*(y + 0.28));
-    if (u.uMaterial == 1) { col = mix(vec3f(0.86, 0.91, 1.0), base, 0.36)*(0.06 + 0.54*sky + strips) + 0.35*spec; }
-    else { col = base*(0.045 + 0.12*dif + rim*0.8) + vec3f(0.82, 0.88, 1.0)*(0.32*strips + spec*spec); }
-  } else if (u.uMaterial == 3) {
-    let film = 0.5 + 0.5*cos(6.28318*(1.6*rim + 0.28*c) + vec3f(0, 2.1, 4.2));
-    col = mix(base, film, 0.72)*(0.28 + 0.85*dif) + 0.45*spec + 0.15*rim;
-  } else if (u.uMaterial == 4) {
-    let edge = 1.0 - exp(-2.2*length(slope));
-    col = base*(0.08 + 0.16*dif + 1.3*edge) + 0.32*edge*edge;
-  } else if (u.uMaterial == 5) {
-    col = base*(0.14 + 0.92*dif);
-  } else if (u.uMaterial == 6) {
-    let seam = exp(-45.0*(c - 0.32)*(c - 0.32))*smoothstep(0.015, 0.4, length(slope));
-    col = base*(0.035 + 0.12*dif + 1.4*seam) + vec3f(1.0, 0.52, 0.08)*pow(seam, 5.0) + 0.18*spec;
-  } else if (u.uMaterial == 7) {
-    let d = min(abs(c - 0.38), abs(c - 0.79));
-    let width = max(0.012, 0.6*fwc);
-    let line = (1.0 - smoothstep(0.0, width, d))*smoothstep(0.0, 0.08, length(slope));
-    col = base*(0.025 + 0.45*exp(-20.0*d) + 1.1*line) + 0.32*line;
-  } else if (u.uMaterial == 8) {
-    let edge = smoothstep(0.0, 1.0, rim);
-    col = base*(0.22 + 0.36*dif) + vec3f(0.29, 0.52, 0.10)*edge + 0.12*sqrt(spec);
-  }
-  if (u.uDetail.y > 0.0) {
-    let crest = tanh(clamp((4.0*b - xp - xm - yp - ym)*gain*u.uRelief*2.0, -20.0, 20.0));
-    col *= 1.0 + 0.65*u.uDetail.y*crest;
-  }
-  if (u.uDetail.z > 0.0) { col *= 1.0 - 0.8*u.uDetail.z*(1.0 - exp(-2.0*cavity)); }
+  var col = lightSurface(tint(cmap(c)), c, N, vec3f(0, 0, 1), L, surfaceAux(u.uMaterial, c, length(tm.slope), fwc), u.uMaterial);
+  col *= tm.crest;
+  col *= tm.cavity;
   return col;
-}`;
+}
+// With a 3D surface the draw pass writes a G-buffer instead of a lit picture; the surface pass lights it
+// with the mesh's own normals. Slopes are converted from chemistry cells to picture texels (cpp: cells per
+// texel along the texture's u and v axes, signed) with the height in texel units.
+struct GOut { @location(0) rest: vec4f, @location(1) paint: vec4f, @location(2) slope: vec4f }
+fn texelSlope(ns: vec2f, cpp: vec2f) -> vec2f { return ns*u.uRelief*cpp/sqrt(abs(cpp.x*cpp.y)); }`;
 
 // Draw both sheets side by side. Hardware filtering (including displacement
 // mipmaps) then sees the correct neighbours across the reversed seam.
@@ -640,7 +624,92 @@ const atlas = `
 fn chartUV(p: vec2f) -> vec2f {
   return vec2f(fract(2.0*p.x),select(p.y,1.0-p.y,p.x>=0.5));
 }`;
-const DRAW = (M, bc: number) => `
+const DRAW_FS = `@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  let fcd = vec2f(pos.x, u.uRes.y - pos.y);      // gl_FragCoord (origin bottom left)
+  let n = vec2f(f32(NS),f32(NY));
+  var uv = (fcd - 0.5*u.uRes)/min(u.uRes.x, u.uRes.y)/u.uZoom*(min(n.x,n.y)/n) + 0.5;
+  if (u.uPeriod>0.0) { uv = (fcd/u.uRes-0.5)*u.uPeriod+0.5; }
+  if (BC!=0) { uv = chartUV(fcd/u.uRes); }
+  let pc = fract(uv)*n;
+  let b = heightAt(pc);
+  let c = smoothstep(HS.x, HS.y, b);
+  let fwc = fwidthFine(c);   // (GLSL fwidth: implementation-defined; fine is closer to WebGL here)
+  // relief per chemistry cell (a smoothed draw's cell spans uCell of them), so smoothing keeps the slopes
+  var chem = vec3f(0.0); if (u.uView < 2) { chem = shadeSurface(pc, b, c, HS.z/max(u.uCell, 1.0), fwc); }
+  let w = velC(fract(uv)).z;
+  let tw = tanh(clamp(0.35*w, -20.0, 20.0));
+  // the 3D surfaces' relief: whatever field sets the palette in this view
+  var relief = c;
+  if (u.uView == 2) { relief = min(1.0, abs(tw)*1.4); }
+  let flow = mix(vec3f(0.10, 0.55, 0.95), vec3f(0.98, 0.35, 0.30), 0.5 + 0.5*tw)*min(1.0, abs(tw)*1.4);
+  var bg = vec3f(0.025, 0.03, 0.05);
+  if (u.uView == 1 || u.uView == 2) { bg += 0.22*flow; }
+  var col = mix(bg, chem, smoothstep(0.0, 0.35, c));
+  if (u.uView == 2) { col = bg*0.4 + 0.9*flow + 0.10*c; }
+  if (u.uWaveVis > 0.0) {
+    let q = vec2i(fract(uv)*f32(NA)); let e = wav[q.y*NA + q.x].z;
+    let ring = min(1.0, sqrt(max(e, 0.0)/u.uE0));
+    if (!((bitcast<u32>(ring) & 0x7f800000u) == 0x7f800000u)) { col += u.uWaveVis*0.28*vec3f(0.55, 0.85, 1.0)*ring*ring; }
+  }
+  if (u.uTrOn > 0.0) {
+    let trailRes = vec2f(textureDimensions(trail));
+    let pixel = select(pos.xy/u.uRes*trailRes,chartUV(pos.xy/u.uRes)*vec2f(ceil(0.5*trailRes.x),trailRes.y),BC!=0);
+    let tr = 1.0-exp(-max(textureLoad(trail,min(vec2i(pixel),vec2i(trailRes)-1),0).rgb,vec3f(0)));
+    col = select(1.0-(1.0-col)*(1.0-tr),bg*0.6+tr,u.uView==3);
+    if (u.uView == 3) { relief = max(tr.r, max(tr.g, tr.b)); }
+  } else if (u.uView == 3) { col = bg*0.6; relief = 0.0; }
+  if (any(col != col)) { col = vec3f(0.0); }
+  col *= 1.0 + u.uFlash*0.35;
+  if (u.uFocus > 0.0) {
+    let d = length(fcd - 0.5*u.uRes)/min(u.uRes.x, u.uRes.y);
+    let r = mix(0.5*length(u.uRes)/min(u.uRes.x, u.uRes.y) + 0.15, 0.45, u.uFocus);
+    col *= 1.0 - 0.60*smoothstep(r - 0.15, r + 0.15, d);
+  }
+  let v = fcd/u.uRes - 0.5;
+  if (u.uPeriod==0.0) { col *= 1.0 - 0.35*dot(v, v); }
+  return vec4f(pow(max(col, vec3f(0.0)), vec3f(0.9)), select(1.0,relief,u.uGeometry!=0));
+}`;
+const DRAW_G = `@fragment fn fs(@builtin(position) pos: vec4f) -> GOut {
+  let fcd = vec2f(pos.x, u.uRes.y - pos.y);
+  let n = vec2f(f32(NS),f32(NY));
+  var uv = (fcd - 0.5*u.uRes)/min(u.uRes.x, u.uRes.y)/u.uZoom*(min(n.x,n.y)/n) + 0.5;
+  var cpp = vec2f(1.0, -1.0)*min(n.x,n.y)/(min(u.uRes.x,u.uRes.y)*u.uZoom);
+  if (u.uPeriod>0.0) { uv = (fcd/u.uRes-0.5)*u.uPeriod+0.5; cpp = vec2f(1.0, -1.0)*n*u.uPeriod/u.uRes; }
+  if (BC!=0) { uv = chartUV(fcd/u.uRes); cpp = vec2f(2.0, select(-1.0, 1.0, fcd.x >= 0.5*u.uRes.x))*n/u.uRes; }
+  let pc = fract(uv)*n;
+  let b = heightAt(pc);
+  let c = smoothstep(HS.x, HS.y, b);
+  let fwc = fwidthFine(c);
+  let tm = surfaceTerms(pc, b, HS.z/max(u.uCell, 1.0));
+  let w = velC(fract(uv)).z;
+  let tw = tanh(clamp(0.35*w, -20.0, 20.0));
+  let flow = mix(vec3f(0.10, 0.55, 0.95), vec3f(0.98, 0.35, 0.30), 0.5 + 0.5*tw)*min(1.0, abs(tw)*1.4);
+  var bg = vec3f(0.025, 0.03, 0.05);
+  if (u.uView == 1 || u.uView == 2) { bg += 0.22*flow; }
+  // col = rest + weight·(lit palette color); height is what the displacement follows
+  var rest = bg*0.6; var weight = 0.0; var height = 0.0;
+  if (u.uView < 2) { let k = smoothstep(0.0, 0.35, c); rest = bg*(1.0 - k); weight = k; height = c; }
+  else if (u.uView == 2) { rest = bg*0.4 + 0.9*flow + 0.10*c; height = min(1.0, abs(tw)*1.4); }
+  if (u.uWaveVis > 0.0) {
+    let q = vec2i(fract(uv)*f32(NA)); let e = wav[q.y*NA + q.x].z;
+    let ring = min(1.0, sqrt(max(e, 0.0)/u.uE0));
+    if (!((bitcast<u32>(ring) & 0x7f800000u) == 0x7f800000u)) { rest += u.uWaveVis*0.28*vec3f(0.55, 0.85, 1.0)*ring*ring; }
+  }
+  if (u.uTrOn > 0.0) {
+    let trailRes = vec2f(textureDimensions(trail));
+    let pixel = select(pos.xy/u.uRes*trailRes,chartUV(pos.xy/u.uRes)*vec2f(ceil(0.5*trailRes.x),trailRes.y),BC!=0);
+    let tr = 1.0-exp(-max(textureLoad(trail,min(vec2i(pixel),vec2i(trailRes)-1),0).rgb,vec3f(0)));
+    if (u.uView == 3) { rest = bg*0.6 + tr; height = max(tr.r, max(tr.g, tr.b)); }
+    else { rest = rest*(1.0 - tr) + tr; weight *= 1.0 - (tr.r + tr.g + tr.b)/3.0; }
+  }
+  if (any(rest != rest)) { rest = vec3f(0.0); }
+  var paint = tint(cmap(c));
+  if (b != b || any(paint != paint)) { paint = vec3f(0.0); weight = 0.0; height = 0.0; }
+  let flash = 1.0 + u.uFlash*0.35;
+  return GOut(vec4f(rest*flash, height), vec4f(paint, weight*flash*tm.crest*tm.cavity),
+    vec4f(texelSlope(tm.ns, cpp), surfaceAux(u.uMaterial, c, length(tm.slope), fwc), c));
+}`;
+const DRAW = (M, bc: number, g = false) => `
 override NY: i32 = 512;
 override NS: i32 = 512; override NA: i32 = 256;
 @group(0) @binding(1) var<storage, read> chem: array<vec2f>;
@@ -659,80 +728,10 @@ ${CMAP}
 fn heightAt(p: vec2f) -> f32 { return H(bil(p)); }
 ${SURFACE}
 ${FULLSCREEN}
-@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
-  let fcd = vec2f(pos.x, u.uRes.y - pos.y);      // gl_FragCoord (origin bottom left)
-  let n = vec2f(f32(NS),f32(NY));
-  var uv = (fcd - 0.5*u.uRes)/min(u.uRes.x, u.uRes.y)/u.uZoom*(min(n.x,n.y)/n) + 0.5;
-  if (u.uPeriod>0.0) { uv = (fcd/u.uRes-0.5)*u.uPeriod+0.5; }
-  if (BC!=0) { uv = chartUV(fcd/u.uRes); }
-  let pc = fract(uv)*n;
-  let b = heightAt(pc);
-  let c = smoothstep(HS.x, HS.y, b);
-  let fwc = fwidthFine(c);   // (GLSL fwidth: implementation-defined; fine is closer to WebGL here)
-  // relief per chemistry cell (a smoothed draw's cell spans uCell of them), so smoothing keeps the slopes
-  var chem = vec3f(0.0); if (u.uView < 2) { chem = shadeSurface(pc, b, c, HS.z/max(u.uCell, 1.0), fwc); }
-  let w = velC(fract(uv)).z;
-  let tw = tanh(clamp(0.35*w, -20.0, 20.0));
-  let flow = mix(vec3f(0.10, 0.55, 0.95), vec3f(0.98, 0.35, 0.30), 0.5 + 0.5*tw)*min(1.0, abs(tw)*1.4);
-  var bg = vec3f(0.025, 0.03, 0.05);
-  if (u.uView == 1 || u.uView == 2) { bg += 0.22*flow; }
-  var col = mix(bg, chem, smoothstep(0.0, 0.35, c));
-  if (u.uView == 2) { col = bg*0.4 + 0.9*flow + 0.10*c; }
-  if (u.uWaveVis > 0.0) {
-    let q = vec2i(fract(uv)*f32(NA)); let e = wav[q.y*NA + q.x].z;
-    let ring = min(1.0, sqrt(max(e, 0.0)/u.uE0));
-    if (!((bitcast<u32>(ring) & 0x7f800000u) == 0x7f800000u)) { col += u.uWaveVis*0.28*vec3f(0.55, 0.85, 1.0)*ring*ring; }
-  }
-  if (u.uTrOn > 0.0) {
-    let trailRes = vec2f(textureDimensions(trail));
-    let pixel = select(pos.xy/u.uRes*trailRes,chartUV(pos.xy/u.uRes)*vec2f(ceil(0.5*trailRes.x),trailRes.y),BC!=0);
-    let tr = 1.0-exp(-max(textureLoad(trail,min(vec2i(pixel),vec2i(trailRes)-1),0).rgb,vec3f(0)));
-    col = select(1.0-(1.0-col)*(1.0-tr),bg*0.6+tr,u.uView==3);
-  } else if (u.uView == 3) { col = bg*0.6; }
-  if (any(col != col)) { col = vec3f(0.0); }
-  col *= 1.0 + u.uFlash*0.35;
-  if (u.uFocus > 0.0) {
-    let d = length(fcd - 0.5*u.uRes)/min(u.uRes.x, u.uRes.y);
-    let r = mix(0.5*length(u.uRes)/min(u.uRes.x, u.uRes.y) + 0.15, 0.45, u.uFocus);
-    col *= 1.0 - 0.60*smoothstep(r - 0.15, r + 0.15, d);
-  }
-  let v = fcd/u.uRes - 0.5;
-  if (u.uPeriod==0.0) { col *= 1.0 - 0.35*dot(v, v); }
-  return vec4f(pow(max(col, vec3f(0.0)), vec3f(0.9)), select(1.0,c,u.uGeometry!=0));
-}`;
+${g ? DRAW_G : DRAW_FS}`;
 
 // Both additional modes use the same camera, lighting and palette as stirred chemistry.
-const FIELD_DRAW = (sand: boolean, bc: number) => `
-${chart(bc)}
-${atlas}
-override NS: i32 = 256; override NA: i32 = 256; override NV: i32 = 64;
-@group(0) @binding(1) var<storage,read> field: array<vec4f>;
-@group(0) @binding(2) var trail: texture_2d<f32>;
-@group(0) @binding(4) var<storage,read> wav: array<vec4f>;
-${SPEC.draw.wgsl}
-${CMAP}
-fn cellAt(p: vec2i) -> vec4f {
-  let q = p & vec2i(NS-1);
-  return field[q.y*NS+q.x];
-}
-fn sampleField(p: vec2f) -> vec4f {
-  let t=p-0.5; let i=vec2i(floor(t)); let f=fract(t);
-  return mix(mix(cellAt(i),cellAt(i+vec2i(1,0)),f.x),mix(cellAt(i+vec2i(0,1)),cellAt(i+vec2i(1,1)),f.x),f.y);
-}
-fn heightAt(p: vec2f) -> f32 {
-  ${sand ? `var q = clamp(vec2i(p),vec2i(0),vec2i(u.uRes)-1);
-  if (u.uPeriod>0.0) { q = vec2i(fract(p/u.uRes)*u.uRes)%vec2i(u.uRes); }
-  if (BC!=0) {
-    let size = vec2f(ceil(0.5*u.uRes.x),u.uRes.y);
-    q = min(vec2i(fold((floor(p)+0.5)/size)*size),vec2i(size)-1);
-  }
-  let pixel = vec2i(q.x,i32(u.uRes.y)-1-q.y);
-  return 1.0-exp(-max(textureLoad(trail,pixel,0).r,0.0));` :
-  `return log(1.0+max(sampleField(p).z,0.0))/log(1.0+u.uMref);`}
-}
-${SURFACE}
-${FULLSCREEN}
-@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+const FIELD_FS = (sand: boolean) => `@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   var fcd = vec2f(pos.x,u.uRes.y-pos.y);
   var uv = (fcd-0.5*u.uRes)/min(u.uRes.x,u.uRes.y)/u.uZoom+0.5;
   if (u.uPeriod>0.0) { uv = (fcd/u.uRes-0.5)*u.uPeriod+0.5; }
@@ -769,7 +768,83 @@ ${FULLSCREEN}
   if (u.uPeriod==0.0) { col *= 1.0-0.35*dot(v,v); }
   return vec4f(pow(max(col,vec3f(0)),vec3f(0.9)),select(1.0,${sand ? 't' : 'tone'},u.uGeometry!=0));
 }`;
+const FIELD_G = (sand: boolean) => `@fragment fn fs(@builtin(position) pos: vec4f) -> GOut {
+  var fcd = vec2f(pos.x,u.uRes.y-pos.y);
+  var uv = (fcd-0.5*u.uRes)/min(u.uRes.x,u.uRes.y)/u.uZoom+0.5;
+  var cpp = ${sand ? 'vec2f(1.0,-1.0)' : 'vec2f(1.0,-1.0)*f32(NS)/(min(u.uRes.x,u.uRes.y)*u.uZoom)'};
+  if (u.uPeriod>0.0) { uv = (fcd/u.uRes-0.5)*u.uPeriod+0.5; ${sand ? '' : 'cpp = vec2f(1.0,-1.0)*f32(NS)*u.uPeriod/u.uRes;'} }
+  if (BC!=0) {
+    let flip = select(-1.0,1.0,fcd.x>=0.5*u.uRes.x);
+    let sheet = chartUV(fcd/u.uRes);
+    fcd = sheet*vec2f(ceil(0.5*u.uRes.x),u.uRes.y);
+    uv = ${sand ? 'sheet*2.0' : 'sheet*vec2f(0.5,select(1.0,0.5,BC==4))'};
+    cpp = ${sand ? 'vec2f(2.0*ceil(0.5*u.uRes.x)/u.uRes.x,flip)' : 'vec2f(f32(NS)/u.uRes.x,f32(NS)*select(1.0,0.5,BC==4)*flip/u.uRes.y)'};
+  }
+  ${sand ? `
+  var bg = vec3f(0.028,0.03,0.04);
+  if (u.uVib>0.0) {
+    let a = sampleField(uv*(0.5*f32(NS))).x;
+    if (a==a) { bg += u.uVib*0.12*tint(cmap(clamp(0.3*a,0.0,1.0)))*(1.0-exp(-0.7*max(a,0.0))); }
+  }
+  let t = heightAt(fcd); let c = 0.2+0.8*t; let fw = fwidthFine(c);
+  let tm = surfaceTerms(fcd,t,2.0);
+  var paint = tint(cmap(c));
+  var rest = bg*(1.0-t); var weight = t*tm.crest*tm.cavity; let height = t;
+  if (u.uFlatSand!=0) { rest += paint*t; weight = 0.0; }
+  let flash = 1.0+u.uFlash*0.25;` : `
+  let pc = fract(uv)*f32(NS);
+  let b = heightAt(pc); let c = clamp(b,0.0,1.0); let fw = fwidthFine(c);
+  let tm = surfaceTerms(pc,b,6.0);
+  var paint = tint(cmap(c));
+  var bg = vec3f(0.025,0.03,0.05);
+  if (u.uView==1) { bg += 0.10*vec3f(0.25,0.55,0.95)*(0.5+0.5*tanh(clamp(-4.0*cellAt(vec2i(pc)).w,-20.0,20.0))); }
+  let k = smoothstep(0.08,0.45,b);
+  var rest = bg*(1.0-k); var weight = k*tm.crest*tm.cavity; let height = c;
+  if (u.uWaveVis>0.0) {
+    let q = vec2i(fract(uv)*f32(NA));
+    let ring = min(1.0,sqrt(max(wav[q.y*NA+q.x].z,0.0)/u.uE0));
+    if (ring==ring) { rest += u.uWaveVis*0.28*vec3f(0.55,0.85,1.0)*ring*ring; }
+  }
+  let flash = 1.0+u.uFlash*0.35;`}
+  if (any(rest!=rest)) { rest = vec3f(0); }
+  if (any(paint!=paint) || weight!=weight) { paint = vec3f(0); weight = 0.0; }
+  return GOut(vec4f(rest*flash,select(height,0.0,height!=height)),vec4f(paint,weight*flash),
+    vec4f(texelSlope(tm.ns,cpp),surfaceAux(u.uMaterial,c,length(tm.slope),fw),c));
+}`;
+const FIELD_DRAW = (sand: boolean, bc: number, g = false) => `
+${chart(bc)}
+${atlas}
+override NS: i32 = 256; override NA: i32 = 256; override NV: i32 = 64;
+@group(0) @binding(1) var<storage,read> field: array<vec4f>;
+@group(0) @binding(2) var trail: texture_2d<f32>;
+@group(0) @binding(4) var<storage,read> wav: array<vec4f>;
+${SPEC.draw.wgsl}
+${CMAP}
+fn cellAt(p: vec2i) -> vec4f {
+  let q = p & vec2i(NS-1);
+  return field[q.y*NS+q.x];
+}
+fn sampleField(p: vec2f) -> vec4f {
+  let t=p-0.5; let i=vec2i(floor(t)); let f=fract(t);
+  return mix(mix(cellAt(i),cellAt(i+vec2i(1,0)),f.x),mix(cellAt(i+vec2i(0,1)),cellAt(i+vec2i(1,1)),f.x),f.y);
+}
+fn heightAt(p: vec2f) -> f32 {
+  ${sand ? `var q = clamp(vec2i(p),vec2i(0),vec2i(u.uRes)-1);
+  if (u.uPeriod>0.0) { q = vec2i(fract(p/u.uRes)*u.uRes)%vec2i(u.uRes); }
+  if (BC!=0) {
+    let size = vec2f(ceil(0.5*u.uRes.x),u.uRes.y);
+    q = min(vec2i(fold((floor(p)+0.5)/size)*size),vec2i(size)-1);
+  }
+  let pixel = vec2i(q.x,i32(u.uRes.y)-1-q.y);
+  return 1.0-exp(-max(textureLoad(trail,pixel,0).r,0.0));` :
+  `return log(1.0+max(sampleField(p).z,0.0))/log(1.0+u.uMref);`}
+}
+${SURFACE}
+${FULLSCREEN}
+${g ? FIELD_G(sand) : FIELD_FS(sand)}`;
 
+// the draw pass's format for a 3D surface: three rgba16float targets (see GOut)
+const GBUF = 'gbuffer';
 const COMPUTE = new Set(['trk', 'iseed', 'adv', 'splat', 'rd', 'wave', 'wfill']);
 export const STIR_PASSES = new Set([...COMPUTE, 'draw', 'claf', 'clad', 'sand', 'sseed']);
 
@@ -794,6 +869,10 @@ export class StirGPU {
   declare wideDepth: GPUTexture;
   declare clampSampler: GPUSampler;
   declare levels: GPUTextureView[];
+  // G-buffer of a 3D surface (textures and their mip views), and the draw parameters its lighting uses
+  declare gbuf: { tex: GPUTexture[], levels: GPUTextureView[][] } | null;
+  declare look: any;
+  declare surfaceOn: () => boolean;
   declare sampler: GPUSampler;
   declare needsLens: () => boolean;
   declare surfacePeriod: () => number;
@@ -852,7 +931,7 @@ export class StirGPU {
   }
 
   // ---- pipelines (compiled on first use, per kinetics) ----
-  pipe(id, kin, fmt?: GPUTextureFormat, side = this.ngs, rows = this.rows) {
+  pipe(id, kin, fmt?: GPUTextureFormat | typeof GBUF, side = this.ngs, rows = this.rows) {
     const bc = this.boundary?.() || 0;
     const curved = id==='rd' && !!this.metric;
     const key = side + 'x' + rows + ':' + id + ':' + (id === 'trk' ? this.side : kin) + ':' + (fmt || '') + ':' + bc + (curved ? ':surface' : '');
@@ -860,9 +939,11 @@ export class StirGPU {
     if (p) return p;
     const M = RD[kin], dev = this.dev, n = { NS: this.ngs, NY: this.rows, AY: this.nw, NA: this.nw, ...this.flow, NI: this.imageSide };
     if (id === 'draw' || id === 'clad' || id === 'crowd') {
-      const module = dev.createShaderModule({ code: id === 'draw' ? DRAW(M,bc) : FIELD_DRAW(id === 'clad',bc), label: 'draw ' + kin });
+      const g = fmt === GBUF;
+      const module = dev.createShaderModule({ code: id === 'draw' ? DRAW(M,bc,g) : FIELD_DRAW(id === 'clad',bc,g), label: 'draw ' + kin });
+      const targets = g ? [0, 1, 2].map(() => ({ format: 'rgba16float' as GPUTextureFormat })) : [{ format: fmt }];
       p = dev.createRenderPipeline({ layout: dev.createPipelineLayout({ bindGroupLayouts: [this.ld] }),
-        vertex: { module, entryPoint: 'vs' }, fragment: { module, entryPoint: 'fs', targets: [{ format: fmt }], constants: { ...(id === 'draw' ? { NS:side, NY:rows, ...this.flow } : { NS:Number(kin), NV: this.nfl }), NA: this.nw } },
+        vertex: { module, entryPoint: 'vs' }, fragment: { module, entryPoint: 'fs', targets, constants: { ...(id === 'draw' ? { NS:side, NY:rows, ...this.flow } : { NS:Number(kin), NV: this.nfl }), NA: this.nw } },
         primitive: { topology: 'triangle-list' } });
     } else {
       const wave = id === 'wave' || id === 'advw';
@@ -1053,8 +1134,20 @@ export class StirGPU {
     }
     return this.levels[0];
   }
+  // the G-buffer at the picture's size and mip count (lensSource first)
+  gbufferViews(w: number, h: number) {
+    const t = this.gbuf?.tex[0];
+    if (!t || t.width !== w || t.height !== h || t.mipLevelCount !== this.levels.length) {
+      this.gbuf?.tex.forEach((x) => x.destroy());
+      const tex = [0, 1, 2].map(() => this.dev.createTexture({ size: [w, h], mipLevelCount: this.levels.length, format: 'rgba16float',
+        usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING }));
+      this.gbuf = { tex, levels: tex.map((x) => Array.from({ length: this.levels.length }, (_, baseMipLevel) =>
+        x.createView({ baseMipLevel, mipLevelCount: 1 }))) };
+    }
+    return this.gbuf.levels.map((l) => l[0]);
+  }
   screenPass(src: GPUTextureView, view: GPUTextureView, fmt: GPUTextureFormat, params?) {
-    const key = params ? 'lens:'+fmt : 'downsample';
+    const key = (params ? 'lens:' : 'downsample:')+fmt;
     if (!this.pipes.has(key)) {
       const module = this.dev.createShaderModule({ label: key, code: params ? LENS : DOWNSAMPLE });
       this.pipes.set(key, this.dev.createRenderPipeline({ layout: 'auto', vertex: { module },
@@ -1096,8 +1189,10 @@ export class StirGPU {
       pathBuffer.unmap();
       this.pathBuffers.set(path,pathBuffer);
     }
+    const look = this.look || {};
     const offset = this.uni(SPEC.surface, params, { copies: params.continuous ? 1 : this.copies || 1, across:params.across || 1,
-      clipScale: [params.res[0]/span[0], params.res[1]/span[1]] });
+      clipScale: [params.res[0]/span[0], params.res[1]/span[1]],
+      material: look.uMaterial || 0, angle: look.uAngle || 0, focus: look.uFocus || 0 });
     const rp = this.encoder().beginRenderPass({
       colorAttachments: [{ view, loadOp: 'clear', clearValue: [0,0,0,1], storeOp: 'store' }],
       depthStencilAttachment: { view: this[depthKey].createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'discard' }
@@ -1105,18 +1200,24 @@ export class StirGPU {
     rp.setPipeline(pipe);
     rp.setBindGroup(0, this.dev.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [
       { binding: 0, resource: { buffer: this.arena, offset, size: UBIND } },
-      { binding: 1, resource: this.picture.createView() }, { binding: 2, resource: periodic ? this.repeatSampler : params.boundary===4 ? this.stripSampler : this.sampler },
-      { binding: 3, resource: { buffer:pathBuffer } }
+      { binding: 1, resource: this.gbuf.tex[0].createView() }, { binding: 2, resource: periodic ? this.repeatSampler : params.boundary===4 ? this.stripSampler : this.sampler },
+      { binding: 3, resource: { buffer:pathBuffer } },
+      { binding: 4, resource: this.gbuf.tex[1].createView() }, { binding: 5, resource: this.gbuf.tex[2].createView() }
     ] }));
     const density = params.displace ? 2 : 1;
-    rp.draw(2*(segments*density+1), strips*density); rp.end();
+    // A displaced Möbius strip or Klein bottle draws both faces of a thickened sheet (see geometry.ts).
+    const faces = params.displace && (params.shape === 4 || params.shape === 5) ? 2 : 1;
+    rp.draw(2*(segments*density+1), strips*density*faces); rp.end();
   }
   lens(params, target?: GPUTextureView) {
     if (!this.picture) return;
     const output = target || this.ctx.getCurrentTexture().createView();
     const fmt = target ? 'rgba8unorm' : this.format;
     let source = this.picture;
-    if (params.surface || params.uBloom) for (let i = 1; i < this.levels.length; i++)
+    if (params.surface && !this.gbuf) { this.flush(); return; }
+    if (params.surface) for (const l of this.gbuf.levels) for (let i = 1; i < l.length; i++)
+      this.screenPass(l[i-1], l[i], 'rgba16float');
+    else if (params.uBloom) for (let i = 1; i < this.levels.length; i++)
       this.screenPass(this.levels[i-1], this.levels[i], 'rgba8unorm');
     if (params.surface) {
       // Lens rotation is an inverse sample transform. Apply its inverse to
@@ -1161,6 +1262,10 @@ export class StirGPU {
       params = {...params,uRes:[Math.min(max,Math.max(output[0],this.ngs*sheets)),Math.min(max,Math.max(256,this.rows))]};
     }
     const view = target || (post ? this.lensSource(params.uRes[0], params.uRes[1],output) : this.ctx.getCurrentTexture().createView());
+    // A 3D surface is lit in its own pass: write the unlit G-buffer instead of the picture.
+    const geometry = !target && post && !!this.surfaceOn?.();
+    const gviews = geometry ? this.gbufferViews(params.uRes[0], params.uRes[1]) : null;
+    if (geometry) this.look = params;
     // smoothing: with more than ~1.4 chemistry cells per screen pixel, draw a 2^j-box-averaged copy
     // (2^j ≈ cells per pixel; every kinetics' H is linear, so this is the pixel average of H)
     let side = this.ngs, rows = this.rows, cell = 1;
@@ -1176,7 +1281,7 @@ export class StirGPU {
         field = this.disp;
       }
     }
-    const pipe = this.pipe(kind, kin, post ? 'rgba8unorm' : fmt || this.format, side, rows);
+    const pipe = this.pipe(kind, kin, geometry ? GBUF : post ? 'rgba8unorm' : fmt || this.format, side, rows);
     // Only intermediate pictures can use alpha as a height channel.
     const off = this.uni(SPEC.draw, params, { uCell: cell, uPeriod: period, uGeometry: post ? 1 : 0 });
     field ||= this.chem.s[this.chem.cur];
@@ -1189,7 +1294,9 @@ export class StirGPU {
         { binding: 3, resource: { buffer: this.vel } }, { binding: 4, resource: { buffer: this.wave.s[this.wave.cur] } }] });
       this.groups.set(key, g);
     }
-    const rp = this.encoder().beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 1 } }] });
+    const colorAttachments: GPURenderPassColorAttachment[] = gviews ? gviews.map((v) => ({ view: v, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 0 } }))
+      : [{ view, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 1 } }];
+    const rp = this.encoder().beginRenderPass({ colorAttachments });
     rp.setPipeline(pipe); rp.setBindGroup(0, g, [off]); rp.draw(3); rp.end();
     if (!post) this.flush();
   }

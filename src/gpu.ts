@@ -221,7 +221,7 @@ export function syncDomain() {
   $('flowInfo').textContent = !plan?.active ? '' : c && g.metric
     ? 'Conformal chart · '+(c.sx*c.Ly/(c.sy*c.Lx)).toFixed(2)+':1'+(Math.abs(c.gam) > 1e-6 ? ' · shear '+c.gam.toFixed(2) : '')
       +' · distortion '+((c.distortion-1)*100).toFixed(2)+'%'
-    : 'Flat flow on the chart';
+    : $('metricFlow').disabled ? 'Flat flow on the chart. Set both repeat counts to 1 for surface flow.' : 'Flat flow on the chart';
   showGrid();
 }
 grid.addEventListener('change', () => {
@@ -557,6 +557,7 @@ async function initWebGPU() {
     if (glOK) { gl.bindFramebuffer(gl.FRAMEBUFFER, state[chem.cur].f); const b = new Float32Array(NGS * NGS * 4); gl.readPixels(0, 0, NGS, NGS, gl.RGBA, gl.FLOAT, b); st.setChem(b); }
     st.needsLens = () => wgx.needsLens?.();
     st.surfacePeriod = () => wgx.surfacePeriod?.() || 0;
+    st.surfaceOn = () => !!wgx.surfaceOn?.();
     st.continuous = () => prm.mode==='gs' && !!wgx.domain?.().active;
     st.boundary = () => wgx.boundary?.() || 0;
     st.clearWave();

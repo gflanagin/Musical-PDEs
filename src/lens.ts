@@ -80,6 +80,7 @@ void main(){
     return { bulge, twist, rot, bloom, active: !!((wgActive() && geo.Shape) || on.mir || rot || (on.spin && st.spin) || twist || bulge || bloom) };
   }
   wgx.needsLens = () => !sim.hold && view().active;
+  wgx.surfaceOn = () => !sim.hold && !!geo.Shape;
   wgx.boundary = () => geo.BC && (geo.Shape === 4 || geo.Shape === 5) ? geo.Shape : 0;
   wgx.surfacePeriod = () => !sim.hold && (geo.Shape === 2 || geo.Shape === 6 || wgx.boundary()) ? (prm.mode === 'cla' ? 2 : 1) : 0;
   function apply(dt) {
@@ -109,14 +110,16 @@ void main(){
       phase = (phase + value('geoSpeed') * dt / 360) % 2;
       const exterior = geo.Camera===1, knot = geo.Shape===6, loop = knot || geo.Shape===2;
       const plan = wgx.domain();
-      const tiles = loop || plan.active ? Math.round(value('geoTiles')) : 1;
+      // Aggregation and Chladni repeat their square tile a whole number of times along and around (no zoom).
+      const repeats = prm.mode!=='gs' && (loop || plan.twisted);
+      const tiles = loop || plan.active || repeats ? Math.round(value('geoTiles')) : 1;
       const tube = loop || geo.Shape===1;
       return wgx.st.lens({ ...params, surface: {
         res: params.uRes, shape: geo.Shape, exterior: geo.Camera, phase: (phase+value('geoTravel')/360)%2,
         fov: value('geoFov')*D, roll: (value('geoRoll')%360)*D,
         bend: geo.Shape===2 ? value('geoBend') : geo.Bend,
-        tiles: plan.twisted ? (plan.active ? Math.min(19,2*Math.floor(tiles/2)+1) : 1) : tiles,
-        across: plan.transverse, continuous: plan.active,
+        tiles: plan.twisted ? (plan.active || repeats ? Math.min(19,2*Math.floor(tiles/2)+1) : 1) : tiles,
+        across: plan.active ? plan.transverse : repeats && geo.Shape!==4 ? geo.Across : 1, continuous: plan.active || repeats,
         tilt: (exterior ? value('geoTilt') : geo.Tilt)*D, distance: exterior ? value('geoDistance') : geo.Distance,
         lobes: tube ? Math.round(value('geoLobes')) : geo.Lobes, depth: tube ? value('geoDepth') : geo.Depth,
         twists: tube ? Math.round(value('geoTwists')) : geo.Twists, displace: value('geoDisplace'),
@@ -187,13 +190,16 @@ void main(){
     $('domainControls').hidden=!gpuAvailable || prm.mode!=='gs';
     ratio.closest('.row').hidden=domainMode.value!=='custom';
     $('zoom').closest('.row').hidden=prm.mode!=='gs' || (gpuAvailable && (plan.active || plan.twisted));
-    const odd = plan.active && plan.twisted;
+    const repeats = gpuAvailable && prm.mode!=='gs' && (loop || plan.twisted);
+    $('mzoom').closest('.row').hidden=prm.mode!=='mfg' || repeats;
+    $('czoom').closest('.row').hidden=prm.mode!=='cla' || repeats;
+    const odd = (plan.active || repeats) && plan.twisted;
     $('geoTiles').step=odd ? '2' : '1';
     $('geoTiles').max=odd ? '19' : '20';
     if (odd && geo.Tiles!==plan.along) {
       geo.Tiles=plan.along; $('geoTiles').value=String(geo.Tiles); $('geoTilesv').textContent=String(geo.Tiles);
     }
-    const visible = { Bend: geo.Shape === 2, Tiles: loop || odd, Across: plan.active && geo.Shape!==4,
+    const visible = { Bend: geo.Shape === 2, Tiles: loop || odd, Across: (plan.active || repeats) && geo.Shape!==4,
       Knot: knot, Radius: knot, BC: geo.Shape===4 || geo.Shape===5,
       Tilt: geo.Camera === 1, Distance: geo.Camera === 1, Lobes: tube, Depth: tube, Twists: tube };
     $('geoCamera').options[0].textContent = geo.Shape === 4 ? 'Follow strip' : geo.Shape === 5 ? 'Follow bottle' : 'Interior';

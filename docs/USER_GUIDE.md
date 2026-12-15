@@ -112,6 +112,8 @@ Two chemicals react while the flow carries them.
     pattern to a torus or knot, or to a Möbius strip or Klein bottle with **Match surface**.
     The aspect estimates the length divided by the width or mean tube circumference.
     **Along path** and **Around tube** repeat the pattern and adjust the automatic aspect.
+    In Aggregation and Chladni the same two counts set how many times the square tile repeats
+    around a torus, knot, or matched strip or bottle; Zoom is hidden there.
     A reversed seam requires an odd count along the path. The strip has reflecting edges
     and no repeats across its width. The bottle wraps around its tube.
   - **Surface diffusion** is on by default for these four surfaces in automatic and custom
@@ -129,8 +131,12 @@ Two chemicals react while the flow carries them.
   - For cylinders, tori and knots, raise **Lobe depth** above zero to shape the tunnel.
     **Lobes** counts peaks around each cross-section and **Tube twist** spirals them along the path.
   - **Displacement** deforms the mesh using chemical concentration, crowd density or sand
-    coverage. Negative values reverse the effect. Raise **Smoothing** to soften sharp peaks
+    coverage, whichever field sets the colors (|vorticity| in the Vorticity view, trails in Tracers
+    only). Negative values reverse the effect. Raise **Smoothing** to soften sharp peaks
     without blurring the colors. Displacement doubles mesh resolution along each axis.
+    A one-sided surface has no outward direction, so the Möbius strip and Klein bottle become a
+    sheet whose thickness follows the pattern, bulging equally on both faces; negative values
+    thicken the background instead.
   - **Follow strip** rides above the Möbius ribbon. **Follow bottle** traces the Klein
     bottle's neck, body and rolled rim. Both cameras take two laps to return to their
     starting orientation. Choose **Exterior** to see the neck pass through the wall.
@@ -146,7 +152,8 @@ Two chemicals react while the flow carries them.
     twisted seam without a break and slides along the strip's edges. The readout shows the flow
     grid. Changing surface or repeats restarts the flow, which spins up again within a second or two.
     Thin tubes such as knots cannot hold the largest eddies across their width, so the low bands
-    drive jets around the tube instead. Legacy square keeps the square flow.
+    drive jets around the tube instead. Legacy square keeps the square flow. Both switches grey out
+    when the repeat counts rule them out.
   - **Surface flow** (on by default, with the same availability as surface diffusion) solves the
     flow on the curved surface itself: eddies keep their physical size as they move between the
     outside and inside of a torus or through the bottle's neck, and the surface's curvature enters
@@ -448,7 +455,7 @@ Open **Look** under **View** for chemicals and sand or **Distance and view** for
 
 ### Surface controls
 
-In **View**, try **Aurum + Liquid chrome + Orbit** for metallic ridges or **Abyss + Bioluminescent** for luminous boundaries. Relief scales the apparent slopes. Music + orbit steers the light with spectral brightness and raises relief on kicks. These controls leave the simulation unchanged.
+In **View**, try **Aurum + Liquid chrome + Orbit** for metallic ridges or **Abyss + Bioluminescent** for luminous boundaries. Relief scales the apparent slopes. Music + orbit steers the light with spectral brightness and raises relief on kicks. These controls leave the simulation unchanged. On a 3D surface (View → Geometry) the lighting follows the shape: the light stays fixed relative to the camera, reflections and rims move as the surface turns, and displaced bumps are lit by their own slopes.
 
 Colors is shared across modes. Color motion applies to all three surfaces. Original keeps the palette default, Static freezes its hue, Spectral drift rotates hue with brightness and loudness, and Cycle takes 24 seconds per turn. Grays stay neutral. To restore the original surface, choose Shifting hues, Original, Classic, Fixed and 1x relief.
 

@@ -1,9 +1,56 @@
 /** Parametric surfaces. Each instance draws one longitudinal strip. */
 export const strips = 128, segments = 384;
+/** Lighting shared by the flat draw (stirgpu.ts) and the surfaces: base color, palette value c, unit normal N,
+ * unit direction to the eye V and to the light L. aux is the material's slope-dependent term (surfaceAux). */
+export const surfaceLight = `
+fn surfaceAux(material: i32, c: f32, slope: f32, fwc: f32) -> f32 {
+  if (material == 4) { return 1.0 - exp(-2.2*slope); }
+  if (material == 6) { return exp(-45.0*(c - 0.32)*(c - 0.32))*smoothstep(0.015, 0.4, slope); }
+  if (material == 7) {
+    let d = min(abs(c - 0.38), abs(c - 0.79));
+    let width = max(0.012, 0.6*fwc);
+    return (1.0 - smoothstep(0.0, width, d))*smoothstep(0.0, 0.08, slope);
+  }
+  return 0.0;
+}
+fn lightSurface(base: vec3f, c: f32, N: vec3f, V: vec3f, L: vec3f, aux: f32, material: i32) -> vec3f {
+  let dif = max(dot(N, L), 0.0); let spec = pow(max(dot(reflect(-L, N), V), 0.0), 28.0);
+  var col = base*(0.35 + 0.85*dif) + 0.35*spec*c;
+  let rim = 1.0 - dot(N, V);
+  if (material == 1 || material == 2) {
+    let r = reflect(-V, N);
+    let y = dot(r, L - V*dot(L, V)) + 0.16*dot(r, V);
+    let sky = smoothstep(-0.12, 0.35, y);
+    let strips = exp(-70.0*(y - 0.39)*(y - 0.39)) + 0.6*exp(-180.0*(y + 0.28)*(y + 0.28));
+    if (material == 1) { col = mix(vec3f(0.86, 0.91, 1.0), base, 0.36)*(0.06 + 0.54*sky + strips) + 0.35*spec; }
+    else { col = base*(0.045 + 0.12*dif + rim*0.8) + vec3f(0.82, 0.88, 1.0)*(0.32*strips + spec*spec); }
+  } else if (material == 3) {
+    let film = 0.5 + 0.5*cos(6.28318*(1.6*rim + 0.28*c) + vec3f(0, 2.1, 4.2));
+    col = mix(base, film, 0.72)*(0.28 + 0.85*dif) + 0.45*spec + 0.15*rim;
+  } else if (material == 4) {
+    col = base*(0.08 + 0.16*dif + 1.3*aux) + 0.32*aux*aux;
+  } else if (material == 5) {
+    col = base*(0.14 + 0.92*dif);
+  } else if (material == 6) {
+    col = base*(0.035 + 0.12*dif + 1.4*aux) + vec3f(1.0, 0.52, 0.08)*pow(aux, 5.0) + 0.18*spec;
+  } else if (material == 7) {
+    let d = min(abs(c - 0.38), abs(c - 0.79));
+    col = base*(0.025 + 0.45*exp(-20.0*d) + 1.1*aux) + 0.32*aux;
+  } else if (material == 8) {
+    let edge = smoothstep(0.0, 1.0, rim);
+    col = base*(0.22 + 0.36*dif) + vec3f(0.29, 0.52, 0.10)*edge + 0.12*sqrt(spec);
+  }
+  return col;
+}`;
 export const surfaceShader = `
+${surfaceLight}
 @group(0) @binding(1) var picture: texture_2d<f32>;
 @group(0) @binding(2) var linear: sampler;
 @group(0) @binding(3) var<storage, read> arcInverse: array<f32>;
+// The draw pass's G-buffer: (unlit background and overlays, displacement height), (palette color, its weight),
+// (height slope per picture texel, material term, palette value).
+@group(0) @binding(4) var palette: texture_2d<f32>;
+@group(0) @binding(5) var slopes: texture_2d<f32>;
 // Keep whole laps for the orientation of the bottle's second sheet.
 // UVs and tube twist stay in distance coordinates, including at the last vertex.
 fn pathParameter(distanceTurns: f32) -> f32 {
@@ -16,7 +63,12 @@ const tau = 6.283185307;
 struct Vertex {
   @builtin(position) clip: vec4f,
   @location(0) uv: vec2f,
-  @location(1) light: f32,
+  @location(1) fade: f32,
+  @location(2) p: vec3f,       // camera space (eye at the origin, looking along +z, y up)
+  @location(3) n: vec3f,       // outward normal of this face
+  @location(4) pu: vec3f,      // ∂p/∂(picture texel), undisplaced
+  @location(5) pv: vec3f,
+  @location(6) disp: vec2f,    // displacement along n per unit height, mip level of the height
 }
 fn turn(p: vec2f, a: f32) -> vec2f {
   return vec2f(cos(a)*p.x-sin(a)*p.y, sin(a)*p.x+cos(a)*p.y);
@@ -81,16 +133,8 @@ fn bottleFrame(s: f32, b: f32) -> Frame {
   let y = normalize(cross(f,v));
   return Frame(bottlePoint(s,b),mat3x3f(cross(y,f),y,f));
 }
-@vertex fn vs(@builtin(vertex_index) i: u32, @builtin(instance_index) j: u32) -> Vertex {
-  let grid = vec2f(${segments},${strips})*select(1.0,2.0,u.displace!=0.0);
-  let s = f32(i/2u)/grid.x;
-  let t = f32(j+i%2u)/grid.y;
-  let a = tau*s;
-  let b = tau*t;
-  let angle = tau*u.phase;
-  let ring = vec2f(cos(b),sin(b));
+fn uvAt(s: f32, t: f32) -> vec2f {
   let inside = u.exterior == 0;
-  let tube = u.shape==1 || u.shape==2 || u.shape==6;
   let z = select(6.0*s-3.0,64.0*s*s,inside);
   var uv = vec2f(2.0*s,2.0*t);
   if (u.shape==1) { uv.x = z/4.0+select(0.0,u.phase*2.0,inside); }
@@ -98,26 +142,20 @@ fn bottleFrame(s: f32, b: f32) -> Frame {
   if (u.shape==3) { uv = vec2f((s+u.phase)*2.0,1.0-t); }
   if (u.shape==6) { uv = vec2f(s*u.tiles,t*u.across)*u.copies; }
   if (u.boundary!=0) { uv = vec2f(0.5*s*u.tiles,t*u.across); }
-
-  // The draw pass stores the normalized field (before palette and light) in alpha.
-  var relief = 0.0;
-  if (u.displace!=0.0) {
-    // Filter to the vertex spacing, independent of viewport and texture repeats.
-    var span = vec2f(2.0);
-    if (u.shape==1) { span.x = select(1.5,32.0*s,inside); }
-    if (u.shape==3) { span.y = 1.0; }
-    if (u.shape==2 || u.shape==6) { span = vec2f(u.tiles,u.across)*u.copies; }
-    if (u.boundary!=0) { span = vec2f(0.5*u.tiles,u.across); }
-    let texels = vec2f(textureDimensions(picture));
-    let footprint = span*texels/grid;
-    let lod = max(0.0,log2(max(footprint.x,footprint.y))+u.softness);
-    let d = 0.55*exp2(min(lod,f32(textureNumLevels(picture)-1u)))/texels;
-    let e = vec2f(d.x,-d.y);
-    let avg = 0.25*(textureSampleLevel(picture,linear,uv+d,lod).a+textureSampleLevel(picture,linear,uv-d,lod).a
-                   +textureSampleLevel(picture,linear,uv+e,lod).a+textureSampleLevel(picture,linear,uv-e,lod).a);
-    relief = u.displace*(avg-0.5);
-  }
-  var radius = 1.0+relief;
+  return uv;
+}
+struct Placed { p: vec3f, n: vec3f, fade: f32 }
+// The surface point in camera space: relief scales tube radii (orientable surfaces), thick offsets a face of
+// the thickened strip or bottle along face·n.
+fn place(s: f32, t: f32, relief: f32, thick: f32, face: f32, needN: bool) -> Placed {
+  let a = tau*s;
+  let b = tau*t;
+  let angle = tau*u.phase;
+  let ring = vec2f(cos(b),sin(b));
+  let inside = u.exterior == 0;
+  let tube = u.shape==1 || u.shape==2 || u.shape==6;
+  let z = select(6.0*s-3.0,64.0*s*s,inside);
+  var radius = select(1.0+relief,1.0,u.shape==4 || u.shape==5);
   if (tube) {
     let twist = select(a, z*0.5, u.shape==1);
     radius *= 1.0 + u.depth*cos(u.lobes*(b+u.twists*twist));
@@ -125,7 +163,6 @@ fn bottleFrame(s: f32, b: f32) -> Frame {
   var p: vec3f;
   var n: vec3f;
   var bound = 1.0;
-  var shade = 1.0;
   if (u.shape == 1) {
     p = vec3f(ring*radius,z);
     n = vec3f(ring,0);
@@ -148,50 +185,150 @@ fn bottleFrame(s: f32, b: f32) -> Frame {
     if (inside) {
       let eye = knot(tau*pathParameter(fract(u.phase)));
       p = transpose(eye.basis)*(p-eye.origin);
+      n = transpose(eye.basis)*n;
     }
   } else if (u.shape==5) {
     let meridian = pathParameter(s);
-    p = bottle(meridian,b,radius)-vec3f(0.32,-0.4,0);
-    n = bottleFrame(meridian,b).basis[1];
+    // The frame costs four more profile evaluations: skip it for the tangent differences.
+    if (needN || thick != 0.0) { n = bottleFrame(meridian,b).basis[1]; }
+    p = bottle(meridian,b,1.0)+face*thick*n-vec3f(0.32,-0.4,0);
     bound = 3.55;
     if (inside) {
       let eye = bottleFrame(pathParameter(u.phase),0.0);
       p = transpose(eye.basis)*(p+vec3f(0.32,-0.4,0)-eye.origin);
       p = vec3f(p.x,turn(p.yz-vec2f(0.52,0),-0.38));
+      n = transpose(eye.basis)*n;
+      n = vec3f(n.x,turn(n.yz,-0.38));
     }
   } else {
-    // Signed ribbon displacement reverses with the transverse coordinate.
     let frame = halfFrame(a,0.0);
-    p = frame.origin+frame.basis*vec3f(2.0*t-1.0,relief*sin(0.5*a),0);
     n = normalize(cross(along(a)*(3.0+(2.0*t-1.0)*cos(a*0.5))
         +frame.basis[1]*(t-0.5),frame.basis[0]));
+    p = frame.origin+frame.basis[0]*(2.0*t-1.0)+face*thick*n;
     bound = 4.2;
     if (inside) {
       let eye = halfFrame(angle,0.0);
       p = transpose(eye.basis)*(p-eye.origin);
       p = vec3f(p.x,turn(p.yz-vec2f(0.65,0),-0.33));
+      n = transpose(eye.basis)*n;
+      n = vec3f(n.x,turn(n.yz,-0.33));
     }
   }
+  var fade = 1.0;
   if (!inside) {
     if (u.shape>=4) { p = yaw(p,-angle); n = yaw(n,-angle); }
     // Look down into the lip at positive orbit tilt.
     let tilt = select(u.tilt,-u.tilt,u.shape==5);
     p = vec3f(p.x,turn(p.yz,tilt));
     n = vec3f(n.x,turn(n.yz,tilt));
-    let diffuse = dot(n,normalize(vec3f(-0.5,0.7,-0.8)));
-    shade = 0.52+0.48*select(max(0.0,diffuse),abs(diffuse),u.shape==4 || u.shape==5);
+    let aspect = u.res.x/u.res.y;
+    p.z += bound*sqrt(1.0+pow(1.55/min(aspect,1.0),2.0))*u.distance;
   } else if (u.shape != 3) {
-    shade = 1.0-smoothstep(1.0,select(12.0,38.0,u.shape==1),p.z);
+    fade = 1.0-smoothstep(1.0,select(12.0,38.0,u.shape==1),p.z);
   }
+  return Placed(p,n,fade);
+}
+@vertex fn vs(@builtin(vertex_index) i: u32, @builtin(instance_index) j: u32) -> Vertex {
+  let grid = vec2f(${segments},${strips})*select(1.0,2.0,u.displace!=0.0);
+  // Instances past the first set draw the second face of a thickened non-orientable sheet.
+  let rows = u32(grid.y);
+  let face = select(1.0,-1.0,j>=rows);
+  let s = f32(i/2u)/grid.x;
+  let t = f32(j%rows+i%2u)/grid.y;
+  let inside = u.exterior == 0;
+  let uv = uvAt(s,t);
+
+  // Alpha of the G-buffer's first texture is the displacement height (the field that sets the palette).
+  var relief = 0.0;
+  var thick = 0.0;
+  var lod = 0.0;
+  if (u.displace!=0.0) {
+    // Filter to the vertex spacing, independent of viewport and texture repeats.
+    var span = vec2f(2.0);
+    if (u.shape==1) { span.x = select(1.5,32.0*s,inside); }
+    if (u.shape==3) { span.y = 1.0; }
+    if (u.shape==2 || u.shape==6) { span = vec2f(u.tiles,u.across)*u.copies; }
+    if (u.boundary!=0) { span = vec2f(0.5*u.tiles,u.across); }
+    let texels = vec2f(textureDimensions(picture));
+    let footprint = span*texels/grid;
+    lod = min(max(0.0,log2(max(footprint.x,footprint.y))+u.softness),f32(textureNumLevels(picture)-1u));
+    let d = 0.55*exp2(lod)/texels;
+    let e = vec2f(d.x,-d.y);
+    let avg = 0.25*(textureSampleLevel(picture,linear,uv+d,lod).a+textureSampleLevel(picture,linear,uv-d,lod).a
+                   +textureSampleLevel(picture,linear,uv+e,lod).a+textureSampleLevel(picture,linear,uv-e,lod).a);
+    relief = u.displace*(avg-0.5);
+    // A scalar times a normal is not defined on a non-orientable surface, but a thickness is: the strip
+    // and the bottle become sheets of half-thickness thick, drawn as both faces p ± thick·n (the
+    // orientation double cover, where n flips once per lap). Negative values thicken the background.
+    thick = 0.5*abs(u.displace)*select(1.0-avg,avg,u.displace>0.0);
+  }
+  let here = place(s,t,relief,thick,face,true);
+  var out = face*normalize(here.n);
+  var base = here.p;
+  if (u.displace!=0.0) { base = place(s,t,0.0,0.0,face,false).p; }
+
+  // Tangent frame of the undisplaced surface per picture texel, for the lighting's bump normals.
+  let h = 1e-3;
+  let ps = (place(s+h,t,0.0,0.0,face,false).p-base)/h;
+  let pt = (place(s,t+h,0.0,0.0,face,false).p-base)/h;
+  let dims = vec2f(textureDimensions(picture));
+  // The surface's own normal (lobes and tube twist tilt it away from the ring direction), oriented like n.
+  let cr = cross(ps,pt);
+  if (dot(cr,cr) > 1e-12*dot(ps,ps)*dot(pt,pt)) { out = face*normalize(cr)*select(-1.0,1.0,dot(cr,here.n)>=0.0); }
+  let us = (uvAt(s+h,t)-uvAt(s,t))/h*dims;
+  let ut = (uvAt(s,t+h)-uvAt(s,t))/h*dims;
+  let det = us.x*ut.y-ut.x*us.y;
+  var pu = vec3f(0.0);
+  var pv = vec3f(0.0);
+  if (abs(det)>1e-6) { pu = (ps*ut.y-pt*us.y)/det; pv = (pt*us.x-ps*ut.x)/det; }
+  // Displacement along the face's outward normal per unit of height.
+  var rate = 0.5*u.displace;
+  if (u.displace!=0.0 && u.shape!=4 && u.shape!=5) { rate = dot(place(s,t,u.displace,0.0,face,false).p-base,out); }
+
+  let p = here.p;
   let tangent = tan(u.fov*0.5);
   let aspect = u.res.x/u.res.y;
-  if (!inside) {
-    p.z += bound*sqrt(1.0+pow(1.55/min(aspect,1.0),2.0))*u.distance;
-  }
   let xy = turn(p.xy,u.roll)/vec2f(tangent*aspect,tangent);
   // Expand the frustum for lens warps without changing the camera's aspect or framing.
-  return Vertex(vec4f(xy*u.clipScale,p.z-0.025,p.z),uv,shade);
+  return Vertex(vec4f(xy*u.clipScale,p.z-0.025,p.z),uv,here.fade,p,out,pu,pv,vec2f(rate,lod));
 }
 @fragment fn fs(v: Vertex) -> @location(0) vec4f {
-  return vec4f(textureSample(picture,linear,v.uv).rgb*v.light,1);
+  let g0 = textureSample(picture,linear,v.uv);
+  let g1 = textureSample(palette,linear,v.uv);
+  let g2 = textureSample(slopes,linear,v.uv);
+  let V = normalize(-v.p);
+  let outward = normalize(v.n);
+  // Relief rises toward the viewer, as in the flat picture; displacement follows the face's outward side.
+  let side = select(-1.0,1.0,dot(outward,V)>=0.0);
+  let nf = side*outward;
+  // Bump normal n − ∇H with the metric of the undisplaced surface (g_ij = ∂_i p·∂_j p per texel).
+  // The draw pass stores the slope of the height in texel units of height, so it scales with the
+  // texel's world size; the displacement adds its own slope in world units.
+  let E = dot(v.pu,v.pu); let F = dot(v.pu,v.pv); let G = dot(v.pv,v.pv);
+  let det = E*G-F*F;
+  var N = nf;
+  if (det > 1e-6*(E+G)*(E+G)) {
+    var dH = sqrt(sqrt(det))*g2.xy;
+    if (v.disp.x != 0.0) {
+      let step = exp2(v.disp.y);
+      let dims = vec2f(textureDimensions(picture));
+      let ex = vec2f(step/dims.x,0.0); let ey = vec2f(0.0,step/dims.y);
+      let da = vec2f(textureSampleLevel(picture,linear,v.uv+ex,v.disp.y).a-textureSampleLevel(picture,linear,v.uv-ex,v.disp.y).a,
+                     textureSampleLevel(picture,linear,v.uv+ey,v.disp.y).a-textureSampleLevel(picture,linear,v.uv-ey,v.disp.y).a)/(2.0*step);
+      dH += side*v.disp.x*da;
+    }
+    N = normalize(nf-((G*dH.x-F*dH.y)*v.pu+(E*dH.y-F*dH.x)*v.pv)/det);
+  }
+  // One light, fixed relative to the camera (Orbit turns it about the view axis), as in the flat picture.
+  let L = normalize(vec3f(turn(vec2f(-0.45,0.55),u.angle),-0.75));
+  let paint = lightSurface(g1.rgb,g2.w,N,V,L,g2.z,u.material);
+  var shade = 1.0;
+  if (u.exterior != 0) { shade = 0.52+0.48*max(0.0,dot(nf,L)); }
+  var col = (g0.rgb*shade+g1.a*paint)*v.fade;
+  if (u.focus > 0.0) {
+    let d = length(v.clip.xy-0.5*u.res)/min(u.res.x,u.res.y);
+    let r = mix(0.5*length(u.res)/min(u.res.x,u.res.y)+0.15,0.45,u.focus);
+    col *= 1.0-0.60*smoothstep(r-0.15,r+0.15,d);
+  }
+  return vec4f(pow(max(col,vec3f(0.0)),vec3f(0.9)),1);
 }`;

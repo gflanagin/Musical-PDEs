@@ -34,7 +34,8 @@ src/metric.ts      corner tensors J g⁻¹ and J of the base surfaces for Laplac
                    surface metric (E, F, G) in chart coordinates (chartMetric)
 src/conformal.ts   ConformalChart: conformal coordinates of a chart (two harmonic functions, Q1 elements,
                    FFT-preconditioned CG), the static fields of the surface flow and the chart resampling table
-src/geometry.ts    WGSL of the 3D surfaces (parametrizations, mesh strips)
+src/geometry.ts    WGSL of the 3D surfaces (parametrizations, mesh strips) and the lighting and materials
+                   shared with the flat draw (surfaceLight)
 src/leaf.ts        loads the modules above and puts their exports on the global scope (console, tests)
 
 The app, in load order:
@@ -300,3 +301,4 @@ state on reload.
 
 
 Surface looks live in surfaceLooks in src/shaders.ts. setMode moves a single control group beside the active palette. Each renderer supplies heightAt to SURFACE_GLSL. surfaceParams (src/sim.ts) gives the shared material and audio parameters. src/lens.ts handles bloom after overlays. The previous look is session-only and independent of MIDI presets.
+With a 3D surface (WebGPU) the draw pass writes a G-buffer instead of a lit picture: three rgba16float targets holding the unlit background and overlays with the displacement height, the palette color with its weight, and the relief slopes per picture texel with the material term and palette value (GOut in src/stirgpu.ts). The surface pass (src/geometry.ts) rebuilds the bump normal from the mesh's tangent frame and lights it with the same material code, so light, reflections and rims follow the 3D shape.
