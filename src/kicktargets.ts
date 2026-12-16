@@ -6,6 +6,7 @@ const group = (group:string, hint?:string) =>
   (name:string, max:number, peak:number, min=0):Spec => ({name,group,min,max,peak,hint});
 
 const flow = group('Flow and reaction');
+const sharedFlow = group('Flow and reaction', 'Affects Stirred and Chladni. In Chladni, raise Stir the sand or add a Stir the sand envelope.');
 const view = group('View and shading');
 const camera = group('Geometry', 'Select a 3D surface in View → Geometry.');
 const orbit = group('Geometry', 'Choose the Exterior camera in View → Geometry.');
@@ -26,8 +27,8 @@ export const geometryTargets = {
   geoDisplace: camera('Displacement',.9,.22,-.9),
   geoSoft: camera('Displacement smoothing',3,2),
 };
-const wave = group('Shockwaves', 'Enable shockwaves in Stirred or Aggregation. With Custom kicks only, add Wave emission too.');
-const stirredWave = group('Shockwaves', 'Enable shockwaves in Stirred. With Custom kicks only, add Wave emission too.');
+const wave = group('Shockwaves', 'Set Shockwaves to On here or enable them in the Stirred or Aggregation panel.');
+const stirredWave = group('Shockwaves', 'Stirred only. Set Shockwaves to On here or enable them in the panel.');
 const plate = group('Chladni plate','Applies in Chladni plate mode.');
 const crowd = group('Aggregation','Applies in Aggregation mode.');
 const tracer = group('Flow tracers','Enable tracers in Stirred.');
@@ -54,11 +55,13 @@ function kinetics<K extends keyof typeof RD>(id:K, short:string) {
   return specs;
 }
 export const targets = {
-  flow: flow('Flow speed',3,3), stir: flow('Stir gain',3,3), reaction:flow('Reaction rate',2400,600),
-  eddyScale:flow('Vortex scale',2,1.5,.5),
+  // A scoped switch, stored alongside envelopes so it inherits and resets with them.
+  waveGate: wave('Kick shockwaves',1,1),
+  flow: sharedFlow('Flow speed',3,3), stir: sharedFlow('Stir gain',3,3), reaction:flow('Reaction rate',2400,600),
+  eddyScale:sharedFlow('Vortex scale',2,1.5,.5),
   ...bands('g','Band gains','Gain',3,3),
   ...bands('eddyK','Vortex wavenumbers','Vortex k',VORTEX_MAX,4),
-  wave:{...wave('Wave emission',1,1),hint:'Enable shockwaves in Stirred or Aggregation. Emission follows bass energy.'}, wspeed:wave('Wave speed',3,1.6,.3), wpush:wave('Wave push',600,300),
+  wave:{...wave('Wave emission',1,1),hint:'Set Shockwaves to On here or enable them in the panel. Emission follows bass energy.'}, wspeed:wave('Wave speed',3,1.6,.3), wpush:wave('Wave push',600,300),
   alphaMax:stirredWave('Refraction max',4,3), beta:stirredWave('Wave reaction change',3600,1200,-2400),
   wfill:stirredWave('Wave erase / fill',30,24,-30),
   ...kinetics('gs','GS'), ...kinetics('bru','Bru'), ...kinetics('bar','Barkley'), ...kinetics('cgl','CGL'),

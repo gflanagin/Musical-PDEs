@@ -275,6 +275,8 @@ export const ui: any = {
       $('cM').textContent = top ? top.modes.map(([n, m]) => n + ',' + m).slice(0, 4).join(' ') : '–';
       $('cX').textContent = plate.x0.map((v) => v.toFixed(2)).join(', ');
       $('cSub').textContent = sim.claSub || '–'; $('cL').textContent = (sim.claLvl || 0).toFixed(2);
+      $('cFlowNow').textContent = sim.sandStir ? sim.flowNow.toFixed(2) : 'off';
+      $('cStirNow').textContent = sim.sandStir ? sim.stirNow.toFixed(2) : 'off';
       $('fps').textContent = fps.toFixed(0) + ' fps'; $('dot').style.opacity = feat.flash > 0.05 ? 1 : 0.25;
       return;
     }

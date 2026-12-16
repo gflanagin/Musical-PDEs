@@ -37,6 +37,7 @@ export function kickSections(get:()=>Bank, types:ReturnType<typeof kickBank>, ed
   }
   function render() {
     if (hit && (hit!==single() || slotOf(get(),hit)!==types.editing)) hit=null;
+    timeline.fillOptions(region);
     $('ksRow').hidden=!duration() || ($('ke').hidden && !regions().length);
     if ($('ke').hidden) return;
     const one=single();
@@ -84,7 +85,7 @@ export function kickSections(get:()=>Bank, types:ReturnType<typeof kickBank>, ed
     if (!chosen) return;
     const list=local(true), before=list.slice();
     // Replace this scope's routes. Parent settings still follow the usual inheritance rules.
-    list.splice(0,list.length,...structuredClone(chosen));
+    list.splice(0,list.length,...before.filter(r=>r.id==='waveGate'),...structuredClone(chosen));
     previous={list,before,after:JSON.stringify(list)};
     save(); refresh();
   };

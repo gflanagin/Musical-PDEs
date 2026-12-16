@@ -301,6 +301,14 @@ body:not([data-kin=gs]) .kgs,body:not([data-kin=bru]) .kbru{display:none}
       <div class="chips"><button id="cScatter">Scatter sand</button><button id="cSandImg">Sand from image…</button></div>
     </div>
   </section>
+  <section class="blk sec closed" data-sec="cflow">
+    <h2 class="sec-h"><button class="sec-t" aria-expanded="false"><span>Sand flow</span><span class="car" aria-hidden="true">▾</span></button></h2>
+    <div class="sec-body">
+      <p class="sub">Raise Stir the sand or give it a kick envelope. Flow controls are shared with Stirred. Custom kick envelopes override the corresponding Flow pulse settings.</p>
+      <div id="cFlowControls"></div>
+      <div class="ro"><div>Flow speed<b id="cFlowNow">off</b></div><div>Stir gain<b id="cStirNow">off</b></div></div>
+    </div>
+  </section>
   <section class="blk sec closed" data-sec="cbands">
     <h2 class="sec-h"><button class="sec-t" aria-expanded="false"><span>Audio bands</span><span class="car" aria-hidden="true">▾</span></button></h2>
     <div class="sec-body"><div id="cMeters"></div></div>
@@ -485,7 +493,7 @@ body:not([data-kin=gs]) .kgs,body:not([data-kin=bru]) .kbru{display:none}
       <dt>Settle</dt><dd>How strongly the sand slides toward the still lines (χ/κ): higher gives sharper lines.</dd>
       <dt>Kick knock</dt><dd>A kick knocks the plate: the sand jumps this many times harder for the kick's length, then settles again.</dd>
       <dt>Kicks move the drive point</dt><dd>Each kick drives the plate from a new point, so the same note draws a new figure.</dd>
-      <dt>Stir the sand</dt><dd>The stirred mode's fluid also carries the sand, dragging it off the lines.</dd>
+      <dt>Stir the sand</dt><dd>Sets how strongly the flow carries grains off the nodal lines. Sand flow shares speed, gain, vortex scale and kick pulses with Stirred. Audio bands sets the vortex wavenumber for each band.</dd>
       <dt>Scatter sand, Sand from image</dt><dd>Spread the sand evenly, or pour it in the shape of the loaded image (the first notes then shake it into a figure). R also scatters it.</dd>
       <dt>Sand grains, Sand brightness, Trail, Show vibration</dt><dd>How many grains; how bright each grain is; how long moving grains leave a trace; a faint picture of the plate's motion under the sand.</dd>
       <dt>Colors, Zoom</dt><dd>The colormap; at zoom 1 one plate fills the screen's height, and the neighbours are its mirror images.</dd>
@@ -626,8 +634,13 @@ body[data-theme] #rec.on{background:#b3261e;border-color:#e0453a;color:#fff}
 #studio .st-grp button{padding:4px 7px}
 #stBpm{width:72px;font-size:12px;padding:3px 5px}
 #stArm[aria-pressed=true]{background:#c0392b;border-color:#e74c3c;color:#fff}
-#studio .st-src{font-size:11px;padding:2px 6px;width:auto}
-#studio .st-src[aria-pressed=true]{border-color:var(--accent,#ff9a3c);color:var(--accent,#ff9a3c)}
+#studio .st-src{font-size:11px;padding:2px 6px;width:auto;align-self:flex-start;margin-top:3px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#studio .st-src[data-active=true]{color:#7fe0ff}
+#stOffset{width:120px}
+#stOffsetMs{width:66px;font-size:12px;padding:3px 5px}
+#studio #stFillBar{padding:5px 8px;border-radius:6px;background:#ffffff09}
+#studio #stFillToggle[aria-expanded=true]{color:#ffd678;border-color:#ffd67888}
+#studio .st-src[aria-expanded=true]{border-color:var(--accent,#ff9a3c);color:var(--accent,#ff9a3c)}
 #studio .st-set{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;padding:2px 0 6px 178px;font-size:12px}
 #studio .st-set label{display:flex;align-items:center;gap:6px}
 #studio .st-set input[type=range]{width:110px}
@@ -682,8 +695,22 @@ body.rec #recMask{outline-color:#e0453a}
   <div class="st-bar">
     <span class="st-grp"><span class="st-dim">Grid</span><input type="number" id="stBpm" min="40" max="250" step="0.01" aria-label="Tempo in BPM"><span class="st-dim">BPM</span><button id="stTap" title="Tap along from the first beat of a bar (while paused: put the bar line at the playhead)">Tap</button><button id="stNudgeL" aria-label="Move the grid earlier" title="Move the grid 10 ms earlier (Shift: one beat)">◂</button><button id="stNudgeR" aria-label="Move the grid later" title="Move the grid 10 ms later (Shift: one beat)">▸</button><button id="stGridAuto" hidden title="Use the tempo estimated from the kicks again">Auto</button></span>
     <label class="st-chk" title="Points and kicks snap to the grid (hold Alt while dragging to place freely)">Snap <select id="stSnap"><option value="0">Off</option><option value="4">Bar</option><option value="1">Beat</option><option value="0.5">1/2</option><option value="0.25">1/4</option><option value="0.125">1/8</option></select></label>
+    <label class="st-grp" title="First bar line in milliseconds. Shift-drag the song waveform to move the grid directly.">Offset <input type="range" id="stOffset" min="0" max="2000" step="1" value="0"><input type="number" id="stOffsetMs" step="1" aria-label="Grid offset in milliseconds"> ms</label>
+    <button id="stFillToggle" aria-expanded="false" aria-controls="stFillBar">Fill kicks</button>
     <button id="stArm" aria-pressed="false" title="Record slider moves (by hand or MIDI) into lanes while the song plays">● Arm</button>
     <span id="stMsg" class="st-dim" role="status"></span>
+  </div>
+  <div class="st-bar" id="stFillBar" hidden>
+    <label>Range <select id="stFillScope"></select></label>
+    <label>Type <select id="stFillType"></select></label>
+    <label>Every <select id="stFillStep">
+      <option value="8">8 beats</option><option value="4">4 beats</option><option value="2">2 beats</option>
+      <option value="1" selected>Beat</option><option value=".5">½ beat</option><option value=".3333333333333333">⅓ beat</option>
+      <option value=".25">¼ beat</option><option value=".125">⅛ beat</option>
+    </select></label>
+    <select id="stFillMode" aria-label="Existing kicks"><option value="add">Add missing</option><option value="replace">Replace in range</option></select>
+    <button id="stFill">Apply fill</button><button id="stFillUndo" hidden>Undo fill</button>
+    <span id="stFillInfo" class="st-dim" role="status"></span>
   </div>
   <div id="stRows">
     <div id="ke" hidden>
@@ -712,6 +739,9 @@ body.rec #recMask{outline-color:#e0453a}
       <div>
         <label class="st-chk"><input id="keOn" type="checkbox"> Custom envelopes</label>
         <label class="st-chk" title="Mute built-in kick pulses, low-band boosts and jumps. Audio bands and Studio lanes keep running."><input id="keOnly" type="checkbox"> Custom kicks only</label>
+        <label title="Use Apply to for a single kick or section. On emits even with panel shockwaves off. Off lets earlier waves fade. Stirred and Aggregation only.">Shockwaves
+          <select id="keWaves" aria-label="Kick shockwaves"><option value="">Panel</option><option value="on">On</option><option value="off">Off</option></select>
+        </label>
         <select id="keAdd" aria-label="Add kick parameter"></select>
         <div id="keList"></div>
       </div>
@@ -749,7 +779,7 @@ body.rec #recMask{outline-color:#e0453a}
         </div>
       </div>
     </div>
-    <div class="st-row"><div class="st-head"><div class="st-name"><b>Song</b><span class="st-dim">click to seek · scroll to zoom</span></div></div><canvas id="stRuler" height="54"></canvas></div>
+    <div class="st-row"><div class="st-head"><div class="st-name"><b>Song</b><span class="st-dim">Click to seek · Shift-drag to slide grid · scroll to zoom</span></div></div><canvas id="stRuler" height="54"></canvas></div>
     <div class="st-row" id="ksRow" hidden>
       <div class="st-head"><div class="st-name"><b>Sections</b><span class="st-dim">Drag to draw or resize</span></div><button id="ksAdd" title="Add a section at the playhead">+ Add</button></div>
       <canvas id="ksTrack" height="34" title="Drag empty space to create a section. Drag a section to move it or an edge to resize. Hold Alt to ignore snapping."></canvas>
@@ -764,7 +794,7 @@ body.rec #recMask{outline-color:#e0453a}
       <span class="st-dim">Assign</span><span id="kbTypes"></span>
       <span class="st-dim">Shift for range · Ctrl to toggle · 1–9 to assign</span>
     </div>
-    <p id="stEmpty" class="st-dim">Add a lane with “+ Lane…” to automate a slider over the song. Click to add points, drag them, double-click to delete, Alt- or Shift-drag between two points to curve that segment. ♪ makes a lane follow the music; ● Arm records your slider moves.</p>
+    <p id="stEmpty" class="st-dim">Add a lane with “+ Lane…” to automate a slider over the song. Click to add points, drag them, double-click to delete, Alt- or Shift-drag between two points to curve that segment. Choose Audio on a lane to follow a band; ● Arm records your slider moves.</p>
   </div>
 </section>
 <div id="recMenu" role="dialog" aria-label="Recording options" hidden>

@@ -85,10 +85,12 @@ export function kickPulse(kick, dt) {
 // ---- shockwave (both modes): new random source on each kick, emitting while the kick's bass rings.
 // on: waves enabled in this mode; alphaMax: refraction (0 in aggregation mode, where nothing refracts them);
 // wspeed: screens per second; K: the current kinetics' programs (the wave shader lives with them)
+// Keep the field alive across muted hits so existing fronts finish propagating.
+export function studioWaves() { return !trial && !!hooks.waveTrack; }
 export function waveStep(dt, live, on, alphaMax, wspeed, K) {
   const ring = trial?.ring || 0;
   if (trial?.impact) { sim.src = [0.5, 0.5]; sim.srcPhase = 0; }
-  else if (live && feat.kick && on && !trial?.merge && (!trial || prm.waves)) { sim.src = [randomFor('waves'), randomFor('waves')]; sim.srcPhase = 0; }
+  else if (live && feat.kick && on && (trial || !hooks.custom || hooks.emitWave) && !trial?.merge && (!trial || prm.waves)) { sim.src = [randomFor('waves'), randomFor('waves')]; sim.srcPhase = 0; }
   sim.alpha = ema(sim.alpha, alphaMax * feat.kickD, dt, 0.3);
   sim.gam = clamp(0.25 / feat.kickTau, 0.5, 4);           // short clicks fade fast, long boomy kicks travel far
   // ...but a ring is down to ~20% amplitude (e^{-γΔ/2} = 1/5) when the next kick fires; with a fixed pulse
@@ -128,14 +130,15 @@ export function mfgStep(dt, live, kick) {
   // mwpush P is in screen/512 per real second at a full crest, as in the stirred mode: u = P·(2π/512)/τ in
   // sim units, and a full crest has |∇φ| ≈ √(e0/2)/c0 per wave cell
   const speedWave = response('wspeed',prm.mwspeed), push = response('wpush',prm.mwpush);
-  waveStep(dt, live, prm.mwaves, 0, speedWave, KP());
-  const uFull = prm.mwaves && push && tau > 0 ? push * (2 * Math.PI / 512) / tau : 0;
+  const wavesOn = prm.mwaves || studioWaves();
+  waveStep(dt, live, wavesOn, 0, speedWave, KP());
+  const uFull = wavesOn && push && tau > 0 ? push * (2 * Math.PI / 512) / tau : 0;
   const waveSource = wgActive() ? true : wave.s[wave.cur].t;
   mfg.setPush(uFull ? waveSource : null, uFull / (Math.sqrt(WAVE.e0 / 2) / (speedWave * NW) * NW / mfg.N), 3 * uFull, uFull);
   mfg.advance(tau * dt, sim.mD, dt);
   const hue = 0.52 + 0.35 * feat.brightSlow + 0.08 * feat.loudSlow;
   mfg.draw(canvas, { zoom: response('zoom',prm.mzoom), hue, flash: surfaceFlash(), view: prm.mview, cm: sim.cm,
-    wave: prm.mwaves && prm.mwshow ? waveSource : null, e0: WAVE.e0 });
+    wave: wavesOn && prm.mwshow ? waveSource : null, e0: WAVE.e0 });
 }
 // Drive (0..1, default 0; the MIDI pitch fader in src/midiui.ts): pushes stir gain, flow speed and the
 // reaction rates (aggregation: its speed) from their slider values toward the slider maxima together,
@@ -185,7 +188,7 @@ export function refreshBandLabels() {
   for (const group of [$('meters'), $('gains')]) {
     group.querySelectorAll('small').forEach((el, i) => {
       const range = BAND_EDGES[i] + '\u2013' + BAND_EDGES[i + 1] + ' Hz';
-      el.textContent = m !== 'cla' ? 'k=' + shells[i] : group === $('meters') ? '' : range;
+      el.textContent = m === 'cla' && group === $('gains') ? range : 'k=' + shells[i];
       el.parentElement.title = range;
     });
   }
@@ -200,7 +203,7 @@ export function retuneBands({id, mode, max}, modulated = false) {
   if (shells.every((k,i) => k === old[i])) return;
   if (mode === 'gs') fluid.setShells(shells);
   else MFG.shells = shells;
-  if (prm.mode === mode) refreshBandLabels();
+  if (prm.mode === mode || (mode === 'gs' && prm.mode === 'cla')) refreshBandLabels();
 }
 
 // Resolve shared controls once per frame, before any gain ranking or plate sampling.
@@ -225,8 +228,20 @@ export function setMode(m) {
   $('sub').textContent = MODE_SUB[m] || RD[prm.kin].sub;
   const host = ({ mfg: $('mMeters'), cla: $('cMeters') }[m] || $('gsMeters'));
   host.appendChild($('bandControls'));
+  // Move the original controls so Studio, MIDI and both modes see the same values.
+  const flowRows = ['eddyScale','stir','flow'].map(id => $(id).closest('.row'));
+  const pulse = $('flowPulse').closest('.sec'), length = $('ptau').closest('.row');
+  if (m === 'cla') {
+    $('cFlowControls').append(...flowRows, pulse, length);
+  } else {
+    const reaction = $('rLo').closest('.row');
+    reaction.before(...flowRows);
+    reaction.after(pulse);
+    $('waves').closest('.sec').after(length);
+  }
+  $(m === 'cla' ? 'cMeters' : 'gsMeters').after($('eddyMap'));
   $(m === 'cla' ? 'cN' : 'ptau').closest('.row').after($('flowGate'));
-  $('gainLabel').textContent = m === 'cla' ? 'Resonance gain by pitch · shared across modes'
+  $('gainLabel').textContent = m === 'cla' ? 'Resonance and flow gain · shared across modes'
     : m === 'mfg' ? 'Gain before clustering · shared across modes' : 'Forcing gain per band · shared across modes';
   refreshBandLabels();
   if (m === 'mfg' && !mfg) $('sub').textContent = 'Aggregation–diffusion could not start on this GPU (details in the browser console).';
@@ -297,7 +312,8 @@ export function claStep(dt, live, kick) {
     return gains[b] * (sim.bGate[b] < .001 ? 0 : sim.bGate[b]);
   };
   plate.update(spec, feat.hz || 21.5, dt, prm.cN, response('cgam',prm.cgam), response('cfs',prm.cfs), resonanceGain);
-  const sandStir = response('cstir',prm.cstir);
+  const sandStir = sim.sandStir = response('cstir',prm.cstir);
+  if (!sandStir) sim.kickEnv = 0; // Don't replay an old kick when stirring resumes.
   const T = sandStir > 0 ? flowStep(dt, live, kick, raw) : 0;
   if (!renderReady()) return;
   claField();
@@ -393,7 +409,7 @@ export function step(dt) {
   const scale = chemSide() / NGS;
   const disp = T * chemSide() / (2 * Math.PI);    // grid cells per unit fluid velocity this frame
   // wave push uses last frame's wave (the waves step after this); Lm in the shader caps it at 3 full crests
-  const wavesOn = prm.waves || !!trial?.propagate;
+  const wavesOn = prm.waves || studioWaves() || !!trial?.propagate;
   const speedWave = response('wspeed',prm.wspeed), push = response('wpush',prm.wpush);
   const pushK = wavesOn && push ? push * dt * speedWave * NW / Math.sqrt(WAVE.e0 / 2) : 0;
   const hold = prm.img && imgS.has ? response('imgH',prm.imgH) : 0;
@@ -451,6 +467,6 @@ export function step(dt) {
   if (trk) tracerStep(dt, T, {zoom, wavePush:pushK, push, trailTime:response('trTau',prm.trTau), brightness:response('trA',prm.trA)});
   pass(K.draw, { uRes: [canvas.width, canvas.height], uZoom: zoom, uTrOn: trk ? 1 : 0, uFocus: trial?.focus || 0,
     ...surfaceParams(hue), uFlash: prm.view < 2 ? surfaceFlash() : feat.flash, uView: prm.view,
-    uWaveVis: prm.waves && prm.showWaves ? 1 : 0, uE0: WAVE.e0, uCm: sim.cm.a, uCmN: sim.cm.n }, chem, true);
+    uWaveVis: (prm.waves || studioWaves()) && prm.showWaves ? 1 : 0, uE0: WAVE.e0, uCm: sim.cm.a, uCmN: sim.cm.n }, chem, true);
 }
 

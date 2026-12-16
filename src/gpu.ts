@@ -14,7 +14,7 @@ import { CLA, ClaPlate } from './chladni.ts';
 import { $, NFL, NGS, NW, clamp, ema } from './config.ts';
 import { CMAP_GLSL, FS_ADV, FS_CLAD, FS_CLAF, FS_PT, FS_SAND, FS_SANDSEED, FS_TRK, FS_WRED, FS_ZERO, HEAD, SURFACE_GLSL, VS, VS_PT, fsDraw, fsImgSeed, fsRD, fsRed, fsSplat, fsWFill, fsWave } from './shaders.ts';
 import { WAVE, fluid, prm, randomFor, setFluid, sim } from './state.ts';
-import { surfaceParams, chooseFK, reseedAll } from './sim.ts';
+import { studioWaves, surfaceParams, chooseFK, reseedAll } from './sim.ts';
 import { start } from './ui.ts';
 
 // ---------------------------------------------------------------------------
@@ -380,7 +380,7 @@ export function tracerStep(dt, T, {zoom, wavePush, push, trailTime, brightness})
   if (parts.kind !== 'trk' || parts.n !== side || (wgActive() ? wgx.st.side !== side || parts.s.length : !parts.s.length)) partAlloc(side, 'trk');
   const H = T / (2 * Math.PI), umax = fluid.umax || 3 * (fluid.urms || 0);
   const nsub = clamp(Math.ceil(Math.abs(H) * umax * fluid.n), 1, 8);
-  const pushK = prm.trPush && prm.waves ? wavePush : 0;
+  const pushK = prm.trPush && (prm.waves || studioWaves()) ? wavePush : 0;
   pass(P.trk, { uH: H, uDt: dt, uSeed: randomFor('tracers') * 1e4, uNG: chemSide(), uPush: [pushK, 3 * push * dt], uSub: nsub }, parts);
   trailFade(dt, trailTime);
   const tilePx = zoom * Math.min(canvas.width, canvas.height), rho = side * side / (tilePx * tilePx);

@@ -7,7 +7,17 @@ import type { KickType, Route, Target } from './kickmod.ts';
 export function kickEditor(bank: () => {enabled:boolean, only:boolean}, type: () => KickType, save: () => void, scope:ReturnType<typeof kickSections>, reference, simplify) {
   const panel = $('ke'), toggle = $('stEditKick'), graph = $('keGraph'), add = $('keAdd');
   let selected: Target, copied: Route['pts'], drag = null;
-  const routes = scope.effective;
+  const routes = () => scope.effective().filter(r => r.id !== 'waveGate');
+  const waves = $('keWaves');
+  waves.onchange = () => {
+    const list = scope.local(true), index = list.findIndex(r => r.id === 'waveGate');
+    if (index >= 0) list.splice(index, 1);
+    if (waves.value !== '') {
+      list.push({...route('waveGate'), on:waves.value === 'on'});
+      bank().enabled = true;
+    }
+    save(); refresh();
+  };
   const current = () => routes().find(r => r.id === selected);
   const audioRef=captureUI(reference,simplify,current,scope,save,refresh);
   const preset = $('kePreset');
@@ -20,6 +30,10 @@ export function kickEditor(bank: () => {enabled:boolean, only:boolean}, type: ()
     scope.render();
     if (panel.hidden) return;
     const list = $('keList'), all = routes();
+    const gate = scope.local().find(r => r.id === 'waveGate');
+    waves.value = gate ? (gate.on ? 'on' : 'off') : '';
+    waves.options[0].textContent = scope.scoped ? 'Inherit' : 'Panel';
+    waves.disabled = !$('stUseKicks').checked;
     selected = current()?.id ?? all[0]?.id;
     $('keOn').checked = bank().enabled;
     $('keOnly').checked = bank().only;
@@ -29,6 +43,7 @@ export function kickEditor(bank: () => {enabled:boolean, only:boolean}, type: ()
     add.replaceChildren(new Option('+ Parameter', ''));
     const groups = new Map<string, HTMLOptGroupElement>();
     for (const [id, spec] of Object.entries(targets)) {
+      if (id === 'waveGate') continue;
       if (all.some(r => r.id === id)) continue;
       if (!groups.has(spec.group)) {
         const group = document.createElement('optgroup');

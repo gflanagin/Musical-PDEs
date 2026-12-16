@@ -31,7 +31,7 @@ import { saveBlob } from './desktop.ts';
 import { kickSections } from './kicksections.ts';
 import { motionTrack, previewMotion } from './kickmotion.ts';
 import { kickBank } from './kickbank.ts';
-import { LAT, kickAtTime, slots, slotOf, loadRoutes, loadBank, modulate, valueAt } from './kickmod.ts';
+import { LAT, kickAtTime, resolveKick, slots, slotOf, loadRoutes, loadBank, modulate, valueAt } from './kickmod.ts';
 import { kickEditor } from './kickeditor.ts';
 const LS = 'stp.studio.v1', SNAP_LS = 'stp.studioSnap.v1';
 const COLORS = ['#7fe0ff', '#ff8f6b', '#b59cff', '#8fe39a', '#ffd678', '#ff7fb8'];
@@ -50,66 +50,70 @@ const SCAN_WORKER = `const KICK = ${JSON.stringify(KICK)};
 const kickBiquad = ${kickBiquad.toString()};
 const KickDetector = ${KickDetector.toString()};
 const FFT = ${FFT.toString()};
-const EDGES = ${JSON.stringify(BAND_EDGES)}, N = 2048, NB = EDGES.length - 1;
-let mode, det, pk, bin, n, sr, hop, fft, re, im, win, tail, prevLm, F, nf, fi, band;
-// Two real frames go through one complex FFT (a in re, b in im), then split by the conjugate symmetry.
-function frames(buf, base, pa, pb) {
-  for (let i = 0; i < N; i++) {
-    const ja = pa - N + i - base, jb = pb < 0 ? -1 : pb - N + i - base;
-    re[i] = ja >= 0 ? buf[ja] * win[i] : 0; im[i] = jb >= 0 ? buf[jb] * win[i] : 0;
+onmessage = (${createScanner.toString()})(FFT, KickDetector, ${JSON.stringify(BAND_EDGES)}, ${FR}, (msg, transfer) => postMessage(msg, transfer));`;
+
+function createScanner(FFT, KickDetector, EDGES, rate, send) {
+  const N = 2048, NB = EDGES.length - 1;
+  let mode, det, pk, bin, n, sr, hop, fft, re, im, win, tail, prevLm, F, nf, fi, band;
+  // Two real frames go through one complex FFT (a in re, b in im), then split by the conjugate symmetry.
+  function frames(buf, base, pa, pb) {
+    for (let i = 0; i < N; i++) {
+      const ja = pa - N + i - base, jb = pb < 0 ? -1 : pb - N + i - base;
+      re[i] = ja >= 0 ? buf[ja] * win[i] : 0; im[i] = jb >= 0 ? buf[jb] * win[i] : 0;
+    }
+    fft.transform(re, im, -1);
+    feats(1); if (pb >= 0) feats(-1);
   }
-  fft.transform(re, im, -1);
-  feats(1); if (pb >= 0) feats(-1);
+  function feats(which) {   // which = 1: the frame in re, -1: the frame in im
+    const hz = sr / N, E = new Float64Array(NB), cnt = new Float64Array(NB);
+    let tot = 0, num = 0, den = 0, flux = 0;
+    for (let i = 1; i < N / 2; i++) {
+      const xr = re[i], xi = im[i], yr = re[N - i], yi = im[N - i];
+      const ar = which > 0 ? xr + yr : xi + yi, ai = which > 0 ? xi - yi : yr - xr;
+      const m = Math.sqrt(ar * ar + ai * ai) / (2 * N), q = m * m, f = i * hz;
+      tot += q; num += f * m; den += m;
+      const b = band[i]; if (b >= 0) { E[b] += q; cnt[b]++; }
+      const lm = Math.log1p(1000 * m), d = lm - prevLm[i]; prevLm[i] = lm;
+      if (d > 0 && f < 10000) flux += d;
+    }
+    for (let b = 0; b < NB; b++) { const fc = Math.sqrt(EDGES[b] * EDGES[b + 1]); F['b' + b][fi] = 10 * Math.log10(E[b] / Math.max(1, cnt[b]) + 1e-12) + 10 * Math.log10(fc / 1000); }
+    F.loud[fi] = 10 * Math.log10(tot / (N / 2) + 1e-12);
+    const cen = den > 0 ? num / den : 300;
+    F.bright[fi] = Math.min(1, Math.max(0, Math.log2(cen / 200) / Math.log2(40)));
+    F.flux[fi] = flux; fi++;
+  }
+  return (e) => {
+    const d = e.data;
+    if (d.sr) {
+      mode = d.mode; sr = d.sr; n = d.n;
+      if (mode === 'kicks') { det = new KickDetector(sr); bin = d.bin; pk = new Float32Array(Math.ceil(n / bin)); return; }
+      hop = Math.round(sr / rate); nf = Math.floor(n / hop) + 1; fi = 0;
+      fft = new FFT(N); re = new Float64Array(N); im = new Float64Array(N); prevLm = new Float64Array(N / 2);
+      band = new Int8Array(N / 2).fill(-1);
+      for (let i = 1; i < N / 2; i++) for (let b = 0; b < NB; b++) if (i * sr / N >= EDGES[b] && i * sr / N < EDGES[b + 1]) { band[i] = b; break; }
+      win = Float64Array.from({ length: N }, (_, i) => 0.42 - 0.5 * Math.cos(2 * Math.PI * i / N) + 0.08 * Math.cos(4 * Math.PI * i / N));
+      F = {}; for (let b = 0; b < NB; b++) F['b' + b] = new Float32Array(nf);
+      F.loud = new Float32Array(nf); F.bright = new Float32Array(nf); F.flux = new Float32Array(nf);
+      tail = new Float32Array(0); return;
+    }
+    if (d.end) {
+      if (mode === 'kicks') send({ kicks: det.out, peaks: pk }, [pk.buffer]);
+      else { if (fi < nf) frames(tail, n - tail.length, fi * hop, -1); send({ feats: F }, Object.values(F).map((a:Float32Array) => a.buffer)); }
+      return;
+    }
+    const m = d.m;
+    if (mode === 'kicks') {
+      det.push(m);
+      for (let i = 0; i < m.length; i++) { const j = ((d.pos + i) / bin) | 0, a = Math.abs(m[i]); if (a > pk[j]) pk[j] = a; }
+      send({ done: (d.pos + m.length) / n }); return;
+    }
+    const buf = new Float32Array(tail.length + m.length); buf.set(tail); buf.set(m, tail.length);
+    const base = d.pos - tail.length, end = d.pos + m.length;
+    while (fi + 1 < nf && (fi + 1) * hop <= end) frames(buf, base, fi * hop, (fi + 1) * hop);
+    tail = buf.slice(Math.max(0, buf.length - N - hop));   // a frame left over from this chunk still has its whole window
+    send({ done: end / n });
+  };
 }
-function feats(which) {   // which = 1: the frame in re, -1: the frame in im
-  const hz = sr / N, E = new Float64Array(NB), cnt = new Float64Array(NB);
-  let tot = 0, num = 0, den = 0, flux = 0;
-  for (let i = 1; i < N / 2; i++) {
-    const xr = re[i], xi = im[i], yr = re[N - i], yi = im[N - i];
-    const ar = which > 0 ? xr + yr : xi + yi, ai = which > 0 ? xi - yi : yr - xr;
-    const m = Math.sqrt(ar * ar + ai * ai) / (2 * N), q = m * m, f = i * hz;
-    tot += q; num += f * m; den += m;
-    const b = band[i]; if (b >= 0) { E[b] += q; cnt[b]++; }
-    const lm = Math.log1p(1000 * m), d = lm - prevLm[i]; prevLm[i] = lm;
-    if (d > 0 && f < 10000) flux += d;
-  }
-  for (let b = 0; b < NB; b++) { const fc = Math.sqrt(EDGES[b] * EDGES[b + 1]); F['b' + b][fi] = 10 * Math.log10(E[b] / Math.max(1, cnt[b]) + 1e-12) + 10 * Math.log10(fc / 1000); }
-  F.loud[fi] = 10 * Math.log10(tot / (N / 2) + 1e-12);
-  const cen = den > 0 ? num / den : 300;
-  F.bright[fi] = Math.min(1, Math.max(0, Math.log2(cen / 200) / Math.log2(40)));
-  F.flux[fi] = flux; fi++;
-}
-onmessage = (e) => {
-  const d = e.data;
-  if (d.sr) {
-    mode = d.mode; sr = d.sr; n = d.n;
-    if (mode === 'kicks') { det = new KickDetector(sr); bin = d.bin; pk = new Float32Array(Math.ceil(n / bin)); return; }
-    hop = Math.round(sr / ${FR}); nf = Math.floor(n / hop) + 1; fi = 0;
-    fft = new FFT(N); re = new Float64Array(N); im = new Float64Array(N); prevLm = new Float64Array(N / 2);
-    band = new Int8Array(N / 2).fill(-1);
-    for (let i = 1; i < N / 2; i++) for (let b = 0; b < NB; b++) if (i * sr / N >= EDGES[b] && i * sr / N < EDGES[b + 1]) { band[i] = b; break; }
-    win = Float64Array.from({ length: N }, (_, i) => 0.42 - 0.5 * Math.cos(2 * Math.PI * i / N) + 0.08 * Math.cos(4 * Math.PI * i / N));
-    F = {}; for (let b = 0; b < NB; b++) F['b' + b] = new Float32Array(nf);
-    F.loud = new Float32Array(nf); F.bright = new Float32Array(nf); F.flux = new Float32Array(nf);
-    tail = new Float32Array(0); return;
-  }
-  if (d.end) {
-    if (mode === 'kicks') postMessage({ kicks: det.out, peaks: pk }, [pk.buffer]);
-    else { if (fi < nf) frames(tail, n - tail.length, fi * hop, -1); postMessage({ feats: F }, Object.values(F).map((a) => a.buffer)); }
-    return;
-  }
-  const m = d.m;
-  if (mode === 'kicks') {
-    det.push(m);
-    for (let i = 0; i < m.length; i++) { const j = ((d.pos + i) / bin) | 0, a = Math.abs(m[i]); if (a > pk[j]) pk[j] = a; }
-    postMessage({ done: (d.pos + m.length) / n }); return;
-  }
-  const buf = new Float32Array(tail.length + m.length); buf.set(tail); buf.set(m, tail.length);
-  const base = d.pos - tail.length, end = d.pos + m.length;
-  while (fi + 1 < nf && (fi + 1) * hop <= end) frames(buf, base, fi * hop, (fi + 1) * hop);
-  tail = buf.slice(Math.max(0, buf.length - N - hop));   // a frame left over from this chunk still has its whole window
-  postMessage({ done: end / n });
-};`;
 
 // ---- pure helpers (also used by the tests through __viz.studio) ----
 // Ramer–Douglas–Peucker on a time series, vertical error ≤ tol
@@ -226,6 +230,7 @@ export const studio: any = (() => {
   let feats = null, fscan = null;           // raw music features per 20 ms frame (second worker), keyed as in FEATS; fscan: its progress
   let view = { t0: 0, t1: 1 }, open = false, follow = true;
   let prevT = null;                         // song time of the last kick-track call
+  let fillRegion = null, lastRegion = null, lastType = -1, undoFill = null;
   let kver = 0;                             // bumped when the kick track changes (kick feature, tempo estimate)
   let est = null, estVer = -1;              // tempo grid estimated from the kicks
   let snap = +(localStorage.getItem(SNAP_LS) || 0);   // grid division in beats (0: off)
@@ -252,6 +257,8 @@ export const studio: any = (() => {
     try { localStorage.setItem(LS, JSON.stringify(a)); } catch { say('Could not save: browser storage is full.'); }
   }
   function adopt(d) {
+    undoFill = null; fillRegion = lastRegion = null;
+    $('stFillInfo').textContent = '';
     data = {
       bank: loadBank(d?.bank, song?.duration),
       lanes: (d?.lanes || []).filter((l) => $(l.id)).map((l) => ({ id: l.id, on: l.on !== false, pts: l.pts || [], held: false, w: null,
@@ -280,8 +287,7 @@ export const studio: any = (() => {
   }
   // Two workers built from the detector's and the FFT's own source (as the kick worklet is) run side by side:
   // kicks + waveform peaks (fast), and the music features (slower). The page only mixes each 10 s chunk to
-  // mono and hands it to both. Without workers the kicks are found here in ≤ 4 ms slices and music lanes
-  // are not available.
+  // mono and hands it to both. Without workers both analyses run here in short slices.
   function analyse(buf) {
     const sr = buf.sampleRate, n = buf.length, ch = Array.from({ length: buf.numberOfChannels }, (_, c) => buf.getChannelData(c));
     const bin = Math.round(sr / binHz), my = scan = { done: 0 }, fmy = fscan = { done: 0 }, chunk = sr * 10;
@@ -299,7 +305,7 @@ export const studio: any = (() => {
         if (e.data.done !== undefined) { my.done = e.data.done; return; }
         finish(e.data.kicks, e.data.peaks); w.terminate();
       };
-      w.onerror = () => { w.terminate(); wf?.terminate(); fscan = null; if (scan === my) slices(); };
+      w.onerror = () => { w.terminate(); if (scan === my) slices('kicks'); };
       w.postMessage({ mode: 'kicks', sr, n, bin });
       if (wf) {
         wf.onmessage = (e) => {
@@ -307,9 +313,9 @@ export const studio: any = (() => {
           wf.terminate(); if (fscan !== fmy || song !== buf) return;
           feats = e.data.feats; fscan = null; if (open) build();
         };
-        wf.onerror = () => { wf.terminate(); if (fscan === fmy) fscan = null; };
+        wf.onerror = () => { wf.terminate(); if (fscan === fmy) slices('feats'); };
         wf.postMessage({ mode: 'feats', sr, n });
-      } else fscan = null;
+      } else slices('feats');
       let pos = 0;
       const feed = () => {
         if (!live()) { w.terminate(); wf?.terminate(); return; }
@@ -323,24 +329,27 @@ export const studio: any = (() => {
       feed();
       return;
     }
-    fscan = null;
-    slices();
-    function slices() {
-      const det = new KickDetector(sr), pk = new Float32Array(Math.ceil(n / bin)), slice = Math.round(sr / 4);
+    slices('kicks'); slices('feats');
+    function slices(mode) {
+      const detect = mode === 'kicks', progress = detect ? my : fmy;
+      const receive = createScanner(FFT, KickDetector, BAND_EDGES, FR, msg => {
+        if (msg.done !== undefined) progress.done = msg.done;
+        else if (detect) finish(msg.kicks, msg.peaks);
+        else { feats = msg.feats; fscan = null; if (open) build(); }
+      });
+      receive({data:{mode,sr,n,bin}});
       let pos = 0;
-      const work = () => {
-        if (scan !== my || song !== buf) return;
-        const t0 = performance.now();
-        while (pos < n && performance.now() - t0 < 4) {
-          const b = Math.min(n, pos + slice), m = mix(pos, b);
-          det.push(m);
-          for (let i = pos; i < b; i++) { const j = (i / bin) | 0, a = Math.abs(m[i - pos]); if (a > pk[j]) pk[j] = a; }
-          pos = b;
-        }
-        my.done = pos / n;
-        if (pos < n) setTimeout(work, 0); else finish(det.out, pk);
-      };
-      work();
+      function work() {
+        if (song !== buf || (detect ? scan !== my : fscan !== fmy)) return;
+        const start = performance.now();
+        do {
+          const end = Math.min(n, pos + Math.round(sr / 4));
+          receive({data:{pos, m:mix(pos,end)}}); pos = end;
+        } while (pos < n && performance.now() - start < 4);
+        if (pos < n) setTimeout(work, 0);
+        else receive({data:{end:true}});
+      }
+      setTimeout(work, 0);
     }
   }
 
@@ -381,6 +390,7 @@ export const studio: any = (() => {
   }
   function baseAt(l, t) {   // the music part of a lane, in slider units
     const a = musicCurve(l); if (!a) return null;
+    if (a.length === 1) return l.src.lo + (l.src.hi-l.src.lo)*a[0];
     const x = clamp(t * FR, 0, a.length - 1), i = Math.min(a.length - 2, Math.floor(x)), f = x - i;
     return l.src.lo + (l.src.hi - l.src.lo) * (a[i] * (1 - f) + a[Math.max(0, i) + 1] * f);
   }
@@ -391,6 +401,7 @@ export const studio: any = (() => {
   }
 
   // ---- automation lanes → sliders (hooks.step, before each step) ----
+  let hasWaveHits = false;
   let writing = false;
   let trigger = kickAtTime(data.bank, [], 0);
   let preview: { route: import('./kickmod.ts').Route, start: number, age: number } = null;
@@ -398,7 +409,14 @@ export const studio: any = (() => {
     if (hooks.preview && preview) {
       return id === preview.route.id ? modulate([preview.route], preview.age, id, base, base) : base;
     }
-    return modulate(trigger.routes, trigger.age, id, base, hooks.only ? base : fallback, trigger.intensity);
+    if (id === 'wave') {
+      if (!hooks.emitWave) return 0;
+      // Custom-only playback suppresses sim.pulse. Supply a decay for explicit On
+      // hits unless a Wave emission envelope replaces it.
+      if (hooks.only && hooks.waveGate) fallback = Math.exp(-trigger.age / 100);
+      else if (hooks.only) fallback = base;
+    } else if (hooks.only) fallback = base;
+    return modulate(trigger.routes, trigger.age, id, base, fallback, trigger.intensity);
   };
   hooks.step = () => {
     check();
@@ -414,12 +432,19 @@ export const studio: any = (() => {
     hooks.preview = !!preview;
     hooks.only = data.bank.only;
     hooks.custom = !!(song && data.bank.enabled && data.useKicks && kicks());
+    hooks.waveTrack = false;
     if (!song) { hooks.motion = preview ? previewMotion(preview.route,preview.age) : null; return; }
     const t = audio.time;
     if (hooks.custom) {
       trigger = kickAtTime(data.bank, kicks(), t, fireLat());
       if (motion && motionLat !== fireLat()) motion = null;
-      motion ??= motionTrack(data.bank,kicks(),motionLat = fireLat());
+      if (!motion) {
+        motion = motionTrack(data.bank,kicks(),motionLat = fireLat());
+        hasWaveHits = kicks().some(k => resolveKick(data.bank,k).routes.some(r => r.id === 'waveGate' && r.on));
+      }
+      hooks.waveTrack = hasWaveHits && !preview;
+      hooks.waveGate = trigger.routes.find(r => r.id === 'waveGate')?.on;
+      hooks.emitWave = hooks.waveGate ?? (prm.mode === 'mfg' ? prm.mwaves : prm.waves);
     }
     hooks.motion = preview ? previewMotion(preview.route,preview.age) : hooks.custom ? motion(t) : null;
     if (active?.id==='spin') hooks.reading={base:0,result:hooks.motion?.spin || 0};
@@ -506,6 +531,74 @@ export const studio: any = (() => {
     if (estVer !== kver) { est = song && !scan ? estimateGrid(kicks(), song.duration) : null; estVer = kver; }
     return est;
   }
+  function moveGrid(t0, commit = true) {
+    const G = grid();
+    if (!G || !Number.isFinite(t0)) return;
+    data.grid = normG({bpm:G.bpm, t0});
+    gridUI(); draw();
+    if (commit) save();
+  }
+  function fillOptions(region) {
+    const scope = $('stFillScope'), type = $('stFillType'), regions = data.bank.regions;
+    if (lastRegion !== region || (fillRegion && !regions.includes(fillRegion))) fillRegion = region;
+    lastRegion = region;
+    const slot = lastType !== bank.editing || !type.value ? bank.editing : +type.value;
+    lastType = bank.editing;
+    scope.replaceChildren(new Option('Whole song','song'));
+    regions.forEach((r,i) => scope.add(new Option(r.name+' · '+r.start.toFixed(2)+' s',String(i))));
+    scope.value = fillRegion ? String(regions.indexOf(fillRegion)) : 'song';
+    type.replaceChildren();
+    slots.forEach((key,i) => {
+      const item = data.bank.types[key];
+      if (item) type.add(new Option((i+1)+' · '+item.name,String(i)));
+    });
+    type.value = String(data.bank.types[slots[slot]] ? slot : 0);
+  }
+  function updateTrack() {
+    bank.clear(); kver++; prevT = null;
+    save(); build();
+  }
+  function fillKicks() {
+    const G = grid();
+    if (!song || scan || !G || !(G.bpm >= 40 && G.bpm <= 250) || !Number.isFinite(G.t0)) return;
+    const start = fillRegion?.start ?? 0, end = fillRegion?.end ?? song.duration;
+    const period = 60 / G.bpm * +$('stFillStep').value, slot = +$('stFillType').value;
+    if (!(period > 0)) return;
+    const replace = $('stFillMode').value === 'replace', old = kicks() || [];
+    const levels = old.map(k => k[1]).sort((a,b) => a-b);
+    const level = levels[Math.floor(levels.length/2)] ?? KICK.rise + 6;
+    const keep = replace ? old.filter(k => k[0] < start || k[0] >= end) : old;
+    const added = [], tolerance = Math.min(.03, period * .2);
+    // Index from the bar line, using [start,end) so adjoining sections never share a hit.
+    const first = Math.ceil((start-G.t0)/period - 1e-9);
+    let j = 0;
+    for (let i = first; ; i++) {
+      const t = Math.max(start, G.t0 + i*period);
+      if (t >= end - 1e-9) break;
+      while (j < keep.length && keep[j][0] < t-tolerance) j++;
+      if (!replace && j < keep.length && keep[j][0] <= t+tolerance) continue;
+      added.push([t,level,slot]);
+    }
+    const info = $('stFillInfo');
+    if (!added.length) { info.textContent = 'No new grid positions in range.'; return; }
+    const next = keep.concat(added).sort((a,b) => a[0]-b[0]);
+    undoFill = {kicks:data.kicks, grid:data.grid, after:JSON.stringify(next)};
+    data.kicks = next;
+    data.grid = {...G}; // Pin the alignment even if the new pattern implies a different tempo.
+    info.textContent = added.length+' added'+(replace ? ', '+(old.length-keep.length)+' removed' : '')+'.';
+    updateTrack();
+  }
+  function undoKickFill() {
+    if (!undoFill) return;
+    if (JSON.stringify(data.kicks) !== undoFill.after) {
+      $('stFillInfo').textContent = 'Kicks have changed since the fill.';
+      undoFill = null; gridUI(); return;
+    }
+    data.kicks = undoFill.kicks;
+    if (!undoFill.grid && data.grid?.t0 === est?.t0 && data.grid?.bpm === est?.bpm) data.grid = null;
+    undoFill = null; $('stFillInfo').textContent = 'Fill undone.';
+    updateTrack();
+  }
   function snapT(t, ev) {
     const G = grid(); if (!snap || !G || ev?.altKey) return t;
     const q = 60 / G.bpm * snap;
@@ -526,12 +619,15 @@ export const studio: any = (() => {
     say(`${n} taps: ${data.grid.bpm.toFixed(2)} BPM, bar 1 on the first tap.`); save(); build();
   }
 
-  // ---- the parameters a lane can drive: the preset sliders, by panel section ----
+  // View controls move between mode panels. Keep their lane groups stable.
   function params() {
-    return midi.params.filter((id) => $(id)?.type === 'range').map((id) => {
+    const view = new Set(Array.from(document.querySelectorAll<HTMLInputElement>(
+      '#lensSec input[type=range][id], #surfaceControls input[type=range][id]'), e => e.id));
+    const zoomNames = {zoom:'Zoom · Stirred', mzoom:'Zoom · Aggregation', czoom:'Zoom · Chladni'};
+    return [...new Set([...midi.params, 'csb', 'ctrail', ...view])].filter((id) => $(id)?.type === 'range').map((id) => {
       const e = $(id), lab = document.querySelector(`label[for="${id}"]`)?.textContent || e.closest('.row')?.querySelector('label')?.textContent || id;
       const sec = e.closest('.sec')?.querySelector('.sec-t span')?.textContent || 'Other';
-      return { id, label: lab.trim(), sec: sec.trim() };
+      return { id, label: zoomNames[id] || lab.trim(), sec: view.has(id) ? (id.startsWith('geo') ? 'Geometry' : 'View') : sec.trim() };
     });
   }
   const nameOf = (id) => { const p = params().find((x) => x.id === id); return p ? p.label : id; };
@@ -547,7 +643,7 @@ export const studio: any = (() => {
   const X = (t, w) => (t - view.t0) / (view.t1 - view.t0) * w;
   const T = (x, w) => view.t0 + x / w * (view.t1 - view.t0);
   const sections = box ? kickSections(() => data.bank, bank, editKicks, save, () => editor.refresh(),
-    () => song?.duration || 0, () => audio.time, {X,T,px,snapT,fit,ticks,playhead,wheel}) : null;
+    () => song?.duration || 0, () => audio.time, {X,T,px,snapT,fit,ticks,playhead,wheel,fillOptions}) : null;
   function referenceKick() {
     if (!song || bank.selected.size!==1) return null;
     const k=bank.selected.values().next().value, track=kicks(), i=track?.indexOf(k);
@@ -561,18 +657,23 @@ export const studio: any = (() => {
     const r = document.createElement('div'); r.className = 'st-row'; r.dataset.lane = String(i);
     r.innerHTML = `<div class="st-head"><label class="st-on"><input type="checkbox" ${l.on ? 'checked' : ''}><span class="st-sw" style="background:${col}"></span></label>
       <div class="st-name"><b></b><span class="st-val"></span>
+      <button class="st-src" data-active="${!!l.src}" aria-expanded="${!!l.ui}" aria-label="Lane audio source" title="Choose an audio band, loudness, onsets or kicks"></button>
       <button class="st-back" ${l.held ? '' : 'hidden'} title="This slider was moved by hand. Follow the lane again.">Back to lane</button></div>
-      <button class="st-src" aria-pressed="${!!l.ui}" aria-label="Lane source" title="Follow the music: source, range, smoothing">♪</button>
       <button class="st-x" aria-label="Remove lane" title="Remove lane">×</button></div><canvas height="${ROW.lane}"></canvas>`;
-    r.querySelector('b').textContent = nameOf(l.id) + (l.src ? ' ♪' : '');
+    r.querySelector('b').textContent = nameOf(l.id);
+    const source = FEATS.find(([f]) => f === l.src?.f)?.[1].split(' (')[0];
+    r.querySelector('.st-src').textContent = (source || 'Audio') + (l.ui ? ' ▴' : ' ▾');
     (r.querySelector('.st-val') as HTMLElement).dataset.id = l.id;
     r.querySelector('input').addEventListener('change', (ev: any) => { l.on = ev.target.checked; l.w = null; l.held = false; save(); build(); });
     r.querySelector('.st-back').addEventListener('click', () => { l.held = false; l.w = null; build(); });
-    r.querySelector('.st-src').addEventListener('click', () => { l.ui = !l.ui; build(); });
+    r.querySelector('.st-src').addEventListener('click', () => { l.ui = !l.ui; build(); if (l.ui) revealSettings(l); });
     r.querySelector('.st-x').addEventListener('click', () => { data.lanes.splice(i, 1); touch.delete(l.id); save(); build(); });
     const cv = r.querySelector('canvas'); laneInput(cv, l, e);
     if (l.ui) r.appendChild(laneSettings(l, e));
     return r;
+  }
+  function revealSettings(l) {
+    rows.querySelector('[data-lane="'+data.lanes.indexOf(l)+'"] .st-set')?.scrollIntoView({block:'nearest'});
   }
   function laneSettings(l, e) {
     const s = document.createElement('div'); s.className = 'st-set';
@@ -598,10 +699,10 @@ export const studio: any = (() => {
         const cur = +e.value, lo0 = +e.min, hi0 = +e.max, h = 0.25 * (hi0 - lo0);
         const st = +e.step || 0, q = (v) => (st ? +(Math.round(v / st) * st).toFixed(6) : v);
         const lo = q(clamp(cur - h, lo0, hi0 - 2 * h)), hi = q(Math.min(hi0, lo + 2 * h));
-        l.drawn = l.pts; l.pts = []; l.src = { f, lo, hi, sm: 0.3, inv: false };
+        l.drawn = l.pts; l.pts = []; l.src = { f, lo, hi, sm: 0.05, inv: false };
       } else if (f) l.src.f = f;
       else { l.pts = l.drawn || [{ t: 0, v: +e.value, c: 0 }]; l.src = null; }
-      l.mc = null; l.w = null; l.held = false; save(); build();
+      l.mc = null; l.w = null; l.held = false; save(); build(); revealSettings(l);
     });
     if (!l.src) return s;
     for (const [c, k] of [['.ss-lo', 'lo'], ['.ss-hi', 'hi'], ['.ss-sm', 'sm']]) {
@@ -626,6 +727,13 @@ export const studio: any = (() => {
     if (document.activeElement !== b) b.value = G ? G.bpm.toFixed(2) : '';
     b.placeholder = scan ? '…' : '—';
     for (const id of ['stBpm', 'stTap', 'stNudgeL', 'stNudgeR']) $(id).disabled = !song;
+    $('stFillToggle').disabled = !song;
+    $('stFill').disabled = !song || !!scan || !G;
+    $('stOffset').disabled = $('stOffsetMs').disabled = !G;
+    $('stOffset').max = G ? Math.ceil(240000 / G.bpm) - 1 : 2000;
+    $('stOffset').value = G ? Math.round(G.t0 * 1000) : 0;
+    $('stOffsetMs').value = G ? Math.round(G.t0 * 1000) : '';
+    $('stFillUndo').hidden = !undoFill;
     $('stGridAuto').hidden = !data.grid;
     $('stBpm').title = data.grid ? 'Tempo (set by hand)' : 'Tempo (estimated from the kicks; type to change)';
     $('stSnap').value = String(snap);
@@ -771,7 +879,7 @@ export const studio: any = (() => {
     if (!ready) {
       const busy = l.src.f === 'kick' ? scan : fscan;
       g.fillStyle = 'rgba(255,255,255,.45)'; g.font = '11px system-ui,sans-serif';
-      g.fillText(busy ? `Analysing the song… ${Math.round(100 * busy.done)}%` : 'Music sources need Web Workers', 8, h / 2 + 4);
+      g.fillText(busy ? `Analysing the song… ${Math.round(100 * busy.done)}%` : 'Audio analysis unavailable', 8, h / 2 + 4);
     }
     else if (l.src || l.pts.length) {
       if (l.src) {   // the music alone, faint and dashed; the result (music + your points) solid
@@ -1009,10 +1117,13 @@ export const studio: any = (() => {
     $('stClose').addEventListener('click', () => show(false));
     $('stAdd').addEventListener('change', (ev: any) => {
       const id = ev.target.value; ev.target.value = ''; if (!id || !song) return;
+      const switchEl = $(id === 'lnN' ? 'lnMirOn' : id + 'On');
+      if (id.startsWith('ln') && switchEl && !switchEl.checked) switchEl.click();
       const e = $(id), t = audio.time;
       data.lanes.push({ id, on: true, pts: [{ t: 0, v: +e.value, c: 0 }], held: false, w: null, src: null });   // starts flat at the current value
       if (t > 0.5) data.lanes[data.lanes.length - 1].pts.push({ t, v: +e.value, c: 0 });
       save(); build();
+      rows.lastElementChild?.scrollIntoView({block:'nearest'});
     });
     $('stUseKicks').addEventListener('change', (ev: any) => { data.useKicks = ev.target.checked; prevT = null; save(); build(); });
     $('stKickReset').addEventListener('click', () => { data.kicks = null; bank.clear(); kver++; save(); build(); });
@@ -1029,6 +1140,18 @@ export const studio: any = (() => {
       if (v >= 40 && v <= 250) { data.grid = normG({ bpm: +v.toFixed(2), t0: G ? G.t0 : 0 }); save(); }
       build();
     });
+    $('stOffset').oninput = e => moveGrid(+e.target.value / 1000, false);
+    $('stOffset').onchange = save;
+    $('stOffsetMs').onchange = e => moveGrid(+e.target.value / 1000);
+    $('stFillToggle').onclick = () => {
+      const bar = $('stFillBar');
+      bar.hidden = !bar.hidden;
+      $('stFillToggle').setAttribute('aria-expanded', String(!bar.hidden));
+      if (!bar.hidden && !grid()) say('Set BPM or tap to create a grid.');
+    };
+    $('stFillScope').onchange = e => { fillRegion = data.bank.regions[+e.target.value] || null; };
+    $('stFill').onclick = fillKicks;
+    $('stFillUndo').onclick = undoKickFill;
     $('stTap').addEventListener('click', tap);
     const nudge = (dir) => (ev) => {
       const G = grid(); if (!G) return;
@@ -1048,10 +1171,24 @@ export const studio: any = (() => {
     const up = () => { for (const id of down) { const r = touch.get(id); if (r) r.last = performance.now(); } down.clear(); };
     document.addEventListener('pointerup', up, true); document.addEventListener('pointercancel', up, true);
     const ruler = $('stRuler');
-    let scrub = false;
-    ruler.addEventListener('pointerdown', (ev) => { if (ev.button !== 0) return; scrub = true; capture(ruler, ev); seek(T(px(ev), ruler.clientWidth)); });
-    ruler.addEventListener('pointermove', (ev) => { if (scrub) seek(T(px(ev), ruler.clientWidth)); });
-    ruler.addEventListener('pointerup', () => { scrub = false; });
+    let scrub = false, slide = null;
+    ruler.addEventListener('pointerdown', ev => {
+      if (ev.button !== 0 || !song) return;
+      capture(ruler, ev);
+      if (ev.shiftKey && grid()) {
+        slide = {x:px(ev), t0:grid().t0, scale:(view.t1-view.t0)/ruler.clientWidth};
+        return;
+      }
+      scrub = true; seek(T(px(ev), ruler.clientWidth));
+    });
+    ruler.addEventListener('pointermove', ev => {
+      if (slide) moveGrid(slide.t0 + (px(ev)-slide.x)*slide.scale, false);
+      else if (scrub) seek(T(px(ev), ruler.clientWidth));
+    });
+    ruler.addEventListener('lostpointercapture', () => {
+      if (slide) save();
+      slide = null; scrub = false;
+    });
     ruler.addEventListener('wheel', wheel, { passive: false });
     kickInput($('stKicks'));
     addEventListener('keydown', (ev: any) => {

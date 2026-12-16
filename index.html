@@ -301,6 +301,14 @@ body:not([data-kin=gs]) .kgs,body:not([data-kin=bru]) .kbru{display:none}
       <div class="chips"><button id="cScatter">Scatter sand</button><button id="cSandImg">Sand from image…</button></div>
     </div>
   </section>
+  <section class="blk sec closed" data-sec="cflow">
+    <h2 class="sec-h"><button class="sec-t" aria-expanded="false"><span>Sand flow</span><span class="car" aria-hidden="true">▾</span></button></h2>
+    <div class="sec-body">
+      <p class="sub">Raise Stir the sand or give it a kick envelope. Flow controls are shared with Stirred. Custom kick envelopes override the corresponding Flow pulse settings.</p>
+      <div id="cFlowControls"></div>
+      <div class="ro"><div>Flow speed<b id="cFlowNow">off</b></div><div>Stir gain<b id="cStirNow">off</b></div></div>
+    </div>
+  </section>
   <section class="blk sec closed" data-sec="cbands">
     <h2 class="sec-h"><button class="sec-t" aria-expanded="false"><span>Audio bands</span><span class="car" aria-hidden="true">▾</span></button></h2>
     <div class="sec-body"><div id="cMeters"></div></div>
@@ -485,7 +493,7 @@ body:not([data-kin=gs]) .kgs,body:not([data-kin=bru]) .kbru{display:none}
       <dt>Settle</dt><dd>How strongly the sand slides toward the still lines (χ/κ): higher gives sharper lines.</dd>
       <dt>Kick knock</dt><dd>A kick knocks the plate: the sand jumps this many times harder for the kick's length, then settles again.</dd>
       <dt>Kicks move the drive point</dt><dd>Each kick drives the plate from a new point, so the same note draws a new figure.</dd>
-      <dt>Stir the sand</dt><dd>The stirred mode's fluid also carries the sand, dragging it off the lines.</dd>
+      <dt>Stir the sand</dt><dd>Sets how strongly the flow carries grains off the nodal lines. Sand flow shares speed, gain, vortex scale and kick pulses with Stirred. Audio bands sets the vortex wavenumber for each band.</dd>
       <dt>Scatter sand, Sand from image</dt><dd>Spread the sand evenly, or pour it in the shape of the loaded image (the first notes then shake it into a figure). R also scatters it.</dd>
       <dt>Sand grains, Sand brightness, Trail, Show vibration</dt><dd>How many grains; how bright each grain is; how long moving grains leave a trace; a faint picture of the plate's motion under the sand.</dd>
       <dt>Colors, Zoom</dt><dd>The colormap; at zoom 1 one plate fills the screen's height, and the neighbours are its mirror images.</dd>
@@ -626,8 +634,13 @@ body[data-theme] #rec.on{background:#b3261e;border-color:#e0453a;color:#fff}
 #studio .st-grp button{padding:4px 7px}
 #stBpm{width:72px;font-size:12px;padding:3px 5px}
 #stArm[aria-pressed=true]{background:#c0392b;border-color:#e74c3c;color:#fff}
-#studio .st-src{font-size:11px;padding:2px 6px;width:auto}
-#studio .st-src[aria-pressed=true]{border-color:var(--accent,#ff9a3c);color:var(--accent,#ff9a3c)}
+#studio .st-src{font-size:11px;padding:2px 6px;width:auto;align-self:flex-start;margin-top:3px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#studio .st-src[data-active=true]{color:#7fe0ff}
+#stOffset{width:120px}
+#stOffsetMs{width:66px;font-size:12px;padding:3px 5px}
+#studio #stFillBar{padding:5px 8px;border-radius:6px;background:#ffffff09}
+#studio #stFillToggle[aria-expanded=true]{color:#ffd678;border-color:#ffd67888}
+#studio .st-src[aria-expanded=true]{border-color:var(--accent,#ff9a3c);color:var(--accent,#ff9a3c)}
 #studio .st-set{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;padding:2px 0 6px 178px;font-size:12px}
 #studio .st-set label{display:flex;align-items:center;gap:6px}
 #studio .st-set input[type=range]{width:110px}
@@ -682,8 +695,22 @@ body.rec #recMask{outline-color:#e0453a}
   <div class="st-bar">
     <span class="st-grp"><span class="st-dim">Grid</span><input type="number" id="stBpm" min="40" max="250" step="0.01" aria-label="Tempo in BPM"><span class="st-dim">BPM</span><button id="stTap" title="Tap along from the first beat of a bar (while paused: put the bar line at the playhead)">Tap</button><button id="stNudgeL" aria-label="Move the grid earlier" title="Move the grid 10 ms earlier (Shift: one beat)">◂</button><button id="stNudgeR" aria-label="Move the grid later" title="Move the grid 10 ms later (Shift: one beat)">▸</button><button id="stGridAuto" hidden title="Use the tempo estimated from the kicks again">Auto</button></span>
     <label class="st-chk" title="Points and kicks snap to the grid (hold Alt while dragging to place freely)">Snap <select id="stSnap"><option value="0">Off</option><option value="4">Bar</option><option value="1">Beat</option><option value="0.5">1/2</option><option value="0.25">1/4</option><option value="0.125">1/8</option></select></label>
+    <label class="st-grp" title="First bar line in milliseconds. Shift-drag the song waveform to move the grid directly.">Offset <input type="range" id="stOffset" min="0" max="2000" step="1" value="0"><input type="number" id="stOffsetMs" step="1" aria-label="Grid offset in milliseconds"> ms</label>
+    <button id="stFillToggle" aria-expanded="false" aria-controls="stFillBar">Fill kicks</button>
     <button id="stArm" aria-pressed="false" title="Record slider moves (by hand or MIDI) into lanes while the song plays">● Arm</button>
     <span id="stMsg" class="st-dim" role="status"></span>
+  </div>
+  <div class="st-bar" id="stFillBar" hidden>
+    <label>Range <select id="stFillScope"></select></label>
+    <label>Type <select id="stFillType"></select></label>
+    <label>Every <select id="stFillStep">
+      <option value="8">8 beats</option><option value="4">4 beats</option><option value="2">2 beats</option>
+      <option value="1" selected>Beat</option><option value=".5">½ beat</option><option value=".3333333333333333">⅓ beat</option>
+      <option value=".25">¼ beat</option><option value=".125">⅛ beat</option>
+    </select></label>
+    <select id="stFillMode" aria-label="Existing kicks"><option value="add">Add missing</option><option value="replace">Replace in range</option></select>
+    <button id="stFill">Apply fill</button><button id="stFillUndo" hidden>Undo fill</button>
+    <span id="stFillInfo" class="st-dim" role="status"></span>
   </div>
   <div id="stRows">
     <div id="ke" hidden>
@@ -712,6 +739,9 @@ body.rec #recMask{outline-color:#e0453a}
       <div>
         <label class="st-chk"><input id="keOn" type="checkbox"> Custom envelopes</label>
         <label class="st-chk" title="Mute built-in kick pulses, low-band boosts and jumps. Audio bands and Studio lanes keep running."><input id="keOnly" type="checkbox"> Custom kicks only</label>
+        <label title="Use Apply to for a single kick or section. On emits even with panel shockwaves off. Off lets earlier waves fade. Stirred and Aggregation only.">Shockwaves
+          <select id="keWaves" aria-label="Kick shockwaves"><option value="">Panel</option><option value="on">On</option><option value="off">Off</option></select>
+        </label>
         <select id="keAdd" aria-label="Add kick parameter"></select>
         <div id="keList"></div>
       </div>
@@ -749,7 +779,7 @@ body.rec #recMask{outline-color:#e0453a}
         </div>
       </div>
     </div>
-    <div class="st-row"><div class="st-head"><div class="st-name"><b>Song</b><span class="st-dim">click to seek · scroll to zoom</span></div></div><canvas id="stRuler" height="54"></canvas></div>
+    <div class="st-row"><div class="st-head"><div class="st-name"><b>Song</b><span class="st-dim">Click to seek · Shift-drag to slide grid · scroll to zoom</span></div></div><canvas id="stRuler" height="54"></canvas></div>
     <div class="st-row" id="ksRow" hidden>
       <div class="st-head"><div class="st-name"><b>Sections</b><span class="st-dim">Drag to draw or resize</span></div><button id="ksAdd" title="Add a section at the playhead">+ Add</button></div>
       <canvas id="ksTrack" height="34" title="Drag empty space to create a section. Drag a section to move it or an edge to resize. Hold Alt to ignore snapping."></canvas>
@@ -764,7 +794,7 @@ body.rec #recMask{outline-color:#e0453a}
       <span class="st-dim">Assign</span><span id="kbTypes"></span>
       <span class="st-dim">Shift for range · Ctrl to toggle · 1–9 to assign</span>
     </div>
-    <p id="stEmpty" class="st-dim">Add a lane with “+ Lane…” to automate a slider over the song. Click to add points, drag them, double-click to delete, Alt- or Shift-drag between two points to curve that segment. ♪ makes a lane follow the music; ● Arm records your slider moves.</p>
+    <p id="stEmpty" class="st-dim">Add a lane with “+ Lane…” to automate a slider over the song. Click to add points, drag them, double-click to delete, Alt- or Shift-drag between two points to curve that segment. Choose Audio on a lane to follow a band; ● Arm records your slider moves.</p>
   </div>
 </section>
 <div id="recMenu" role="dialog" aria-label="Recording options" hidden>
@@ -8316,7 +8346,7 @@ fn cw(x: f32) -> vec4f {   // Catmull-Rom weights
     if (parts.kind !== "trk" || parts.n !== side || (wgActive() ? wgx.st.side !== side || parts.s.length : !parts.s.length)) partAlloc(side, "trk");
     const H = T2 / (2 * Math.PI), umax = fluid3.umax || 3 * (fluid3.urms || 0);
     const nsub = clamp(Math.ceil(Math.abs(H) * umax * fluid3.n), 1, 8);
-    const pushK = prm.trPush && prm.waves ? wavePush : 0;
+    const pushK = prm.trPush && (prm.waves || studioWaves()) ? wavePush : 0;
     pass(P2.trk, { uH: H, uDt: dt, uSeed: randomFor("tracers") * 1e4, uNG: chemSide(), uPush: [pushK, 3 * push * dt], uSub: nsub }, parts);
     trailFade(dt, trailTime);
     const tilePx = zoom * Math.min(canvas.width, canvas.height), rho = side * side / (tilePx * tilePx);
@@ -8754,12 +8784,15 @@ fn cw(x: f32) -> vec4f {   // Catmull-Rom weights
     if (kick) sim.pulse = 1;
     sim.pulse = ema(sim.pulse, 0, dt, sim.ptau);
   }
+  function studioWaves() {
+    return !trial && !!hooks.waveTrack;
+  }
   function waveStep(dt, live, on, alphaMax, wspeed, K) {
     const ring = trial?.ring || 0;
     if (trial?.impact) {
       sim.src = [0.5, 0.5];
       sim.srcPhase = 0;
-    } else if (live && feat.kick && on && !trial?.merge && (!trial || prm.waves)) {
+    } else if (live && feat.kick && on && (trial || !hooks.custom || hooks.emitWave) && !trial?.merge && (!trial || prm.waves)) {
       sim.src = [randomFor("waves"), randomFor("waves")];
       sim.srcPhase = 0;
     }
@@ -8802,8 +8835,9 @@ fn cw(x: f32) -> vec4f {   // Catmull-Rom weights
     const speed = drv("mtau");
     const tau2 = response("aggregation", speed, speed * (prm.mpulse ? lerp(1, 1.5, sim.pulse) : 1));
     const speedWave = response("wspeed", prm.mwspeed), push = response("wpush", prm.mwpush);
-    waveStep(dt, live, prm.mwaves, 0, speedWave, KP());
-    const uFull = prm.mwaves && push && tau2 > 0 ? push * (2 * Math.PI / 512) / tau2 : 0;
+    const wavesOn = prm.mwaves || studioWaves();
+    waveStep(dt, live, wavesOn, 0, speedWave, KP());
+    const uFull = wavesOn && push && tau2 > 0 ? push * (2 * Math.PI / 512) / tau2 : 0;
     const waveSource = wgActive() ? true : wave3.s[wave3.cur].t;
     mfg.setPush(uFull ? waveSource : null, uFull / (Math.sqrt(WAVE2.e0 / 2) / (speedWave * NW) * NW / mfg.N), 3 * uFull, uFull);
     mfg.advance(tau2 * dt, sim.mD, dt);
@@ -8814,7 +8848,7 @@ fn cw(x: f32) -> vec4f {   // Catmull-Rom weights
       flash: surfaceFlash(),
       view: prm.mview,
       cm: sim.cm,
-      wave: prm.mwaves && prm.mwshow ? waveSource : null,
+      wave: wavesOn && prm.mwshow ? waveSource : null,
       e0: WAVE2.e0
     });
   }
@@ -8866,7 +8900,7 @@ fn cw(x: f32) -> vec4f {   // Catmull-Rom weights
     for (const group2 of [$("meters"), $("gains")]) {
       group2.querySelectorAll("small").forEach((el, i) => {
         const range = BAND_EDGES[i] + "–" + BAND_EDGES[i + 1] + " Hz";
-        el.textContent = m !== "cla" ? "k=" + shells[i] : group2 === $("meters") ? "" : range;
+        el.textContent = m === "cla" && group2 === $("gains") ? range : "k=" + shells[i];
         el.parentElement.title = range;
       });
     }
@@ -8879,7 +8913,7 @@ fn cw(x: f32) -> vec4f {   // Catmull-Rom weights
     if (shells.every((k, i) => k === old[i])) return;
     if (mode === "gs") fluid3.setShells(shells);
     else MFG.shells = shells;
-    if (prm.mode === mode) refreshBandLabels();
+    if (prm.mode === mode || mode === "gs" && prm.mode === "cla") refreshBandLabels();
   }
   var gains;
   var bandsActive = false;
@@ -8903,8 +8937,19 @@ fn cw(x: f32) -> vec4f {   // Catmull-Rom weights
     $("sub").textContent = MODE_SUB[m] || RD[prm.kin].sub;
     const host = { mfg: $("mMeters"), cla: $("cMeters") }[m] || $("gsMeters");
     host.appendChild($("bandControls"));
+    const flowRows = ["eddyScale", "stir", "flow"].map((id) => $(id).closest(".row"));
+    const pulse = $("flowPulse").closest(".sec"), length = $("ptau").closest(".row");
+    if (m === "cla") {
+      $("cFlowControls").append(...flowRows, pulse, length);
+    } else {
+      const reaction = $("rLo").closest(".row");
+      reaction.before(...flowRows);
+      reaction.after(pulse);
+      $("waves").closest(".sec").after(length);
+    }
+    $(m === "cla" ? "cMeters" : "gsMeters").after($("eddyMap"));
     $(m === "cla" ? "cN" : "ptau").closest(".row").after($("flowGate"));
-    $("gainLabel").textContent = m === "cla" ? "Resonance gain by pitch · shared across modes" : m === "mfg" ? "Gain before clustering · shared across modes" : "Forcing gain per band · shared across modes";
+    $("gainLabel").textContent = m === "cla" ? "Resonance and flow gain · shared across modes" : m === "mfg" ? "Gain before clustering · shared across modes" : "Forcing gain per band · shared across modes";
     refreshBandLabels();
     if (m === "mfg" && !mfg) $("sub").textContent = "Aggregation–diffusion could not start on this GPU (details in the browser console).";
     wgSync();
@@ -8985,7 +9030,8 @@ fn cw(x: f32) -> vec4f {   // Catmull-Rom weights
       return gains[b] * (sim.bGate[b] < 1e-3 ? 0 : sim.bGate[b]);
     };
     plate2.update(spec, feat.hz || 21.5, dt, prm.cN, response("cgam", prm.cgam), response("cfs", prm.cfs), resonanceGain);
-    const sandStir = response("cstir", prm.cstir);
+    const sandStir = sim.sandStir = response("cstir", prm.cstir);
+    if (!sandStir) sim.kickEnv = 0;
     const T2 = sandStir > 0 ? flowStep(dt, live, kick, raw) : 0;
     if (!renderReady()) return;
     claField();
@@ -9100,7 +9146,7 @@ fn cw(x: f32) -> vec4f {   // Catmull-Rom weights
     if (!renderReady()) return;
     const scale = chemSide() / NGS;
     const disp = T2 * chemSide() / (2 * Math.PI);
-    const wavesOn = prm.waves || !!trial?.propagate;
+    const wavesOn = prm.waves || studioWaves() || !!trial?.propagate;
     const speedWave = response("wspeed", prm.wspeed), push = response("wpush", prm.wpush);
     const pushK = wavesOn && push ? push * dt * speedWave * NW / Math.sqrt(WAVE2.e0 / 2) : 0;
     const hold = prm.img && imgS.has ? response("imgH", prm.imgH) : 0;
@@ -9168,7 +9214,7 @@ fn cw(x: f32) -> vec4f {   // Catmull-Rom weights
       ...surfaceParams(hue),
       uFlash: prm.view < 2 ? surfaceFlash() : feat.flash,
       uView: prm.view,
-      uWaveVis: prm.waves && prm.showWaves ? 1 : 0,
+      uWaveVis: (prm.waves || studioWaves()) && prm.showWaves ? 1 : 0,
       uE0: WAVE2.e0,
       uCm: sim.cm.a,
       uCmN: sim.cm.n
@@ -9591,6 +9637,8 @@ fn cw(x: f32) -> vec4f {   // Catmull-Rom weights
         $("cX").textContent = plate2.x0.map((v) => v.toFixed(2)).join(", ");
         $("cSub").textContent = sim.claSub || "–";
         $("cL").textContent = (sim.claLvl || 0).toFixed(2);
+        $("cFlowNow").textContent = sim.sandStir ? sim.flowNow.toFixed(2) : "off";
+        $("cStirNow").textContent = sim.sandStir ? sim.stirNow.toFixed(2) : "off";
         $("fps").textContent = fps.toFixed(0) + " fps";
         $("dot").style.opacity = feat.flash > 0.05 ? 1 : 0.25;
         return;
@@ -11887,6 +11935,7 @@ fn cw(x: f32) -> vec4f {   // Catmull-Rom weights
   // src/kicktargets.ts
   var group = (group2, hint) => (name, max, peak, min = 0) => ({ name, group: group2, min, max, peak, hint });
   var flow = group("Flow and reaction");
+  var sharedFlow = group("Flow and reaction", "Affects Stirred and Chladni. In Chladni, raise Stir the sand or add a Stir the sand envelope.");
   var view = group("View and shading");
   var camera = group("Geometry", "Select a 3D surface in View → Geometry.");
   var orbit = group("Geometry", "Choose the Exterior camera in View → Geometry.");
@@ -11907,8 +11956,8 @@ fn cw(x: f32) -> vec4f {   // Catmull-Rom weights
     geoDisplace: camera("Displacement", 0.9, 0.22, -0.9),
     geoSoft: camera("Displacement smoothing", 3, 2)
   };
-  var wave5 = group("Shockwaves", "Enable shockwaves in Stirred or Aggregation. With Custom kicks only, add Wave emission too.");
-  var stirredWave = group("Shockwaves", "Enable shockwaves in Stirred. With Custom kicks only, add Wave emission too.");
+  var wave5 = group("Shockwaves", "Set Shockwaves to On here or enable them in the Stirred or Aggregation panel.");
+  var stirredWave = group("Shockwaves", "Stirred only. Set Shockwaves to On here or enable them in the panel.");
   var plate4 = group("Chladni plate", "Applies in Chladni plate mode.");
   var crowd = group("Aggregation", "Applies in Aggregation mode.");
   var tracer = group("Flow tracers", "Enable tracers in Stirred.");
@@ -11933,13 +11982,15 @@ fn cw(x: f32) -> vec4f {   // Catmull-Rom weights
     return specs;
   }
   var targets = {
-    flow: flow("Flow speed", 3, 3),
-    stir: flow("Stir gain", 3, 3),
+    // A scoped switch, stored alongside envelopes so it inherits and resets with them.
+    waveGate: wave5("Kick shockwaves", 1, 1),
+    flow: sharedFlow("Flow speed", 3, 3),
+    stir: sharedFlow("Stir gain", 3, 3),
     reaction: flow("Reaction rate", 2400, 600),
-    eddyScale: flow("Vortex scale", 2, 1.5, 0.5),
+    eddyScale: sharedFlow("Vortex scale", 2, 1.5, 0.5),
     ...bands("g", "Band gains", "Gain", 3, 3),
     ...bands("eddyK", "Vortex wavenumbers", "Vortex k", VORTEX_MAX, 4),
-    wave: { ...wave5("Wave emission", 1, 1), hint: "Enable shockwaves in Stirred or Aggregation. Emission follows bass energy." },
+    wave: { ...wave5("Wave emission", 1, 1), hint: "Set Shockwaves to On here or enable them in the panel. Emission follows bass energy." },
     wspeed: wave5("Wave speed", 3, 1.6, 0.3),
     wpush: wave5("Wave push", 600, 300),
     alphaMax: stirredWave("Refraction max", 4, 3),
@@ -13097,6 +13148,7 @@ void main(){
     }
     function render() {
       if (hit && (hit !== single() || slotOf(get(), hit) !== types.editing)) hit = null;
+      timeline.fillOptions(region);
       $("ksRow").hidden = !duration() || $("ke").hidden && !regions().length;
       if ($("ke").hidden) return;
       const one = single();
@@ -13152,7 +13204,7 @@ void main(){
       preset.value = "";
       if (!chosen) return;
       const list = local(true), before = list.slice();
-      list.splice(0, list.length, ...structuredClone(chosen));
+      list.splice(0, list.length, ...before.filter((r) => r.id === "waveGate"), ...structuredClone(chosen));
       previous = { list, before, after: JSON.stringify(list) };
       save();
       refresh();
@@ -13784,7 +13836,18 @@ void main(){
   function kickEditor(bank, type, save, scope, reference, simplify2) {
     const panel = $("ke"), toggle = $("stEditKick"), graph = $("keGraph"), add2 = $("keAdd");
     let selected, copied, drag = null;
-    const routes = scope.effective;
+    const routes = () => scope.effective().filter((r) => r.id !== "waveGate");
+    const waves = $("keWaves");
+    waves.onchange = () => {
+      const list = scope.local(true), index = list.findIndex((r) => r.id === "waveGate");
+      if (index >= 0) list.splice(index, 1);
+      if (waves.value !== "") {
+        list.push({ ...route("waveGate"), on: waves.value === "on" });
+        bank().enabled = true;
+      }
+      save();
+      refresh();
+    };
     const current = () => routes().find((r) => r.id === selected);
     const audioRef = captureUI(reference, simplify2, current, scope, save, refresh);
     const preset = $("kePreset");
@@ -13796,6 +13859,10 @@ void main(){
       scope.render();
       if (panel.hidden) return;
       const list = $("keList"), all = routes();
+      const gate = scope.local().find((r2) => r2.id === "waveGate");
+      waves.value = gate ? gate.on ? "on" : "off" : "";
+      waves.options[0].textContent = scope.scoped ? "Inherit" : "Panel";
+      waves.disabled = !$("stUseKicks").checked;
       selected = current()?.id ?? all[0]?.id;
       $("keOn").checked = bank().enabled;
       $("keOnly").checked = bank().only;
@@ -13805,6 +13872,7 @@ void main(){
       add2.replaceChildren(new Option("+ Parameter", ""));
       const groups = /* @__PURE__ */ new Map();
       for (const [id, spec] of Object.entries(targets)) {
+        if (id === "waveGate") continue;
         if (all.some((r2) => r2.id === id)) continue;
         if (!groups.has(spec.group)) {
           const group2 = document.createElement("optgroup");
@@ -14060,66 +14128,109 @@ void main(){
 const kickBiquad = ${kickBiquad.toString()};
 const KickDetector = ${KickDetector.toString()};
 const FFT = ${FFT.toString()};
-const EDGES = ${JSON.stringify(BAND_EDGES)}, N = 2048, NB = EDGES.length - 1;
-let mode, det, pk, bin, n, sr, hop, fft, re, im, win, tail, prevLm, F, nf, fi, band;
-// Two real frames go through one complex FFT (a in re, b in im), then split by the conjugate symmetry.
-function frames(buf, base, pa, pb) {
-  for (let i = 0; i < N; i++) {
-    const ja = pa - N + i - base, jb = pb < 0 ? -1 : pb - N + i - base;
-    re[i] = ja >= 0 ? buf[ja] * win[i] : 0; im[i] = jb >= 0 ? buf[jb] * win[i] : 0;
+onmessage = (${createScanner.toString()})(FFT, KickDetector, ${JSON.stringify(BAND_EDGES)}, ${FR}, (msg, transfer) => postMessage(msg, transfer));`;
+  function createScanner(FFT6, KickDetector2, EDGES, rate, send) {
+    const N2 = 2048, NB = EDGES.length - 1;
+    let mode, det, pk, bin, n, sr, hop, fft, re, im, win, tail, prevLm, F, nf, fi, band;
+    function frames(buf, base, pa, pb) {
+      for (let i = 0; i < N2; i++) {
+        const ja = pa - N2 + i - base, jb = pb < 0 ? -1 : pb - N2 + i - base;
+        re[i] = ja >= 0 ? buf[ja] * win[i] : 0;
+        im[i] = jb >= 0 ? buf[jb] * win[i] : 0;
+      }
+      fft.transform(re, im, -1);
+      feats(1);
+      if (pb >= 0) feats(-1);
+    }
+    function feats(which) {
+      const hz = sr / N2, E = new Float64Array(NB), cnt = new Float64Array(NB);
+      let tot = 0, num = 0, den = 0, flux = 0;
+      for (let i = 1; i < N2 / 2; i++) {
+        const xr = re[i], xi = im[i], yr = re[N2 - i], yi = im[N2 - i];
+        const ar = which > 0 ? xr + yr : xi + yi, ai = which > 0 ? xi - yi : yr - xr;
+        const m = Math.sqrt(ar * ar + ai * ai) / (2 * N2), q = m * m, f = i * hz;
+        tot += q;
+        num += f * m;
+        den += m;
+        const b = band[i];
+        if (b >= 0) {
+          E[b] += q;
+          cnt[b]++;
+        }
+        const lm = Math.log1p(1e3 * m), d = lm - prevLm[i];
+        prevLm[i] = lm;
+        if (d > 0 && f < 1e4) flux += d;
+      }
+      for (let b = 0; b < NB; b++) {
+        const fc = Math.sqrt(EDGES[b] * EDGES[b + 1]);
+        F["b" + b][fi] = 10 * Math.log10(E[b] / Math.max(1, cnt[b]) + 1e-12) + 10 * Math.log10(fc / 1e3);
+      }
+      F.loud[fi] = 10 * Math.log10(tot / (N2 / 2) + 1e-12);
+      const cen = den > 0 ? num / den : 300;
+      F.bright[fi] = Math.min(1, Math.max(0, Math.log2(cen / 200) / Math.log2(40)));
+      F.flux[fi] = flux;
+      fi++;
+    }
+    return (e) => {
+      const d = e.data;
+      if (d.sr) {
+        mode = d.mode;
+        sr = d.sr;
+        n = d.n;
+        if (mode === "kicks") {
+          det = new KickDetector2(sr);
+          bin = d.bin;
+          pk = new Float32Array(Math.ceil(n / bin));
+          return;
+        }
+        hop = Math.round(sr / rate);
+        nf = Math.floor(n / hop) + 1;
+        fi = 0;
+        fft = new FFT6(N2);
+        re = new Float64Array(N2);
+        im = new Float64Array(N2);
+        prevLm = new Float64Array(N2 / 2);
+        band = new Int8Array(N2 / 2).fill(-1);
+        for (let i = 1; i < N2 / 2; i++) for (let b = 0; b < NB; b++) if (i * sr / N2 >= EDGES[b] && i * sr / N2 < EDGES[b + 1]) {
+          band[i] = b;
+          break;
+        }
+        win = Float64Array.from({ length: N2 }, (_, i) => 0.42 - 0.5 * Math.cos(2 * Math.PI * i / N2) + 0.08 * Math.cos(4 * Math.PI * i / N2));
+        F = {};
+        for (let b = 0; b < NB; b++) F["b" + b] = new Float32Array(nf);
+        F.loud = new Float32Array(nf);
+        F.bright = new Float32Array(nf);
+        F.flux = new Float32Array(nf);
+        tail = new Float32Array(0);
+        return;
+      }
+      if (d.end) {
+        if (mode === "kicks") send({ kicks: det.out, peaks: pk }, [pk.buffer]);
+        else {
+          if (fi < nf) frames(tail, n - tail.length, fi * hop, -1);
+          send({ feats: F }, Object.values(F).map((a) => a.buffer));
+        }
+        return;
+      }
+      const m = d.m;
+      if (mode === "kicks") {
+        det.push(m);
+        for (let i = 0; i < m.length; i++) {
+          const j = (d.pos + i) / bin | 0, a = Math.abs(m[i]);
+          if (a > pk[j]) pk[j] = a;
+        }
+        send({ done: (d.pos + m.length) / n });
+        return;
+      }
+      const buf = new Float32Array(tail.length + m.length);
+      buf.set(tail);
+      buf.set(m, tail.length);
+      const base = d.pos - tail.length, end = d.pos + m.length;
+      while (fi + 1 < nf && (fi + 1) * hop <= end) frames(buf, base, fi * hop, (fi + 1) * hop);
+      tail = buf.slice(Math.max(0, buf.length - N2 - hop));
+      send({ done: end / n });
+    };
   }
-  fft.transform(re, im, -1);
-  feats(1); if (pb >= 0) feats(-1);
-}
-function feats(which) {   // which = 1: the frame in re, -1: the frame in im
-  const hz = sr / N, E = new Float64Array(NB), cnt = new Float64Array(NB);
-  let tot = 0, num = 0, den = 0, flux = 0;
-  for (let i = 1; i < N / 2; i++) {
-    const xr = re[i], xi = im[i], yr = re[N - i], yi = im[N - i];
-    const ar = which > 0 ? xr + yr : xi + yi, ai = which > 0 ? xi - yi : yr - xr;
-    const m = Math.sqrt(ar * ar + ai * ai) / (2 * N), q = m * m, f = i * hz;
-    tot += q; num += f * m; den += m;
-    const b = band[i]; if (b >= 0) { E[b] += q; cnt[b]++; }
-    const lm = Math.log1p(1000 * m), d = lm - prevLm[i]; prevLm[i] = lm;
-    if (d > 0 && f < 10000) flux += d;
-  }
-  for (let b = 0; b < NB; b++) { const fc = Math.sqrt(EDGES[b] * EDGES[b + 1]); F['b' + b][fi] = 10 * Math.log10(E[b] / Math.max(1, cnt[b]) + 1e-12) + 10 * Math.log10(fc / 1000); }
-  F.loud[fi] = 10 * Math.log10(tot / (N / 2) + 1e-12);
-  const cen = den > 0 ? num / den : 300;
-  F.bright[fi] = Math.min(1, Math.max(0, Math.log2(cen / 200) / Math.log2(40)));
-  F.flux[fi] = flux; fi++;
-}
-onmessage = (e) => {
-  const d = e.data;
-  if (d.sr) {
-    mode = d.mode; sr = d.sr; n = d.n;
-    if (mode === 'kicks') { det = new KickDetector(sr); bin = d.bin; pk = new Float32Array(Math.ceil(n / bin)); return; }
-    hop = Math.round(sr / ${FR}); nf = Math.floor(n / hop) + 1; fi = 0;
-    fft = new FFT(N); re = new Float64Array(N); im = new Float64Array(N); prevLm = new Float64Array(N / 2);
-    band = new Int8Array(N / 2).fill(-1);
-    for (let i = 1; i < N / 2; i++) for (let b = 0; b < NB; b++) if (i * sr / N >= EDGES[b] && i * sr / N < EDGES[b + 1]) { band[i] = b; break; }
-    win = Float64Array.from({ length: N }, (_, i) => 0.42 - 0.5 * Math.cos(2 * Math.PI * i / N) + 0.08 * Math.cos(4 * Math.PI * i / N));
-    F = {}; for (let b = 0; b < NB; b++) F['b' + b] = new Float32Array(nf);
-    F.loud = new Float32Array(nf); F.bright = new Float32Array(nf); F.flux = new Float32Array(nf);
-    tail = new Float32Array(0); return;
-  }
-  if (d.end) {
-    if (mode === 'kicks') postMessage({ kicks: det.out, peaks: pk }, [pk.buffer]);
-    else { if (fi < nf) frames(tail, n - tail.length, fi * hop, -1); postMessage({ feats: F }, Object.values(F).map((a) => a.buffer)); }
-    return;
-  }
-  const m = d.m;
-  if (mode === 'kicks') {
-    det.push(m);
-    for (let i = 0; i < m.length; i++) { const j = ((d.pos + i) / bin) | 0, a = Math.abs(m[i]); if (a > pk[j]) pk[j] = a; }
-    postMessage({ done: (d.pos + m.length) / n }); return;
-  }
-  const buf = new Float32Array(tail.length + m.length); buf.set(tail); buf.set(m, tail.length);
-  const base = d.pos - tail.length, end = d.pos + m.length;
-  while (fi + 1 < nf && (fi + 1) * hop <= end) frames(buf, base, fi * hop, (fi + 1) * hop);
-  tail = buf.slice(Math.max(0, buf.length - N - hop));   // a frame left over from this chunk still has its whole window
-  postMessage({ done: end / n });
-};`;
   function simplify(p, tol) {
     if (p.length < 3) return p.slice();
     const keep = new Uint8Array(p.length), st = [[0, p.length - 1]];
@@ -14268,6 +14379,7 @@ onmessage = (e) => {
     let feats = null, fscan = null;
     let view2 = { t0: 0, t1: 1 }, open2 = false, follow = true;
     let prevT = null;
+    let fillRegion = null, lastRegion = null, lastType = -1, undoFill = null;
     let kver = 0;
     let est = null, estVer = -1;
     let snap3 = +(localStorage.getItem(SNAP_LS) || 0);
@@ -14302,6 +14414,9 @@ onmessage = (e) => {
       }
     }
     function adopt(d) {
+      undoFill = null;
+      fillRegion = lastRegion = null;
+      $("stFillInfo").textContent = "";
       data = {
         bank: loadBank(d?.bank, song?.duration),
         lanes: (d?.lanes || []).filter((l) => $(l.id)).map((l) => ({
@@ -14387,9 +14502,7 @@ onmessage = (e) => {
         };
         w.onerror = () => {
           w.terminate();
-          wf?.terminate();
-          fscan = null;
-          if (scan === my) slices();
+          if (scan === my) slices("kicks");
         };
         w.postMessage({ mode: "kicks", sr, n, bin });
         if (wf) {
@@ -14406,10 +14519,10 @@ onmessage = (e) => {
           };
           wf.onerror = () => {
             wf.terminate();
-            if (fscan === fmy) fscan = null;
+            if (fscan === fmy) slices("feats");
           };
           wf.postMessage({ mode: "feats", sr, n });
-        } else fscan = null;
+        } else slices("feats");
         let pos = 0;
         const feed = () => {
           if (!live()) {
@@ -14435,28 +14548,33 @@ onmessage = (e) => {
         feed();
         return;
       }
-      fscan = null;
-      slices();
-      function slices() {
-        const det = new KickDetector(sr), pk = new Float32Array(Math.ceil(n / bin)), slice = Math.round(sr / 4);
-        let pos = 0;
-        const work = () => {
-          if (scan !== my || song !== buf) return;
-          const t0 = performance.now();
-          while (pos < n && performance.now() - t0 < 4) {
-            const b = Math.min(n, pos + slice), m = mix(pos, b);
-            det.push(m);
-            for (let i = pos; i < b; i++) {
-              const j = i / bin | 0, a = Math.abs(m[i - pos]);
-              if (a > pk[j]) pk[j] = a;
-            }
-            pos = b;
+      slices("kicks");
+      slices("feats");
+      function slices(mode) {
+        const detect = mode === "kicks", progress = detect ? my : fmy;
+        const receive = createScanner(FFT, KickDetector, BAND_EDGES, FR, (msg) => {
+          if (msg.done !== void 0) progress.done = msg.done;
+          else if (detect) finish(msg.kicks, msg.peaks);
+          else {
+            feats = msg.feats;
+            fscan = null;
+            if (open2) build();
           }
-          my.done = pos / n;
+        });
+        receive({ data: { mode, sr, n, bin } });
+        let pos = 0;
+        function work() {
+          if (song !== buf || (detect ? scan !== my : fscan !== fmy)) return;
+          const start6 = performance.now();
+          do {
+            const end = Math.min(n, pos + Math.round(sr / 4));
+            receive({ data: { pos, m: mix(pos, end) } });
+            pos = end;
+          } while (pos < n && performance.now() - start6 < 4);
           if (pos < n) setTimeout(work, 0);
-          else finish(det.out, pk);
-        };
-        work();
+          else receive({ data: { end: true } });
+        }
+        setTimeout(work, 0);
       }
     }
     hooks.kicks = () => {
@@ -14516,6 +14634,7 @@ onmessage = (e) => {
     function baseAt(l, t) {
       const a = musicCurve(l);
       if (!a) return null;
+      if (a.length === 1) return l.src.lo + (l.src.hi - l.src.lo) * a[0];
       const x = clamp(t * FR, 0, a.length - 1), i = Math.min(a.length - 2, Math.floor(x)), f = x - i;
       return l.src.lo + (l.src.hi - l.src.lo) * (a[i] * (1 - f) + a[Math.max(0, i) + 1] * f);
     }
@@ -14525,6 +14644,7 @@ onmessage = (e) => {
       if (!e || b === null) return null;
       return clamp(b + (valueAt(l.pts, t) || 0), +e.min, +e.max);
     }
+    let hasWaveHits = false;
     let writing = false;
     let trigger = kickAtTime(data.bank, [], 0);
     let preview = null;
@@ -14532,7 +14652,12 @@ onmessage = (e) => {
       if (hooks.preview && preview) {
         return id === preview.route.id ? modulate([preview.route], preview.age, id, base, base) : base;
       }
-      return modulate(trigger.routes, trigger.age, id, base, hooks.only ? base : fallback2, trigger.intensity);
+      if (id === "wave") {
+        if (!hooks.emitWave) return 0;
+        if (hooks.only && hooks.waveGate) fallback2 = Math.exp(-trigger.age / 100);
+        else if (hooks.only) fallback2 = base;
+      } else if (hooks.only) fallback2 = base;
+      return modulate(trigger.routes, trigger.age, id, base, fallback2, trigger.intensity);
     };
     hooks.step = () => {
       check();
@@ -14548,6 +14673,7 @@ onmessage = (e) => {
       hooks.preview = !!preview;
       hooks.only = data.bank.only;
       hooks.custom = !!(song && data.bank.enabled && data.useKicks && kicks());
+      hooks.waveTrack = false;
       if (!song) {
         hooks.motion = preview ? previewMotion(preview.route, preview.age) : null;
         return;
@@ -14556,7 +14682,13 @@ onmessage = (e) => {
       if (hooks.custom) {
         trigger = kickAtTime(data.bank, kicks(), t, fireLat());
         if (motion && motionLat !== fireLat()) motion = null;
-        motion ??= motionTrack(data.bank, kicks(), motionLat = fireLat());
+        if (!motion) {
+          motion = motionTrack(data.bank, kicks(), motionLat = fireLat());
+          hasWaveHits = kicks().some((k) => resolveKick(data.bank, k).routes.some((r) => r.id === "waveGate" && r.on));
+        }
+        hooks.waveTrack = hasWaveHits && !preview;
+        hooks.waveGate = trigger.routes.find((r) => r.id === "waveGate")?.on;
+        hooks.emitWave = hooks.waveGate ?? (prm.mode === "mfg" ? prm.mwaves : prm.waves);
       }
       hooks.motion = preview ? previewMotion(preview.route, preview.age) : hooks.custom ? motion(t) : null;
       if (active?.id === "spin") hooks.reading = { base: 0, result: hooks.motion?.spin || 0 };
@@ -14680,6 +14812,83 @@ onmessage = (e) => {
       }
       return est;
     }
+    function moveGrid(t0, commit2 = true) {
+      const G = grid2();
+      if (!G || !Number.isFinite(t0)) return;
+      data.grid = normG({ bpm: G.bpm, t0 });
+      gridUI();
+      draw();
+      if (commit2) save();
+    }
+    function fillOptions(region) {
+      const scope = $("stFillScope"), type = $("stFillType"), regions = data.bank.regions;
+      if (lastRegion !== region || fillRegion && !regions.includes(fillRegion)) fillRegion = region;
+      lastRegion = region;
+      const slot = lastType !== bank.editing || !type.value ? bank.editing : +type.value;
+      lastType = bank.editing;
+      scope.replaceChildren(new Option("Whole song", "song"));
+      regions.forEach((r, i) => scope.add(new Option(r.name + " · " + r.start.toFixed(2) + " s", String(i))));
+      scope.value = fillRegion ? String(regions.indexOf(fillRegion)) : "song";
+      type.replaceChildren();
+      slots.forEach((key2, i) => {
+        const item = data.bank.types[key2];
+        if (item) type.add(new Option(i + 1 + " · " + item.name, String(i)));
+      });
+      type.value = String(data.bank.types[slots[slot]] ? slot : 0);
+    }
+    function updateTrack() {
+      bank.clear();
+      kver++;
+      prevT = null;
+      save();
+      build();
+    }
+    function fillKicks() {
+      const G = grid2();
+      if (!song || scan || !G || !(G.bpm >= 40 && G.bpm <= 250) || !Number.isFinite(G.t0)) return;
+      const start6 = fillRegion?.start ?? 0, end = fillRegion?.end ?? song.duration;
+      const period = 60 / G.bpm * +$("stFillStep").value, slot = +$("stFillType").value;
+      if (!(period > 0)) return;
+      const replace = $("stFillMode").value === "replace", old = kicks() || [];
+      const levels = old.map((k) => k[1]).sort((a, b) => a - b);
+      const level = levels[Math.floor(levels.length / 2)] ?? KICK.rise + 6;
+      const keep = replace ? old.filter((k) => k[0] < start6 || k[0] >= end) : old;
+      const added = [], tolerance = Math.min(0.03, period * 0.2);
+      const first = Math.ceil((start6 - G.t0) / period - 1e-9);
+      let j = 0;
+      for (let i = first; ; i++) {
+        const t = Math.max(start6, G.t0 + i * period);
+        if (t >= end - 1e-9) break;
+        while (j < keep.length && keep[j][0] < t - tolerance) j++;
+        if (!replace && j < keep.length && keep[j][0] <= t + tolerance) continue;
+        added.push([t, level, slot]);
+      }
+      const info = $("stFillInfo");
+      if (!added.length) {
+        info.textContent = "No new grid positions in range.";
+        return;
+      }
+      const next = keep.concat(added).sort((a, b) => a[0] - b[0]);
+      undoFill = { kicks: data.kicks, grid: data.grid, after: JSON.stringify(next) };
+      data.kicks = next;
+      data.grid = { ...G };
+      info.textContent = added.length + " added" + (replace ? ", " + (old.length - keep.length) + " removed" : "") + ".";
+      updateTrack();
+    }
+    function undoKickFill() {
+      if (!undoFill) return;
+      if (JSON.stringify(data.kicks) !== undoFill.after) {
+        $("stFillInfo").textContent = "Kicks have changed since the fill.";
+        undoFill = null;
+        gridUI();
+        return;
+      }
+      data.kicks = undoFill.kicks;
+      if (!undoFill.grid && data.grid?.t0 === est?.t0 && data.grid?.bpm === est?.bpm) data.grid = null;
+      undoFill = null;
+      $("stFillInfo").textContent = "Fill undone.";
+      updateTrack();
+    }
     function snapT(t, ev) {
       const G = grid2();
       if (!snap3 || !G || ev?.altKey) return t;
@@ -14718,10 +14927,14 @@ onmessage = (e) => {
       build();
     }
     function params() {
-      return midi.params.filter((id) => $(id)?.type === "range").map((id) => {
+      const view3 = new Set(Array.from(document.querySelectorAll(
+        "#lensSec input[type=range][id], #surfaceControls input[type=range][id]"
+      ), (e) => e.id));
+      const zoomNames = { zoom: "Zoom · Stirred", mzoom: "Zoom · Aggregation", czoom: "Zoom · Chladni" };
+      return [.../* @__PURE__ */ new Set([...midi.params, "csb", "ctrail", ...view3])].filter((id) => $(id)?.type === "range").map((id) => {
         const e = $(id), lab = document.querySelector(`label[for="${id}"]`)?.textContent || e.closest(".row")?.querySelector("label")?.textContent || id;
         const sec = e.closest(".sec")?.querySelector(".sec-t span")?.textContent || "Other";
-        return { id, label: lab.trim(), sec: sec.trim() };
+        return { id, label: zoomNames[id] || lab.trim(), sec: view3.has(id) ? id.startsWith("geo") ? "Geometry" : "View" : sec.trim() };
       });
     }
     const nameOf = (id) => {
@@ -14754,7 +14967,7 @@ onmessage = (e) => {
       () => editor.refresh(),
       () => song?.duration || 0,
       () => audio2.time,
-      { X, T: T2, px, snapT, fit, ticks, playhead, wheel }
+      { X, T: T2, px, snapT, fit, ticks, playhead, wheel, fillOptions }
     ) : null;
     function referenceKick() {
       if (!song || bank.selected.size !== 1) return null;
@@ -14771,10 +14984,12 @@ onmessage = (e) => {
       r.dataset.lane = String(i);
       r.innerHTML = `<div class="st-head"><label class="st-on"><input type="checkbox" ${l.on ? "checked" : ""}><span class="st-sw" style="background:${col}"></span></label>
       <div class="st-name"><b></b><span class="st-val"></span>
+      <button class="st-src" data-active="${!!l.src}" aria-expanded="${!!l.ui}" aria-label="Lane audio source" title="Choose an audio band, loudness, onsets or kicks"></button>
       <button class="st-back" ${l.held ? "" : "hidden"} title="This slider was moved by hand. Follow the lane again.">Back to lane</button></div>
-      <button class="st-src" aria-pressed="${!!l.ui}" aria-label="Lane source" title="Follow the music: source, range, smoothing">♪</button>
       <button class="st-x" aria-label="Remove lane" title="Remove lane">×</button></div><canvas height="${ROW.lane}"></canvas>`;
-      r.querySelector("b").textContent = nameOf(l.id) + (l.src ? " ♪" : "");
+      r.querySelector("b").textContent = nameOf(l.id);
+      const source = FEATS.find(([f]) => f === l.src?.f)?.[1].split(" (")[0];
+      r.querySelector(".st-src").textContent = (source || "Audio") + (l.ui ? " ▴" : " ▾");
       r.querySelector(".st-val").dataset.id = l.id;
       r.querySelector("input").addEventListener("change", (ev) => {
         l.on = ev.target.checked;
@@ -14791,6 +15006,7 @@ onmessage = (e) => {
       r.querySelector(".st-src").addEventListener("click", () => {
         l.ui = !l.ui;
         build();
+        if (l.ui) revealSettings(l);
       });
       r.querySelector(".st-x").addEventListener("click", () => {
         data.lanes.splice(i, 1);
@@ -14802,6 +15018,9 @@ onmessage = (e) => {
       laneInput(cv, l, e);
       if (l.ui) r.appendChild(laneSettings(l, e));
       return r;
+    }
+    function revealSettings(l) {
+      rows.querySelector('[data-lane="' + data.lanes.indexOf(l) + '"] .st-set')?.scrollIntoView({ block: "nearest" });
     }
     function laneSettings(l, e) {
       const s = document.createElement("div");
@@ -14829,7 +15048,7 @@ onmessage = (e) => {
           const lo = q2(clamp(cur - h, lo0, hi0 - 2 * h)), hi = q2(Math.min(hi0, lo + 2 * h));
           l.drawn = l.pts;
           l.pts = [];
-          l.src = { f, lo, hi, sm: 0.3, inv: false };
+          l.src = { f, lo, hi, sm: 0.05, inv: false };
         } else if (f) l.src.f = f;
         else {
           l.pts = l.drawn || [{ t: 0, v: +e.value, c: 0 }];
@@ -14840,6 +15059,7 @@ onmessage = (e) => {
         l.held = false;
         save();
         build();
+        revealSettings(l);
       });
       if (!l.src) return s;
       for (const [c, k] of [[".ss-lo", "lo"], [".ss-hi", "hi"], [".ss-sm", "sm"]]) {
@@ -14890,6 +15110,13 @@ onmessage = (e) => {
       if (document.activeElement !== b) b.value = G ? G.bpm.toFixed(2) : "";
       b.placeholder = scan ? "…" : "—";
       for (const id of ["stBpm", "stTap", "stNudgeL", "stNudgeR"]) $(id).disabled = !song;
+      $("stFillToggle").disabled = !song;
+      $("stFill").disabled = !song || !!scan || !G;
+      $("stOffset").disabled = $("stOffsetMs").disabled = !G;
+      $("stOffset").max = G ? Math.ceil(24e4 / G.bpm) - 1 : 2e3;
+      $("stOffset").value = G ? Math.round(G.t0 * 1e3) : 0;
+      $("stOffsetMs").value = G ? Math.round(G.t0 * 1e3) : "";
+      $("stFillUndo").hidden = !undoFill;
       $("stGridAuto").hidden = !data.grid;
       $("stBpm").title = data.grid ? "Tempo (set by hand)" : "Tempo (estimated from the kicks; type to change)";
       $("stSnap").value = String(snap3);
@@ -15100,7 +15327,7 @@ onmessage = (e) => {
         const busy = l.src.f === "kick" ? scan : fscan;
         g.fillStyle = "rgba(255,255,255,.45)";
         g.font = "11px system-ui,sans-serif";
-        g.fillText(busy ? `Analysing the song… ${Math.round(100 * busy.done)}%` : "Music sources need Web Workers", 8, h / 2 + 4);
+        g.fillText(busy ? `Analysing the song… ${Math.round(100 * busy.done)}%` : "Audio analysis unavailable", 8, h / 2 + 4);
       } else if (l.src || l.pts.length) {
         if (l.src) {
           g.beginPath();
@@ -15439,11 +15666,14 @@ onmessage = (e) => {
         const id = ev.target.value;
         ev.target.value = "";
         if (!id || !song) return;
+        const switchEl = $(id === "lnN" ? "lnMirOn" : id + "On");
+        if (id.startsWith("ln") && switchEl && !switchEl.checked) switchEl.click();
         const e = $(id), t = audio2.time;
         data.lanes.push({ id, on: true, pts: [{ t: 0, v: +e.value, c: 0 }], held: false, w: null, src: null });
         if (t > 0.5) data.lanes[data.lanes.length - 1].pts.push({ t, v: +e.value, c: 0 });
         save();
         build();
+        rows.lastElementChild?.scrollIntoView({ block: "nearest" });
       });
       $("stUseKicks").addEventListener("change", (ev) => {
         data.useKicks = ev.target.checked;
@@ -15489,6 +15719,20 @@ onmessage = (e) => {
         }
         build();
       });
+      $("stOffset").oninput = (e) => moveGrid(+e.target.value / 1e3, false);
+      $("stOffset").onchange = save;
+      $("stOffsetMs").onchange = (e) => moveGrid(+e.target.value / 1e3);
+      $("stFillToggle").onclick = () => {
+        const bar = $("stFillBar");
+        bar.hidden = !bar.hidden;
+        $("stFillToggle").setAttribute("aria-expanded", String(!bar.hidden));
+        if (!bar.hidden && !grid2()) say("Set BPM or tap to create a grid.");
+      };
+      $("stFillScope").onchange = (e) => {
+        fillRegion = data.bank.regions[+e.target.value] || null;
+      };
+      $("stFill").onclick = fillKicks;
+      $("stFillUndo").onclick = undoKickFill;
       $("stTap").addEventListener("click", tap);
       const nudge = (dir) => (ev) => {
         const G = grid2();
@@ -15530,17 +15774,24 @@ onmessage = (e) => {
       document.addEventListener("pointerup", up, true);
       document.addEventListener("pointercancel", up, true);
       const ruler = $("stRuler");
-      let scrub = false;
+      let scrub = false, slide = null;
       ruler.addEventListener("pointerdown", (ev) => {
-        if (ev.button !== 0) return;
-        scrub = true;
+        if (ev.button !== 0 || !song) return;
         capture(ruler, ev);
+        if (ev.shiftKey && grid2()) {
+          slide = { x: px(ev), t0: grid2().t0, scale: (view2.t1 - view2.t0) / ruler.clientWidth };
+          return;
+        }
+        scrub = true;
         seek(T2(px(ev), ruler.clientWidth));
       });
       ruler.addEventListener("pointermove", (ev) => {
-        if (scrub) seek(T2(px(ev), ruler.clientWidth));
+        if (slide) moveGrid(slide.t0 + (px(ev) - slide.x) * slide.scale, false);
+        else if (scrub) seek(T2(px(ev), ruler.clientWidth));
       });
-      ruler.addEventListener("pointerup", () => {
+      ruler.addEventListener("lostpointercapture", () => {
+        if (slide) save();
+        slide = null;
         scrub = false;
       });
       ruler.addEventListener("wheel", wheel, { passive: false });
