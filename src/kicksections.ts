@@ -2,7 +2,7 @@ import { $, clamp } from './config.ts';
 import { newRegion, overlay, regionAt, slots, slotOf } from './kickmod.ts';
 import type { Bank, Region, Route } from './kickmod.ts';
 import { kickPresets, presetGroups } from './kickpresets.ts';
-import { targets } from './kicktargets.ts';
+import { targets, isGate } from './kicktargets.ts';
 import type { kickBank } from './kickbank.ts';
 
 type Hit = [number,number,number?,Route[]?];
@@ -85,7 +85,7 @@ export function kickSections(get:()=>Bank, types:ReturnType<typeof kickBank>, ed
     if (!chosen) return;
     const list=local(true), before=list.slice();
     // Replace this scope's routes. Parent settings still follow the usual inheritance rules.
-    list.splice(0,list.length,...before.filter(r=>r.id==='waveGate'),...structuredClone(chosen));
+    list.splice(0,list.length,...before.filter(r=>isGate(r.id)),...structuredClone(chosen));
     previous={list,before,after:JSON.stringify(list)};
     save(); refresh();
   };

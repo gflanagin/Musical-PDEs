@@ -376,6 +376,11 @@ song (matched by file name and length) and comes back when you load it again.
 - **Shockwaves** must be on in the mode's main panel. Speed and push follow the selected mode's
   base settings in Stirred and Aggregation. Refraction, reaction change and signed erase/fill
   apply to Stirred. With **Custom kicks only**, add Wave emission to generate waves.
+- The **Shockwaves** and **Ripples** menus next to Custom envelopes set those panel switches per kick
+  type, section or single kick (**Apply to**). **Panel** (**Inherit** in a section or kick) keeps the
+  setting from above; **On** and **Off** override it. Ripples holds from a kick until the next one,
+  so a type with Ripples on prints its rings as bands while other types fill or erase as usual. It
+  applies to Stirred and needs a nonzero Wave erase / fill.
 - **Other groups** include Aggregation pull and peak cap strength, Chladni pitch scale, resonance
   width, bounce, settle, stirring and sand appearance, plus tracer and image controls. Turn on
   the relevant feature in the main panel. Zoom is a direct magnification factor, so 1 means 1×.
@@ -386,7 +391,9 @@ song (matched by file name and length) and comes back when you load it again.
   the timeline.
 - **Lanes**: **+ Lane…** picks a panel slider to automate. A lane starts flat at the slider's current value.
   Click to add a point, drag points, double-click a point to delete it, and Alt- or Shift-drag between two
-  points to bend that segment. The checkbox turns a lane off, **×** removes it.
+  points to bend that segment. The checkbox turns a lane off, **×** removes it. **Copy** puts the lane's curve
+  (or its music source) on another slider, scaled from this slider's range to that one's, so the shape is the
+  same; a slider that already has a lane asks before it is replaced.
 - **Music lanes**: **♪** on a lane opens its source. Pick a feature of the song (loudness, one of the six
   bands, brightness, onsets, or the kick track) and the lane follows it between **Low** and **High**, with
   **Smooth** and **Invert**. The feature is scaled to the song's own quiet and loud parts, so the curve is the

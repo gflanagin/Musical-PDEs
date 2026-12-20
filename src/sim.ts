@@ -448,7 +448,8 @@ export function step(dt) {
   // since a travelling wave has e ≈ 2Ω²φ² at its crests
   const phiRef = Math.sqrt(WAVE.e0 / 2) / (2 * Math.PI * Math.max(20, feat.kickPitch) / 8);
   const fill = response('wfill',prm.wfill);
-  if (wavesOn && fill) pass(K.wfill, { uMu: fill, uDt: dt, uE0: WAVE.e0, uRip: prm.wrip ? 1 / phiRef : 0,
+  const rip = !trial && hooks.ripples != null ? hooks.ripples : prm.wrip;   // a Studio kick type can switch it
+  if (wavesOn && fill) pass(K.wfill, { uMu: fill, uDt: dt, uE0: WAVE.e0, uRip: rip ? 1 / phiRef : 0,
     uSS: [ssv[0], ssv[1]], uLo: [M.lo[0], M.lo[1]], uHi: [M.hi[0], M.hi[1]] });
 
   if (++sim.frame % 8 === 0) {

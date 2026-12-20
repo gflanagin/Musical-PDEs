@@ -584,7 +584,7 @@ body[data-theme] #rec.on{background:#b3261e;border-color:#e0453a;color:#fff}
 #studio .st-dim{color:var(--dim)}
 #studio .st-chk{display:flex;align-items:center;gap:5px;color:var(--dim)}
 #studio:has(#ke:not([hidden])){max-height: min(65vh, calc(100vh - 105px))}
-#ke:not([hidden]){display:grid;grid-template-columns:170px minmax(0,1fr);gap:10px;border-bottom:1px solid var(--line);padding:5px 0 10px;margin-bottom:8px}
+#ke:not([hidden]){display:grid;grid-template-columns:180px minmax(0,1fr);gap:10px;border-bottom:1px solid var(--line);padding:5px 0 10px;margin-bottom:8px}
 #ke .kb-head{grid-column:1/-1;margin:0}
 #ke .kb-head input[type=text]{background:#ffffff0d;border:1px solid var(--line);border-radius:6px;width:150px;padding:4px 7px}
 #kbColor{padding:0;width:30px;height:24px;background:none;border:none;cursor:pointer}
@@ -618,7 +618,7 @@ body[data-theme] #rec.on{background:#b3261e;border-color:#e0453a;color:#fff}
 #keList button[aria-pressed=true],#stEditKick[aria-expanded=true]{color:#ffd678;background:#ffd6781c;border-color:#ffd67888}
 #keGraph{display:block;width:100%;height:145px;touch-action:none;cursor:crosshair;background:#05081085;border-radius:7px;margin-bottom:5px}
 #stRows{overflow-y:auto;min-height:0}
-#studio .st-row{display:grid;grid-template-columns:170px minmax(0,1fr);gap:8px;align-items:stretch;margin-bottom:4px}
+#studio .st-row{display:grid;grid-template-columns:180px minmax(0,1fr);gap:8px;align-items:stretch;margin-bottom:4px}
 #studio .st-row canvas{width:100%;display:block;border-radius:6px;background:rgba(255,255,255,.035);touch-action:none;cursor:crosshair}
 #stRuler{cursor:text!important}
 #studio .st-head{display:flex;align-items:flex-start;gap:6px;min-width:0}
@@ -636,17 +636,20 @@ body[data-theme] #rec.on{background:#b3261e;border-color:#e0453a;color:#fff}
 #stArm[aria-pressed=true]{background:#c0392b;border-color:#e74c3c;color:#fff}
 #studio .st-src{font-size:11px;padding:2px 6px;width:auto;align-self:flex-start;margin-top:3px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #studio .st-src[data-active=true]{color:#7fe0ff}
+#studio .st-btns{display:flex;gap:4px;min-width:0}
+#studio .st-btns .st-src{min-width:0}
+#studio .st-copy{font-size:11px;padding:2px 6px;width:52px;appearance:none;-webkit-appearance:none;cursor:pointer;margin-top:3px;flex:none}
 #stOffset{width:120px}
 #stOffsetMs{width:66px;font-size:12px;padding:3px 5px}
 #studio #stFillBar{padding:5px 8px;border-radius:6px;background:#ffffff09}
 #studio #stFillToggle[aria-expanded=true]{color:#ffd678;border-color:#ffd67888}
 #studio .st-src[aria-expanded=true]{border-color:var(--accent,#ff9a3c);color:var(--accent,#ff9a3c)}
-#studio .st-set{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;padding:2px 0 6px 178px;font-size:12px}
+#studio .st-set{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;padding:2px 0 6px 188px;font-size:12px}
 #studio .st-set label{display:flex;align-items:center;gap:6px}
 #studio .st-set input[type=range]{width:110px}
 #studio .st-set output{min-width:38px;color:var(--dim)}
 #studio .st-set select,#studio .st-set button{font-size:12px;padding:3px 8px;width:auto}
-#stEmpty{margin:6px 0 2px 178px;line-height:1.4}
+#stEmpty{margin:6px 0 2px 188px;line-height:1.4}
 body.studio #panel{max-height:calc(100% - 46vh - 120px)}
 body.bare #studio,body.vj #studio{display:none}
 #recEdge{display:none;position:fixed;inset:0;pointer-events:none;box-shadow:inset 0 0 0 3px #e0453a}body.rec:not(.vj) #recEdge{display:block}
@@ -741,6 +744,9 @@ body.rec #recMask{outline-color:#e0453a}
         <label class="st-chk" title="Mute built-in kick pulses, low-band boosts and jumps. Audio bands and Studio lanes keep running."><input id="keOnly" type="checkbox"> Custom kicks only</label>
         <label title="Use Apply to for a single kick or section. On emits even with panel shockwaves off. Off lets earlier waves fade. Stirred and Aggregation only.">Shockwaves
           <select id="keWaves" aria-label="Kick shockwaves"><option value="">Panel</option><option value="on">On</option><option value="off">Off</option></select>
+        </label>
+        <label title="Ripples: crests fill and troughs erase, as the panel's Ripples switch. Holds until the next kick. Use Apply to for a single kick or section. Stirred only; needs a nonzero Wave erase / fill.">Ripples
+          <select id="keRipples" aria-label="Kick ripples"><option value="">Panel</option><option value="on">On</option><option value="off">Off</option></select>
         </label>
         <select id="keAdd" aria-label="Add kick parameter"></select>
         <div id="keList"></div>
@@ -4438,14 +4444,19 @@ fn place(s: f32, t: f32, relief: f32, thick: f32, face: f32, needN: bool) -> Pla
   // Expand the frustum for lens warps without changing the camera's aspect or framing.
   return Vertex(vec4f(xy*u.clipScale,p.z-0.025,p.z),uv,here.fade,p,out,pu,pv,vec2f(rate,lod));
 }
-@fragment fn fs(v: Vertex) -> @location(0) vec4f {
+@fragment fn fs(v: Vertex, @builtin(front_facing) front: bool) -> @location(0) vec4f {
   let g0 = textureSample(picture,linear,v.uv);
   let g1 = textureSample(palette,linear,v.uv);
   let g2 = textureSample(slopes,linear,v.uv);
   let V = normalize(-v.p);
   let outward = normalize(v.n);
-  // Relief rises toward the viewer, as in the flat picture; displacement follows the face's outward side.
-  let side = select(-1.0,1.0,dot(outward,V)>=0.0);
+  // The strip advances around the ring then along the path. Looking down +Z,
+  // its CCW triangles are the inside wall. Hide the outside of overlapping bends.
+  let inTube = u.exterior == 0 && (u.shape == 1 || u.shape == 2 || u.shape == 6);
+  if (inTube && !front) { discard; }
+  // v.n is from the undisplaced surface. Its dot with V can cross zero on a
+  // visible crest, flipping the lighting mid-wave if we use it to choose sides.
+  let side = select(-1.0,1.0,!inTube && dot(outward,V)>=0.0);
   let nf = side*outward;
   // Bump normal n − ∇H with the metric of the undisplaced surface (g_ij = ∂_i p·∂_j p per texel).
   // The draw pass stores the slope of the height in texel units of height, so it scales with the
@@ -9184,11 +9195,12 @@ fn cw(x: f32) -> vec4f {   // Catmull-Rom weights
     }
     const phiRef = Math.sqrt(WAVE2.e0 / 2) / (2 * Math.PI * Math.max(20, feat.kickPitch) / 8);
     const fill = response("wfill", prm.wfill);
+    const rip = !trial && hooks.ripples != null ? hooks.ripples : prm.wrip;
     if (wavesOn && fill) pass(K.wfill, {
       uMu: fill,
       uDt: dt,
       uE0: WAVE2.e0,
-      uRip: prm.wrip ? 1 / phiRef : 0,
+      uRip: rip ? 1 / phiRef : 0,
       uSS: [ssv[0], ssv[1]],
       uLo: [M.lo[0], M.lo[1]],
       uHi: [M.hi[0], M.hi[1]]
@@ -11982,8 +11994,9 @@ fn cw(x: f32) -> vec4f {   // Catmull-Rom weights
     return specs;
   }
   var targets = {
-    // A scoped switch, stored alongside envelopes so it inherits and resets with them.
+    // Scoped switches, stored alongside envelopes so they inherit and reset with them (gates: never drawn).
     waveGate: wave5("Kick shockwaves", 1, 1),
+    ripGate: stirredWave("Wave ripples", 1, 1),
     flow: sharedFlow("Flow speed", 3, 3),
     stir: sharedFlow("Stir gain", 3, 3),
     reaction: flow("Reaction rate", 2400, 600),
@@ -12031,6 +12044,7 @@ fn cw(x: f32) -> vec4f {   // Catmull-Rom weights
     imgR: img("Image refill", 8, 4),
     imgK: img("Image strength", 1, 0.5)
   };
+  var isGate = (id) => id === "waveGate" || id === "ripGate";
 
   // src/geomusic.ts
   var scenes = {
@@ -13204,7 +13218,7 @@ void main(){
       preset.value = "";
       if (!chosen) return;
       const list = local(true), before = list.slice();
-      list.splice(0, list.length, ...before.filter((r) => r.id === "waveGate"), ...structuredClone(chosen));
+      list.splice(0, list.length, ...before.filter((r) => isGate(r.id)), ...structuredClone(chosen));
       previous = { list, before, after: JSON.stringify(list) };
       save();
       refresh();
@@ -13836,13 +13850,13 @@ void main(){
   function kickEditor(bank, type, save, scope, reference, simplify2) {
     const panel = $("ke"), toggle = $("stEditKick"), graph = $("keGraph"), add2 = $("keAdd");
     let selected, copied, drag = null;
-    const routes = () => scope.effective().filter((r) => r.id !== "waveGate");
-    const waves = $("keWaves");
-    waves.onchange = () => {
-      const list = scope.local(true), index = list.findIndex((r) => r.id === "waveGate");
+    const routes = () => scope.effective().filter((r) => !isGate(r.id));
+    const gates = [[$("keWaves"), "waveGate"], [$("keRipples"), "ripGate"]];
+    for (const [el, id] of gates) el.onchange = () => {
+      const list = scope.local(true), index = list.findIndex((r) => r.id === id);
       if (index >= 0) list.splice(index, 1);
-      if (waves.value !== "") {
-        list.push({ ...route("waveGate"), on: waves.value === "on" });
+      if (el.value !== "") {
+        list.push({ ...route(id), on: el.value === "on" });
         bank().enabled = true;
       }
       save();
@@ -13859,10 +13873,12 @@ void main(){
       scope.render();
       if (panel.hidden) return;
       const list = $("keList"), all = routes();
-      const gate = scope.local().find((r2) => r2.id === "waveGate");
-      waves.value = gate ? gate.on ? "on" : "off" : "";
-      waves.options[0].textContent = scope.scoped ? "Inherit" : "Panel";
-      waves.disabled = !$("stUseKicks").checked;
+      for (const [el, id] of gates) {
+        const gate = scope.local().find((r2) => r2.id === id);
+        el.value = gate ? gate.on ? "on" : "off" : "";
+        el.options[0].textContent = scope.scoped ? "Inherit" : "Panel";
+        el.disabled = !$("stUseKicks").checked;
+      }
       selected = current()?.id ?? all[0]?.id;
       $("keOn").checked = bank().enabled;
       $("keOnly").checked = bank().only;
@@ -13872,7 +13888,7 @@ void main(){
       add2.replaceChildren(new Option("+ Parameter", ""));
       const groups = /* @__PURE__ */ new Map();
       for (const [id, spec] of Object.entries(targets)) {
-        if (id === "waveGate") continue;
+        if (isGate(id)) continue;
         if (all.some((r2) => r2.id === id)) continue;
         if (!groups.has(spec.group)) {
           const group2 = document.createElement("optgroup");
@@ -14674,6 +14690,7 @@ onmessage = (${createScanner.toString()})(FFT, KickDetector, ${JSON.stringify(BA
       hooks.only = data.bank.only;
       hooks.custom = !!(song && data.bank.enabled && data.useKicks && kicks());
       hooks.waveTrack = false;
+      hooks.ripples = null;
       if (!song) {
         hooks.motion = preview ? previewMotion(preview.route, preview.age) : null;
         return;
@@ -14688,6 +14705,7 @@ onmessage = (${createScanner.toString()})(FFT, KickDetector, ${JSON.stringify(BA
         }
         hooks.waveTrack = hasWaveHits && !preview;
         hooks.waveGate = trigger.routes.find((r) => r.id === "waveGate")?.on;
+        hooks.ripples = trigger.routes.find((r) => r.id === "ripGate")?.on ?? null;
         hooks.emitWave = hooks.waveGate ?? (prm.mode === "mfg" ? prm.mwaves : prm.waves);
       }
       hooks.motion = preview ? previewMotion(preview.route, preview.age) : hooks.custom ? motion(t) : null;
@@ -14977,19 +14995,78 @@ onmessage = (${createScanner.toString()})(FFT, KickDetector, ${JSON.stringify(BA
     }
     const editor = box2 ? kickEditor(() => data.bank, bank.current, save, sections4, referenceKick, simplify) : null;
     const decimals = (e) => Math.max(0, Math.min(4, -Math.floor(Math.log10(+e.step || 1))));
-    function laneRow(l, i) {
+    function copyMenu(l, ps) {
+      const sel = document.createElement("select");
+      sel.className = "st-copy";
+      sel.setAttribute("aria-label", "Copy this lane to another slider");
+      sel.title = "Copy this lane's curve to another slider, scaled to that slider's range";
+      sel.innerHTML = '<option value="" hidden>Copy ▾</option>';
+      const used = new Set(data.lanes.map((x) => x.id)), groups = /* @__PURE__ */ new Map();
+      for (const p of ps) if (p.id !== l.id) {
+        if (!groups.has(p.sec)) groups.set(p.sec, []);
+        groups.get(p.sec).push(p);
+      }
+      for (const [sec, list] of groups) {
+        const g = document.createElement("optgroup");
+        g.label = sec;
+        for (const p of list) {
+          const o = document.createElement("option");
+          o.value = p.id;
+          o.textContent = p.label + (used.has(p.id) ? " (replace)" : "");
+          g.appendChild(o);
+        }
+        sel.appendChild(g);
+      }
+      sel.addEventListener("change", () => {
+        const id = sel.value;
+        sel.value = "";
+        if (id) copyLane(l, id);
+      });
+      return sel;
+    }
+    function copyLane(l, id) {
+      const a = $(l.id), b = $(id);
+      if (!a || !b || !song) return;
+      const lo = +a.min, k = (+b.max - +b.min) / (+a.max - lo || 1);
+      const map = (v) => clamp(+b.min + (v - lo) * k, +b.min, +b.max);
+      const j = data.lanes.findIndex((x) => x.id === id);
+      if (j >= 0 && !confirm(`Replace the lane of ${nameOf(id)} with a copy of ${nameOf(l.id)}?`)) return;
+      switchOn(id);
+      const c = {
+        id,
+        on: true,
+        held: false,
+        w: null,
+        pts: l.pts.map((p) => ({ t: p.t, v: l.src ? p.v * k : map(p.v), c: p.c || 0 })),
+        src: l.src ? { ...l.src, lo: map(l.src.lo), hi: map(l.src.hi) } : null
+      };
+      if (j >= 0) {
+        data.lanes[j] = c;
+        touch.delete(id);
+      } else data.lanes.splice(data.lanes.indexOf(l) + 1, 0, c);
+      save();
+      build();
+      rows.querySelector(`[data-lane="${data.lanes.indexOf(c)}"]`)?.scrollIntoView({ block: "nearest" });
+      say(`Copied ${nameOf(l.id)} to ${nameOf(id)}, scaled to its range.`);
+    }
+    function switchOn(id) {
+      const sw = $(id === "lnN" ? "lnMirOn" : id + "On");
+      if (id.startsWith("ln") && sw && !sw.checked) sw.click();
+    }
+    function laneRow(l, i, ps) {
       const e = $(l.id), col = COLORS[i % COLORS.length];
       const r = document.createElement("div");
       r.className = "st-row";
       r.dataset.lane = String(i);
       r.innerHTML = `<div class="st-head"><label class="st-on"><input type="checkbox" ${l.on ? "checked" : ""}><span class="st-sw" style="background:${col}"></span></label>
       <div class="st-name"><b></b><span class="st-val"></span>
-      <button class="st-src" data-active="${!!l.src}" aria-expanded="${!!l.ui}" aria-label="Lane audio source" title="Choose an audio band, loudness, onsets or kicks"></button>
+      <div class="st-btns"><button class="st-src" data-active="${!!l.src}" aria-expanded="${!!l.ui}" aria-label="Lane audio source" title="Choose an audio band, loudness, onsets or kicks"></button></div>
       <button class="st-back" ${l.held ? "" : "hidden"} title="This slider was moved by hand. Follow the lane again.">Back to lane</button></div>
       <button class="st-x" aria-label="Remove lane" title="Remove lane">×</button></div><canvas height="${ROW.lane}"></canvas>`;
       r.querySelector("b").textContent = nameOf(l.id);
       const source = FEATS.find(([f]) => f === l.src?.f)?.[1].split(" (")[0];
       r.querySelector(".st-src").textContent = (source || "Audio") + (l.ui ? " ▴" : " ▾");
+      r.querySelector(".st-btns").appendChild(copyMenu(l, ps));
       r.querySelector(".st-val").dataset.id = l.id;
       r.querySelector("input").addEventListener("change", (ev) => {
         l.on = ev.target.checked;
@@ -15136,17 +15213,17 @@ onmessage = (${createScanner.toString()})(FFT, KickDetector, ${JSON.stringify(BA
       $("stBackAll").hidden = !held;
       $("stBackAll").textContent = held > 1 ? `Back to lanes (${held})` : "Back to lanes";
       gridUI();
-      const used = new Set(data.lanes.map((l) => l.id)), groups = /* @__PURE__ */ new Map();
-      for (const p of params()) if (!used.has(p.id)) {
+      const used = new Set(data.lanes.map((l) => l.id)), groups = /* @__PURE__ */ new Map(), ps = params();
+      for (const p of ps) if (!used.has(p.id)) {
         if (!groups.has(p.sec)) groups.set(p.sec, []);
         groups.get(p.sec).push(p);
       }
       const sel = $("stAdd");
       sel.innerHTML = '<option value="">+ Lane…</option>';
-      for (const [sec, ps] of groups) {
+      for (const [sec, list] of groups) {
         const g = document.createElement("optgroup");
         g.label = sec;
-        for (const p of ps) {
+        for (const p of list) {
           const o = document.createElement("option");
           o.value = p.id;
           o.textContent = p.label;
@@ -15156,7 +15233,7 @@ onmessage = (${createScanner.toString()})(FFT, KickDetector, ${JSON.stringify(BA
       }
       sel.disabled = !song;
       rows.querySelectorAll(".st-row[data-lane]").forEach((r) => r.remove());
-      data.lanes.forEach((l, i) => rows.appendChild(laneRow(l, i)));
+      data.lanes.forEach((l, i) => rows.appendChild(laneRow(l, i, ps)));
       $("stEmpty").hidden = !!data.lanes.length || !song;
       draw();
     }
@@ -15666,8 +15743,7 @@ onmessage = (${createScanner.toString()})(FFT, KickDetector, ${JSON.stringify(BA
         const id = ev.target.value;
         ev.target.value = "";
         if (!id || !song) return;
-        const switchEl = $(id === "lnN" ? "lnMirOn" : id + "On");
-        if (id.startsWith("ln") && switchEl && !switchEl.checked) switchEl.click();
+        switchOn(id);
         const e = $(id), t = audio2.time;
         data.lanes.push({ id, on: true, pts: [{ t: 0, v: +e.value, c: 0 }], held: false, w: null, src: null });
         if (t > 0.5) data.lanes[data.lanes.length - 1].pts.push({ t, v: +e.value, c: 0 });

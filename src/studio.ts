@@ -10,6 +10,7 @@ import './lab.ts';   // load order: the previous module first (see src/main.ts)
 // - Music lanes: a lane can follow a feature of the song (band levels, loudness, brightness, onsets, kicks),
 //   computed over the whole file by the same worker and scaled to the song's own 5th–95th percentiles. Its
 //   points then hold an offset added on top; "Bake" turns the result into ordinary points.
+// - "Copy" puts a lane on another slider, mapped affinely from one slider's range onto the other's.
 // - Recording (Arm): slider moves during playback are written into lanes, touch style: only while the slider
 //   moves (or the pointer holds it), then the lane takes over again.
 // - Beat grid: tempo and bar start estimated from the kick track (or typed / tapped); optional snapping.
@@ -433,6 +434,7 @@ export const studio: any = (() => {
     hooks.only = data.bank.only;
     hooks.custom = !!(song && data.bank.enabled && data.useKicks && kicks());
     hooks.waveTrack = false;
+    hooks.ripples = null;
     if (!song) { hooks.motion = preview ? previewMotion(preview.route,preview.age) : null; return; }
     const t = audio.time;
     if (hooks.custom) {
@@ -444,6 +446,7 @@ export const studio: any = (() => {
       }
       hooks.waveTrack = hasWaveHits && !preview;
       hooks.waveGate = trigger.routes.find(r => r.id === 'waveGate')?.on;
+      hooks.ripples = trigger.routes.find(r => r.id === 'ripGate')?.on ?? null;   // null: the panel's Ripples
       hooks.emitWave = hooks.waveGate ?? (prm.mode === 'mfg' ? prm.mwaves : prm.waves);
     }
     hooks.motion = preview ? previewMotion(preview.route,preview.age) : hooks.custom ? motion(t) : null;
@@ -652,17 +655,60 @@ export const studio: any = (() => {
   }
   const editor = box ? kickEditor(() => data.bank, bank.current, save, sections, referenceKick, simplify) : null;
   const decimals = (e) => Math.max(0, Math.min(4, -Math.floor(Math.log10(+e.step || 1))));
-  function laneRow(l, i) {
+  // "Copy to…" menu of a lane: every other slider, grouped by section; ones that have a lane say so
+  function copyMenu(l, ps) {
+    const sel = document.createElement('select'); sel.className = 'st-copy';
+    sel.setAttribute('aria-label', 'Copy this lane to another slider');
+    sel.title = "Copy this lane's curve to another slider, scaled to that slider's range";
+    sel.innerHTML = '<option value="" hidden>Copy ▾</option>';   // the closed menu's label, not a choice
+    const used = new Set(data.lanes.map((x) => x.id)), groups = new Map();
+    for (const p of ps) if (p.id !== l.id) { if (!groups.has(p.sec)) groups.set(p.sec, []); groups.get(p.sec).push(p); }
+    for (const [sec, list] of groups) {
+      const g = document.createElement('optgroup'); g.label = sec;
+      for (const p of list) {
+        const o = document.createElement('option'); o.value = p.id;
+        o.textContent = p.label + (used.has(p.id) ? ' (replace)' : ''); g.appendChild(o);
+      }
+      sel.appendChild(g);
+    }
+    sel.addEventListener('change', () => { const id = sel.value; sel.value = ''; if (id) copyLane(l, id); });
+    return sel;
+  }
+  // A copy keeps the curve's shape: values map affinely from the source slider's range onto the target's
+  // (a music lane's points are offsets, so they only scale). It goes right below the source lane, or
+  // replaces the target's lane in place.
+  function copyLane(l, id) {
+    const a = $(l.id), b = $(id); if (!a || !b || !song) return;
+    const lo = +a.min, k = (+b.max - +b.min) / ((+a.max - lo) || 1);
+    const map = (v) => clamp(+b.min + (v - lo) * k, +b.min, +b.max);
+    const j = data.lanes.findIndex((x) => x.id === id);
+    if (j >= 0 && !confirm(`Replace the lane of ${nameOf(id)} with a copy of ${nameOf(l.id)}?`)) return;
+    switchOn(id);
+    const c = { id, on: true, held: false, w: null,
+      pts: l.pts.map((p) => ({ t: p.t, v: l.src ? p.v * k : map(p.v), c: p.c || 0 })),
+      src: l.src ? { ...l.src, lo: map(l.src.lo), hi: map(l.src.hi) } : null };
+    if (j >= 0) { data.lanes[j] = c; touch.delete(id); } else data.lanes.splice(data.lanes.indexOf(l) + 1, 0, c);
+    save(); build();
+    rows.querySelector(`[data-lane="${data.lanes.indexOf(c)}"]`)?.scrollIntoView({ block: 'nearest' });
+    say(`Copied ${nameOf(l.id)} to ${nameOf(id)}, scaled to its range.`);
+  }
+  // a lens slider's lane is no use with the lens off: switch it on
+  function switchOn(id) {
+    const sw = $(id === 'lnN' ? 'lnMirOn' : id + 'On');
+    if (id.startsWith('ln') && sw && !sw.checked) sw.click();
+  }
+  function laneRow(l, i, ps) {
     const e = $(l.id), col = COLORS[i % COLORS.length];
     const r = document.createElement('div'); r.className = 'st-row'; r.dataset.lane = String(i);
     r.innerHTML = `<div class="st-head"><label class="st-on"><input type="checkbox" ${l.on ? 'checked' : ''}><span class="st-sw" style="background:${col}"></span></label>
       <div class="st-name"><b></b><span class="st-val"></span>
-      <button class="st-src" data-active="${!!l.src}" aria-expanded="${!!l.ui}" aria-label="Lane audio source" title="Choose an audio band, loudness, onsets or kicks"></button>
+      <div class="st-btns"><button class="st-src" data-active="${!!l.src}" aria-expanded="${!!l.ui}" aria-label="Lane audio source" title="Choose an audio band, loudness, onsets or kicks"></button></div>
       <button class="st-back" ${l.held ? '' : 'hidden'} title="This slider was moved by hand. Follow the lane again.">Back to lane</button></div>
       <button class="st-x" aria-label="Remove lane" title="Remove lane">×</button></div><canvas height="${ROW.lane}"></canvas>`;
     r.querySelector('b').textContent = nameOf(l.id);
     const source = FEATS.find(([f]) => f === l.src?.f)?.[1].split(' (')[0];
     r.querySelector('.st-src').textContent = (source || 'Audio') + (l.ui ? ' ▴' : ' ▾');
+    r.querySelector('.st-btns').appendChild(copyMenu(l, ps));
     (r.querySelector('.st-val') as HTMLElement).dataset.id = l.id;
     r.querySelector('input').addEventListener('change', (ev: any) => { l.on = ev.target.checked; l.w = null; l.held = false; save(); build(); });
     r.querySelector('.st-back').addEventListener('click', () => { l.held = false; l.w = null; build(); });
@@ -752,17 +798,17 @@ export const studio: any = (() => {
     $('stBackAll').hidden = !held; $('stBackAll').textContent = held > 1 ? `Back to lanes (${held})` : 'Back to lanes';
     gridUI();
     // lane picker: sliders without a lane, grouped by section
-    const used = new Set(data.lanes.map((l) => l.id)), groups = new Map();
-    for (const p of params()) if (!used.has(p.id)) { if (!groups.has(p.sec)) groups.set(p.sec, []); groups.get(p.sec).push(p); }
+    const used = new Set(data.lanes.map((l) => l.id)), groups = new Map(), ps = params();
+    for (const p of ps) if (!used.has(p.id)) { if (!groups.has(p.sec)) groups.set(p.sec, []); groups.get(p.sec).push(p); }
     const sel = $('stAdd'); sel.innerHTML = '<option value="">+ Lane…</option>';
-    for (const [sec, ps] of groups) {
+    for (const [sec, list] of groups) {
       const g = document.createElement('optgroup'); g.label = sec;
-      for (const p of ps) { const o = document.createElement('option'); o.value = p.id; o.textContent = p.label; g.appendChild(o); }
+      for (const p of list) { const o = document.createElement('option'); o.value = p.id; o.textContent = p.label; g.appendChild(o); }
       sel.appendChild(g);
     }
     sel.disabled = !song;
     rows.querySelectorAll('.st-row[data-lane]').forEach((r) => r.remove());
-    data.lanes.forEach((l, i) => rows.appendChild(laneRow(l, i)));
+    data.lanes.forEach((l, i) => rows.appendChild(laneRow(l, i, ps)));
     $('stEmpty').hidden = !!data.lanes.length || !song;
     draw();
   }
@@ -1117,8 +1163,7 @@ export const studio: any = (() => {
     $('stClose').addEventListener('click', () => show(false));
     $('stAdd').addEventListener('change', (ev: any) => {
       const id = ev.target.value; ev.target.value = ''; if (!id || !song) return;
-      const switchEl = $(id === 'lnN' ? 'lnMirOn' : id + 'On');
-      if (id.startsWith('ln') && switchEl && !switchEl.checked) switchEl.click();
+      switchOn(id);
       const e = $(id), t = audio.time;
       data.lanes.push({ id, on: true, pts: [{ t: 0, v: +e.value, c: 0 }], held: false, w: null, src: null });   // starts flat at the current value
       if (t > 0.5) data.lanes[data.lanes.length - 1].pts.push({ t, v: +e.value, c: 0 });

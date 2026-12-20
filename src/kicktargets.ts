@@ -55,8 +55,9 @@ function kinetics<K extends keyof typeof RD>(id:K, short:string) {
   return specs;
 }
 export const targets = {
-  // A scoped switch, stored alongside envelopes so it inherits and resets with them.
+  // Scoped switches, stored alongside envelopes so they inherit and reset with them (gates: never drawn).
   waveGate: wave('Kick shockwaves',1,1),
+  ripGate: stirredWave('Wave ripples',1,1),
   flow: sharedFlow('Flow speed',3,3), stir: sharedFlow('Stir gain',3,3), reaction:flow('Reaction rate',2400,600),
   eddyScale:sharedFlow('Vortex scale',2,1.5,.5),
   ...bands('g','Band gains','Gain',3,3),
@@ -80,3 +81,4 @@ export const targets = {
   imgH:img('Image hold',1,.3), imgR:img('Image refill',8,4), imgK:img('Image strength',1,.5),
 };
 export type Target=keyof typeof targets;
+export const isGate = (id:string) => id==='waveGate' || id==='ripGate';

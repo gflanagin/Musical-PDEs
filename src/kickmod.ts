@@ -1,6 +1,6 @@
-import { targets } from './kicktargets.ts';
+import { targets, isGate } from './kicktargets.ts';
 import type { Target } from './kicktargets.ts';
-export { targets, type Target };
+export { targets, isGate, type Target };
 
 const shape = (u, c) => { const k = c * 6; return Math.abs(k) < 1e-3 ? u : (Math.exp(k * u) - 1) / (Math.exp(k) - 1); };
 export function valueAt(pts, t) {

@@ -584,7 +584,7 @@ body[data-theme] #rec.on{background:#b3261e;border-color:#e0453a;color:#fff}
 #studio .st-dim{color:var(--dim)}
 #studio .st-chk{display:flex;align-items:center;gap:5px;color:var(--dim)}
 #studio:has(#ke:not([hidden])){max-height: min(65vh, calc(100vh - 105px))}
-#ke:not([hidden]){display:grid;grid-template-columns:170px minmax(0,1fr);gap:10px;border-bottom:1px solid var(--line);padding:5px 0 10px;margin-bottom:8px}
+#ke:not([hidden]){display:grid;grid-template-columns:180px minmax(0,1fr);gap:10px;border-bottom:1px solid var(--line);padding:5px 0 10px;margin-bottom:8px}
 #ke .kb-head{grid-column:1/-1;margin:0}
 #ke .kb-head input[type=text]{background:#ffffff0d;border:1px solid var(--line);border-radius:6px;width:150px;padding:4px 7px}
 #kbColor{padding:0;width:30px;height:24px;background:none;border:none;cursor:pointer}
@@ -618,7 +618,7 @@ body[data-theme] #rec.on{background:#b3261e;border-color:#e0453a;color:#fff}
 #keList button[aria-pressed=true],#stEditKick[aria-expanded=true]{color:#ffd678;background:#ffd6781c;border-color:#ffd67888}
 #keGraph{display:block;width:100%;height:145px;touch-action:none;cursor:crosshair;background:#05081085;border-radius:7px;margin-bottom:5px}
 #stRows{overflow-y:auto;min-height:0}
-#studio .st-row{display:grid;grid-template-columns:170px minmax(0,1fr);gap:8px;align-items:stretch;margin-bottom:4px}
+#studio .st-row{display:grid;grid-template-columns:180px minmax(0,1fr);gap:8px;align-items:stretch;margin-bottom:4px}
 #studio .st-row canvas{width:100%;display:block;border-radius:6px;background:rgba(255,255,255,.035);touch-action:none;cursor:crosshair}
 #stRuler{cursor:text!important}
 #studio .st-head{display:flex;align-items:flex-start;gap:6px;min-width:0}
@@ -636,17 +636,20 @@ body[data-theme] #rec.on{background:#b3261e;border-color:#e0453a;color:#fff}
 #stArm[aria-pressed=true]{background:#c0392b;border-color:#e74c3c;color:#fff}
 #studio .st-src{font-size:11px;padding:2px 6px;width:auto;align-self:flex-start;margin-top:3px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #studio .st-src[data-active=true]{color:#7fe0ff}
+#studio .st-btns{display:flex;gap:4px;min-width:0}
+#studio .st-btns .st-src{min-width:0}
+#studio .st-copy{font-size:11px;padding:2px 6px;width:52px;appearance:none;-webkit-appearance:none;cursor:pointer;margin-top:3px;flex:none}
 #stOffset{width:120px}
 #stOffsetMs{width:66px;font-size:12px;padding:3px 5px}
 #studio #stFillBar{padding:5px 8px;border-radius:6px;background:#ffffff09}
 #studio #stFillToggle[aria-expanded=true]{color:#ffd678;border-color:#ffd67888}
 #studio .st-src[aria-expanded=true]{border-color:var(--accent,#ff9a3c);color:var(--accent,#ff9a3c)}
-#studio .st-set{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;padding:2px 0 6px 178px;font-size:12px}
+#studio .st-set{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;padding:2px 0 6px 188px;font-size:12px}
 #studio .st-set label{display:flex;align-items:center;gap:6px}
 #studio .st-set input[type=range]{width:110px}
 #studio .st-set output{min-width:38px;color:var(--dim)}
 #studio .st-set select,#studio .st-set button{font-size:12px;padding:3px 8px;width:auto}
-#stEmpty{margin:6px 0 2px 178px;line-height:1.4}
+#stEmpty{margin:6px 0 2px 188px;line-height:1.4}
 body.studio #panel{max-height:calc(100% - 46vh - 120px)}
 body.bare #studio,body.vj #studio{display:none}
 #recEdge{display:none;position:fixed;inset:0;pointer-events:none;box-shadow:inset 0 0 0 3px #e0453a}body.rec:not(.vj) #recEdge{display:block}
@@ -741,6 +744,9 @@ body.rec #recMask{outline-color:#e0453a}
         <label class="st-chk" title="Mute built-in kick pulses, low-band boosts and jumps. Audio bands and Studio lanes keep running."><input id="keOnly" type="checkbox"> Custom kicks only</label>
         <label title="Use Apply to for a single kick or section. On emits even with panel shockwaves off. Off lets earlier waves fade. Stirred and Aggregation only.">Shockwaves
           <select id="keWaves" aria-label="Kick shockwaves"><option value="">Panel</option><option value="on">On</option><option value="off">Off</option></select>
+        </label>
+        <label title="Ripples: crests fill and troughs erase, as the panel's Ripples switch. Holds until the next kick. Use Apply to for a single kick or section. Stirred only; needs a nonzero Wave erase / fill.">Ripples
+          <select id="keRipples" aria-label="Kick ripples"><option value="">Panel</option><option value="on">On</option><option value="off">Off</option></select>
         </label>
         <select id="keAdd" aria-label="Add kick parameter"></select>
         <div id="keList"></div>

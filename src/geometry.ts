@@ -292,14 +292,19 @@ fn place(s: f32, t: f32, relief: f32, thick: f32, face: f32, needN: bool) -> Pla
   // Expand the frustum for lens warps without changing the camera's aspect or framing.
   return Vertex(vec4f(xy*u.clipScale,p.z-0.025,p.z),uv,here.fade,p,out,pu,pv,vec2f(rate,lod));
 }
-@fragment fn fs(v: Vertex) -> @location(0) vec4f {
+@fragment fn fs(v: Vertex, @builtin(front_facing) front: bool) -> @location(0) vec4f {
   let g0 = textureSample(picture,linear,v.uv);
   let g1 = textureSample(palette,linear,v.uv);
   let g2 = textureSample(slopes,linear,v.uv);
   let V = normalize(-v.p);
   let outward = normalize(v.n);
-  // Relief rises toward the viewer, as in the flat picture; displacement follows the face's outward side.
-  let side = select(-1.0,1.0,dot(outward,V)>=0.0);
+  // The strip advances around the ring then along the path. Looking down +Z,
+  // its CCW triangles are the inside wall. Hide the outside of overlapping bends.
+  let inTube = u.exterior == 0 && (u.shape == 1 || u.shape == 2 || u.shape == 6);
+  if (inTube && !front) { discard; }
+  // v.n is from the undisplaced surface. Its dot with V can cross zero on a
+  // visible crest, flipping the lighting mid-wave if we use it to choose sides.
+  let side = select(-1.0,1.0,!inTube && dot(outward,V)>=0.0);
   let nf = side*outward;
   // Bump normal n − ∇H with the metric of the undisplaced surface (g_ij = ∂_i p·∂_j p per texel).
   // The draw pass stores the slope of the height in texel units of height, so it scales with the

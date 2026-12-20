@@ -1,19 +1,20 @@
 import { $, clamp } from './config.ts';
 import { captureUI } from './kickcaptureui.ts';
-import { canAccumulate, isSpeed, bounds, points, presets, route, targets, valueAt } from './kickmod.ts';
+import { canAccumulate, isGate, isSpeed, bounds, points, presets, route, targets, valueAt } from './kickmod.ts';
 import type { kickSections } from './kicksections.ts';
 import type { KickType, Route, Target } from './kickmod.ts';
 
 export function kickEditor(bank: () => {enabled:boolean, only:boolean}, type: () => KickType, save: () => void, scope:ReturnType<typeof kickSections>, reference, simplify) {
   const panel = $('ke'), toggle = $('stEditKick'), graph = $('keGraph'), add = $('keAdd');
   let selected: Target, copied: Route['pts'], drag = null;
-  const routes = () => scope.effective().filter(r => r.id !== 'waveGate');
-  const waves = $('keWaves');
-  waves.onchange = () => {
-    const list = scope.local(true), index = list.findIndex(r => r.id === 'waveGate');
+  const routes = () => scope.effective().filter(r => !isGate(r.id));
+  // Panel / On / Off switches, kept as a gate route in the current scope (Panel/Inherit: no route)
+  const gates = [[$('keWaves'), 'waveGate'], [$('keRipples'), 'ripGate']] as const;
+  for (const [el, id] of gates) el.onchange = () => {
+    const list = scope.local(true), index = list.findIndex(r => r.id === id);
     if (index >= 0) list.splice(index, 1);
-    if (waves.value !== '') {
-      list.push({...route('waveGate'), on:waves.value === 'on'});
+    if (el.value !== '') {
+      list.push({...route(id), on:el.value === 'on'});
       bank().enabled = true;
     }
     save(); refresh();
@@ -30,10 +31,12 @@ export function kickEditor(bank: () => {enabled:boolean, only:boolean}, type: ()
     scope.render();
     if (panel.hidden) return;
     const list = $('keList'), all = routes();
-    const gate = scope.local().find(r => r.id === 'waveGate');
-    waves.value = gate ? (gate.on ? 'on' : 'off') : '';
-    waves.options[0].textContent = scope.scoped ? 'Inherit' : 'Panel';
-    waves.disabled = !$('stUseKicks').checked;
+    for (const [el, id] of gates) {
+      const gate = scope.local().find(r => r.id === id);
+      el.value = gate ? (gate.on ? 'on' : 'off') : '';
+      el.options[0].textContent = scope.scoped ? 'Inherit' : 'Panel';
+      el.disabled = !$('stUseKicks').checked;
+    }
     selected = current()?.id ?? all[0]?.id;
     $('keOn').checked = bank().enabled;
     $('keOnly').checked = bank().only;
@@ -43,7 +46,7 @@ export function kickEditor(bank: () => {enabled:boolean, only:boolean}, type: ()
     add.replaceChildren(new Option('+ Parameter', ''));
     const groups = new Map<string, HTMLOptGroupElement>();
     for (const [id, spec] of Object.entries(targets)) {
-      if (id === 'waveGate') continue;
+      if (isGate(id)) continue;
       if (all.some(r => r.id === id)) continue;
       if (!groups.has(spec.group)) {
         const group = document.createElement('optgroup');
