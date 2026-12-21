@@ -132,8 +132,11 @@ Two chemicals react while the flow carries them.
     **Lobes** counts peaks around each cross-section and **Tube twist** spirals them along the path.
   - **Displacement** deforms the mesh using chemical concentration, crowd density or sand
     coverage, whichever field sets the colors (|vorticity| in the Vorticity view, trails in Tracers
-    only). Negative values reverse the effect. Raise **Smoothing** to soften sharp peaks
-    without blurring the colors. Displacement doubles mesh resolution along each axis.
+    only). Negative values reverse the effect. The bumps follow the field cell by cell, and the
+    mesh gets vertices in proportion to the cells along each direction (renders get up to one
+    vertex per cell, live views about twice the plain mesh). **Smoothing** blurs the bumps, not the
+    colors: 0 keeps cell-scale relief, 1 blurs about 2 cells, 3 about 14. Where the mesh is coarser than
+    the cells, the bumps are also blurred to the vertex spacing, so a live view can look softer than its render.
     A one-sided surface has no outward direction, so the Möbius strip and Klein bottle become a
     sheet whose thickness follows the pattern, bulging equally on both faces; negative values
     thicken the background instead.

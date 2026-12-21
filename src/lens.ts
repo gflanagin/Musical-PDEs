@@ -2,7 +2,7 @@ import './rec.ts';   // load order: the previous module first (see src/main.ts)
 import { sections } from './music.ts';
 import { $, clamp } from './config.ts';
 import { geometryBand, response } from './sim.ts';
-import { hooks, prm, sim } from './state.ts';
+import { hooks, prm, renderState, sim } from './state.ts';
 import { geometryControls } from './geomusic.ts';
 import { geometryTargets } from './kicktargets.ts';
 import { knots, knotPaths, bottlePath, domainPlan } from './domain.ts';
@@ -125,7 +125,10 @@ void main(){
         twists: tube ? Math.round(value('geoTwists')) : geo.Twists, displace: value('geoDisplace'),
         wind: knots[geo.Knot], radius: knot ? value('geoRadius') : geo.Radius,
         path: knot ? knotPaths[geo.Knot].inverse : geo.Shape===5 ? bottlePath.inverse : undefined,
-        softness: value('geoSoft'), boundary: wgx.boundary()
+        softness: value('geoSoft'), boundary: wgx.boundary(),
+        // displaced mesh vertices, spread by cells per axis: live stays near the base mesh (dense meshes cost
+        // far more than they show at window sizes), a render gets up to one vertex per cell
+        meshBudget: renderState.on ? 1e6 : 2e5
       } });
     }
     applyGL(params);

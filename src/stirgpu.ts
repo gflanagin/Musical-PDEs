@@ -58,8 +58,9 @@ const SPEC = {
   lens: layout([['uRes','v2'], ['uBloom','f'], ['uMir','i'], ['uN','f'], ['uRot','f'], ['uTw','f'], ['uExp','f'], ['uSpan','v2']]),
   surface: layout([['res','v2'], ['shape','i'], ['exterior','i'], ['phase','f'], ['fov','f'], ['roll','f'],
     ['bend','f'], ['tiles','f'], ['tilt','f'], ['distance','f'], ['lobes','f'], ['depth','f'], ['twists','f'],
-    ['displace','f'], ['wind','v2'], ['radius','f'], ['copies','f'], ['clipScale','v2'], ['softness','f'], ['boundary','i'], ['across','f'],
-    ['material','i'], ['angle','f'], ['focus','f']]),
+    ['displace','f'], ['wind','v2'], ['radius','f'], ['copies','f'], ['clipScale','v2'], ['boundary','i'], ['across','f'],
+    ['material','i'], ['angle','f'], ['focus','f'], ['grid','v2']]),
+  blur: layout([['step','v2'], ['sigma','f'], ['taps','i']]),
   trk: layout([['uH','f'], ['uDt','f'], ['uSeed','f'], ['uNG','f'], ['uPush','v2'], ['uSub','i']]),
   pt: layout([['uRes','v2'], ['uT0','v2'], ['uZoom','f'], ['uWs','f'], ['uUs','f'], ['uA','f'], ['uHue','f'],
     ['uPer','f'], ['uTN','u'], ['uCol','i'], ['uLine','u'], ['uCm','a3:16'], ['uCmN','i'], ['uPeriod','f'], ['uBC','i'], ['uStretch','v2']]),
@@ -497,6 +498,21 @@ const DOWNSAMPLE = SAMPLE + `
   let size = max(textureDimensions(picture)/2u,vec2u(1));
   return textureSampleLevel(picture,linear,pos.xy/vec2f(size),0.0);
 }`;
+// One direction of the relief's Gaussian blur: taps texels each side, σ in texels (taps = 0 copies).
+// The sampler is the surface's, so the blur wraps the way the surface reads the texture.
+const BLUR = SAMPLE + SPEC.blur.wgsl + `
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  let uv = pos.xy/vec2f(textureDimensions(picture));
+  var sum = textureSampleLevel(picture,linear,uv,0.0).r;
+  var total = 1.0;
+  for (var k = 1; k <= u.taps; k++) {
+    let x = f32(k);
+    let w = exp(-0.5*x*x/(u.sigma*u.sigma));
+    sum += w*(textureSampleLevel(picture,linear,uv+x*u.step,0.0).r+textureSampleLevel(picture,linear,uv-x*u.step,0.0).r);
+    total += 2.0*w;
+  }
+  return vec4f(sum/total,0.0,0.0,1.0);
+}`;
 const LENS = SAMPLE + SPEC.lens.wgsl + `
 fn rot(p: vec2f, a: f32) -> vec2f {
   let c = cos(a); let s = sin(a); return vec2f(c*p.x-s*p.y,s*p.x+c*p.y);
@@ -845,6 +861,24 @@ ${g ? FIELD_G(sand) : FIELD_FS(sand)}`;
 
 // the draw pass's format for a 3D surface: three rgba16float targets (see GOut)
 const GBUF = 'gbuffer';
+// the same draw pass writing only the relief height (one r16float target), at about one texel per cell
+const HEIGHT = 'height';
+function heightOnly(code: string) {
+  const entry = '@fragment fn fs(@builtin(position) pos: vec4f) -> GOut';
+  if (!code.includes(entry)) throw new Error('heightOnly: no G-buffer entry point');
+  return code.replace(entry, 'fn gbufferAt(pos: vec4f) -> GOut') +
+    '\n@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f { return vec4f(gbufferAt(pos).rest.a,0.0,0.0,1.0); }';
+}
+// How many times the picture repeats along and around a surface (as `span` in geometry.ts; the inside of
+// the tunnel reads 16 s², so 16 on average).
+function meshSpan(p, copies: number) {
+  let s = [2, 2];
+  if (p.shape === 1) s[0] = p.exterior === 0 ? 16 : 1.5;
+  if (p.shape === 3) s[1] = 1;
+  if (p.shape === 2 || p.shape === 6) s = [p.tiles*copies, (p.across || 1)*copies];
+  if (p.boundary) s = [0.5*p.tiles, p.across || 1];
+  return s;
+}
 const COMPUTE = new Set(['trk', 'iseed', 'adv', 'splat', 'rd', 'wave', 'wfill']);
 export const STIR_PASSES = new Set([...COMPUTE, 'draw', 'claf', 'clad', 'sand', 'sseed']);
 
@@ -872,6 +906,12 @@ export class StirGPU {
   // G-buffer of a 3D surface (textures and their mip views), and the draw parameters its lighting uses
   declare gbuf: { tex: GPUTexture[], levels: GPUTextureView[][] } | null;
   declare look: any;
+  // a displaced surface's relief: the last G-buffer draw (redone at about one texel per cell), the raw height,
+  // the first blur direction, the blurred height, and a 1×1 stand-in; meshBudget caps the vertices
+  declare reliefJob: { kin: any, kind: string, field: GPUBuffer, params: any, period: number } | null;
+  declare hraw: GPUTexture | null; declare htmp: GPUTexture | null; declare hsm: GPUTexture | null;
+  declare hDummy: GPUTexture | null;
+  declare meshBudget: number;
   declare surfaceOn: () => boolean;
   declare sampler: GPUSampler;
   declare needsLens: () => boolean;
@@ -931,7 +971,7 @@ export class StirGPU {
   }
 
   // ---- pipelines (compiled on first use, per kinetics) ----
-  pipe(id, kin, fmt?: GPUTextureFormat | typeof GBUF, side = this.ngs, rows = this.rows) {
+  pipe(id, kin, fmt?: GPUTextureFormat | typeof GBUF | typeof HEIGHT, side = this.ngs, rows = this.rows) {
     const bc = this.boundary?.() || 0;
     const curved = id==='rd' && !!this.metric;
     const key = side + 'x' + rows + ':' + id + ':' + (id === 'trk' ? this.side : kin) + ':' + (fmt || '') + ':' + bc + (curved ? ':surface' : '');
@@ -939,9 +979,11 @@ export class StirGPU {
     if (p) return p;
     const M = RD[kin], dev = this.dev, n = { NS: this.ngs, NY: this.rows, AY: this.nw, NA: this.nw, ...this.flow, NI: this.imageSide };
     if (id === 'draw' || id === 'clad' || id === 'crowd') {
-      const g = fmt === GBUF;
-      const module = dev.createShaderModule({ code: id === 'draw' ? DRAW(M,bc,g) : FIELD_DRAW(id === 'clad',bc,g), label: 'draw ' + kin });
-      const targets = g ? [0, 1, 2].map(() => ({ format: 'rgba16float' as GPUTextureFormat })) : [{ format: fmt }];
+      const g = fmt === GBUF || fmt === HEIGHT;
+      const code = id === 'draw' ? DRAW(M,bc,g) : FIELD_DRAW(id === 'clad',bc,g);
+      const module = dev.createShaderModule({ code: fmt === HEIGHT ? heightOnly(code) : code, label: 'draw ' + kin });
+      const targets = fmt === HEIGHT ? [{ format: 'r16float' as GPUTextureFormat }]
+        : g ? [0, 1, 2].map(() => ({ format: 'rgba16float' as GPUTextureFormat })) : [{ format: fmt as GPUTextureFormat }];
       p = dev.createRenderPipeline({ layout: dev.createPipelineLayout({ bindGroupLayouts: [this.ld] }),
         vertex: { module, entryPoint: 'vs' }, fragment: { module, entryPoint: 'fs', targets, constants: { ...(id === 'draw' ? { NS:side, NY:rows, ...this.flow } : { NS:Number(kin), NV: this.nfl }), NA: this.nw } },
         primitive: { topology: 'triangle-list' } });
@@ -1180,6 +1222,27 @@ export class StirGPU {
     this.stripSampler ||= this.dev.createSampler({ addressModeU: 'repeat', addressModeV: 'mirror-repeat',
       magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear' });
     const periodic = params.shape === 2 || params.shape === 6 || params.boundary === 5;
+    const surfaceSampler = periodic ? this.repeatSampler : params.boundary===4 ? this.stripSampler : this.sampler;
+    // Displaced: vertices in proportion to the cells along each direction, up to one per cell, within
+    // meshBudget, never below twice the base mesh. The height is blurred by Smoothing (σ = 2(2^s − 1) cells)
+    // and, where the vertices are Δ > 1 cells apart, by 0.6·√(Δ² − 1) more (in quadrature: the spline already
+    // smooths about one cell), so they never sample detail they cannot show; vertices and lighting read the
+    // same field.
+    const copies = params.continuous ? 1 : this.copies || 1;
+    const hsize = params.displace ? this.reliefSize() : null;
+    let grid = [segments, strips], height: GPUTexture | null = null;
+    if (params.displace) {
+      grid = [2*segments, 2*strips];
+      if (hsize) {
+        const s = meshSpan(params, copies), want = [s[0]*hsize[0], s[1]*hsize[1]];
+        const k = Math.min(1, Math.sqrt((params.meshBudget || this.meshBudget || 2e5)/(want[0]*want[1])));
+        grid = [Math.max(grid[0], Math.round(want[0]*k)), Math.max(grid[1], Math.round(want[1]*k))];
+        const user = 2*(Math.pow(2, Math.max(0, params.softness || 0)) - 1);
+        const sigma = want.map((w, i) => Math.hypot(user, 0.6*Math.sqrt(Math.max(0, (w/grid[i])**2 - 1))));
+        height = this.relief(hsize, sigma, surfaceSampler);
+      }
+    }
+    this.hDummy ||= this.dev.createTexture({ label: 'no relief', size: [1, 1], format: 'r16float', usage: GPUTextureUsage.TEXTURE_BINDING });
     const path = params.path ?? uniformPath;
     let pathBuffer = this.pathBuffers.get(path);
     if (!pathBuffer) {
@@ -1190,7 +1253,7 @@ export class StirGPU {
       this.pathBuffers.set(path,pathBuffer);
     }
     const look = this.look || {};
-    const offset = this.uni(SPEC.surface, params, { copies: params.continuous ? 1 : this.copies || 1, across:params.across || 1,
+    const offset = this.uni(SPEC.surface, params, { copies, across:params.across || 1, grid,
       clipScale: [params.res[0]/span[0], params.res[1]/span[1]],
       material: look.uMaterial || 0, angle: look.uAngle || 0, focus: look.uFocus || 0 });
     const rp = this.encoder().beginRenderPass({
@@ -1200,14 +1263,14 @@ export class StirGPU {
     rp.setPipeline(pipe);
     rp.setBindGroup(0, this.dev.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [
       { binding: 0, resource: { buffer: this.arena, offset, size: UBIND } },
-      { binding: 1, resource: this.gbuf.tex[0].createView() }, { binding: 2, resource: periodic ? this.repeatSampler : params.boundary===4 ? this.stripSampler : this.sampler },
+      { binding: 1, resource: this.gbuf.tex[0].createView() }, { binding: 2, resource: surfaceSampler },
       { binding: 3, resource: { buffer:pathBuffer } },
-      { binding: 4, resource: this.gbuf.tex[1].createView() }, { binding: 5, resource: this.gbuf.tex[2].createView() }
+      { binding: 4, resource: this.gbuf.tex[1].createView() }, { binding: 5, resource: this.gbuf.tex[2].createView() },
+      { binding: 6, resource: (height || this.hDummy).createView() }
     ] }));
-    const density = params.displace ? 2 : 1;
     // A displaced Möbius strip or Klein bottle draws both faces of a thickened sheet (see geometry.ts).
     const faces = params.displace && (params.shape === 4 || params.shape === 5) ? 2 : 1;
-    rp.draw(2*(segments*density+1), strips*density*faces); rp.end();
+    rp.draw(2*(grid[0]+1), grid[1]*faces); rp.end();
   }
   lens(params, target?: GPUTextureView) {
     if (!this.picture) return;
@@ -1266,6 +1329,7 @@ export class StirGPU {
     const geometry = !target && post && !!this.surfaceOn?.();
     const gviews = geometry ? this.gbufferViews(params.uRes[0], params.uRes[1]) : null;
     if (geometry) this.look = params;
+    this.reliefJob = geometry ? { kin, kind, field: field || this.chem.s[this.chem.cur], params, period } : null;
     // smoothing: with more than ~1.4 chemistry cells per screen pixel, draw a 2^j-box-averaged copy
     // (2^j ≈ cells per pixel; every kinetics' H is linear, so this is the pixel average of H)
     let side = this.ngs, rows = this.rows, cell = 1;
@@ -1284,7 +1348,14 @@ export class StirGPU {
     const pipe = this.pipe(kind, kin, geometry ? GBUF : post ? 'rgba8unorm' : fmt || this.format, side, rows);
     // Only intermediate pictures can use alpha as a height channel.
     const off = this.uni(SPEC.draw, params, { uCell: cell, uPeriod: period, uGeometry: post ? 1 : 0 });
-    field ||= this.chem.s[this.chem.cur];
+    const g = this.drawGroup(field || this.chem.s[this.chem.cur]);
+    const colorAttachments: GPURenderPassColorAttachment[] = gviews ? gviews.map((v) => ({ view: v, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 0 } }))
+      : [{ view, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 1 } }];
+    const rp = this.encoder().beginRenderPass({ colorAttachments });
+    rp.setPipeline(pipe); rp.setBindGroup(0, g, [off]); rp.draw(3); rp.end();
+    if (!post) this.flush();
+  }
+  drawGroup(field: GPUBuffer) {
     const key = 'draw' + this.bid(field) + ',' + this.bid(this.vel) + ',' + this.bid(this.wave.s[this.wave.cur]);
     let g = this.groups.get(key);
     if (!g) {
@@ -1294,11 +1365,56 @@ export class StirGPU {
         { binding: 3, resource: { buffer: this.vel } }, { binding: 4, resource: { buffer: this.wave.s[this.wave.cur] } }] });
       this.groups.set(key, g);
     }
-    const colorAttachments: GPURenderPassColorAttachment[] = gviews ? gviews.map((v) => ({ view: v, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 0 } }))
-      : [{ view, loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 1 } }];
-    const rp = this.encoder().beginRenderPass({ colorAttachments });
-    rp.setPipeline(pipe); rp.setBindGroup(0, g, [off]); rp.draw(3); rp.end();
-    if (!post) this.flush();
+    return g;
+  }
+  // A displaced surface's height: the last G-buffer draw again at about one texel per simulation cell (the
+  // full grid, not the "Smooth fine grids" copy). reliefSize gives its size (null before any draw); relief
+  // draws it and blurs it with a Gaussian of σ cells along each axis (see surface()).
+  reliefSize() {
+    const job = this.reliefJob;
+    if (!job) return null;
+    const { kin, kind, params, period } = job, res = params.uRes, bc = this.boundary?.() || 0;
+    const n = kind === 'draw' ? [this.ngs, this.rows] : [Number(kin), Number(kin)];
+    // cells per picture texel, as cpp in DRAW_G / FIELD_G (sand lives in picture pixels)
+    let cpt: number[];
+    if (kind === 'clad') cpt = [1, 1];
+    else if (bc) cpt = kind === 'draw' ? [2*n[0]/res[0], n[1]/res[1]] : [n[0]/res[0], n[1]*(bc === 4 ? 0.5 : 1)/res[1]];
+    else if (period) cpt = [n[0]*period/res[0], n[1]*period/res[1]];
+    else { const c = Math.min(n[0], n[1])/(Math.min(res[0], res[1])*params.uZoom); cpt = [c, c]; }
+    const max = this.dev.limits.maxTextureDimension2D;
+    return res.map((r: number, i: number) => Math.max(16, Math.min(max, Math.round(r*cpt[i])))) as number[];
+  }
+  relief(size: number[], sigma: number[], sampler: GPUSampler) {
+    const { kin, kind, field, params, period } = this.reliefJob;
+    if (this.hsm?.width !== size[0] || this.hsm.height !== size[1]) {
+      for (const t of [this.hraw, this.htmp, this.hsm]) t?.destroy();
+      const usage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING;
+      this.hraw = this.dev.createTexture({ label: 'relief', size, format: 'r16float', usage });
+      this.htmp = this.dev.createTexture({ label: 'relief blur', size, format: 'r16float', usage });
+      this.hsm = this.dev.createTexture({ label: 'relief smoothed', size, format: 'r16float', usage });
+    }
+    const pipe = this.pipe(kind, kin, HEIGHT, this.ngs, this.rows);
+    const off = this.uni(SPEC.draw, params, { uRes: size, uCell: 1, uPeriod: period, uGeometry: 1 });
+    const rp = this.encoder().beginRenderPass({ colorAttachments: [{ view: this.hraw.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }] });
+    rp.setPipeline(pipe); rp.setBindGroup(0, this.drawGroup(field), [off]); rp.draw(3); rp.end();
+    const taps = (s: number) => s < 0.05 ? 0 : Math.min(48, Math.ceil(3*s));
+    this.blurPass(this.hraw.createView(), this.htmp.createView(), sampler, { step: [1/size[0], 0], sigma: sigma[0], taps: taps(sigma[0]) });
+    this.blurPass(this.htmp.createView(), this.hsm.createView(), sampler, { step: [0, 1/size[1]], sigma: sigma[1], taps: taps(sigma[1]) });
+    return this.hsm;
+  }
+  blurPass(src: GPUTextureView, view: GPUTextureView, sampler: GPUSampler, params) {
+    if (!this.pipes.has('blur')) {
+      const module = this.dev.createShaderModule({ label: 'relief blur', code: BLUR });
+      this.pipes.set('blur', this.dev.createRenderPipeline({ layout: 'auto', vertex: { module },
+        fragment: { module, targets: [{ format: 'r16float' }] } }));
+    }
+    const pipe = this.pipes.get('blur');
+    const rp = this.encoder().beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', clearValue: [0, 0, 0, 0], storeOp: 'store' }] });
+    rp.setPipeline(pipe);
+    rp.setBindGroup(0, this.dev.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [
+      { binding: 0, resource: { buffer: this.arena, offset: this.uni(SPEC.blur, params), size: UBIND } },
+      { binding: 1, resource: src }, { binding: 2, resource: sampler }] }));
+    rp.draw(3); rp.end();
   }
   // submit everything recorded so far (uniforms first), then run the after-submit hooks (readbacks)
   flush() {

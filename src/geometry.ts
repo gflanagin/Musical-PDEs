@@ -1,4 +1,5 @@
-/** Parametric surfaces. Each instance draws one longitudinal strip. */
+/** Parametric surfaces. Each instance draws one longitudinal strip. The base mesh; a displaced surface
+ * uses about one vertex per simulation cell instead (u.grid, set in stirgpu.ts). */
 export const strips = 128, segments = 384;
 /** Lighting shared by the flat draw (stirgpu.ts) and the surfaces: base color, palette value c, unit normal N,
  * unit direction to the eye V and to the light L. aux is the material's slope-dependent term (surfaceAux). */
@@ -51,6 +52,51 @@ ${surfaceLight}
 // (height slope per picture texel, material term, palette value).
 @group(0) @binding(4) var palette: texture_2d<f32>;
 @group(0) @binding(5) var slopes: texture_2d<f32>;
+// The relief height at about one texel per simulation cell, Gaussian-blurred by Smoothing and to the vertex
+// spacing (stirgpu.ts). Read with a cubic B-spline so its slope is continuous across texels.
+@group(0) @binding(6) var height: texture_2d<f32>;
+fn heightAt(uv: vec2f) -> f32 {
+  let dims = vec2f(textureDimensions(height));
+  let st = uv*dims-0.5;
+  let i = floor(st);
+  let f = st-i;
+  let w0 = (1.0-f)*(1.0-f)*(1.0-f)/6.0;
+  let w1 = (4.0-6.0*f*f+3.0*f*f*f)/6.0;
+  let w2 = (1.0+3.0*f+3.0*f*f-3.0*f*f*f)/6.0;
+  let w3 = f*f*f/6.0;
+  let g0 = w0+w1;
+  let g1 = w2+w3;
+  let a = (i-0.5+w1/g0)/dims;
+  let b = (i+1.5+w3/g1)/dims;
+  return g0.y*(g0.x*textureSampleLevel(height,linear,a,0.0).r+g1.x*textureSampleLevel(height,linear,vec2f(b.x,a.y),0.0).r)
+        +g1.y*(g0.x*textureSampleLevel(height,linear,vec2f(a.x,b.y),0.0).r+g1.x*textureSampleLevel(height,linear,b,0.0).r);
+}
+// The spline's gradient per height texel (derivative weights along one axis, value weights along the other;
+// both pairs keep one sign, so each pair is one bilinear tap).
+fn slopeAt(uv: vec2f) -> vec2f {
+  let dims = vec2f(textureDimensions(height));
+  let st = uv*dims-0.5;
+  let i = floor(st);
+  let f = st-i;
+  let w0 = (1.0-f)*(1.0-f)*(1.0-f)/6.0;
+  let w1 = (4.0-6.0*f*f+3.0*f*f*f)/6.0;
+  let w2 = (1.0+3.0*f+3.0*f*f-3.0*f*f*f)/6.0;
+  let w3 = f*f*f/6.0;
+  let g0 = w0+w1;
+  let g1 = w2+w3;
+  let a = (i-0.5+w1/g0)/dims;
+  let b = (i+1.5+w3/g1)/dims;
+  let d1 = f*(3.0*f-4.0)/2.0;
+  let d3 = f*f/2.0;
+  let e1 = (1.0+2.0*f-2.0*f*f)/2.0;   // = -(d0+d1) = d2+d3
+  let da = (i-0.5+d1/(-e1))/dims;
+  let db = (i+1.5+d3/e1)/dims;
+  let gx = g0.y*(textureSampleLevel(height,linear,vec2f(db.x,a.y),0.0).r-textureSampleLevel(height,linear,vec2f(da.x,a.y),0.0).r)
+          +g1.y*(textureSampleLevel(height,linear,vec2f(db.x,b.y),0.0).r-textureSampleLevel(height,linear,vec2f(da.x,b.y),0.0).r);
+  let gy = g0.x*(textureSampleLevel(height,linear,vec2f(a.x,db.y),0.0).r-textureSampleLevel(height,linear,vec2f(a.x,da.y),0.0).r)
+          +g1.x*(textureSampleLevel(height,linear,vec2f(b.x,db.y),0.0).r-textureSampleLevel(height,linear,vec2f(b.x,da.y),0.0).r);
+  return vec2f(e1.x*gx,e1.y*gy);
+}
 // Keep whole laps for the orientation of the bottle's second sheet.
 // UVs and tube twist stay in distance coordinates, including at the last vertex.
 fn pathParameter(distanceTurns: f32) -> f32 {
@@ -68,7 +114,7 @@ struct Vertex {
   @location(3) n: vec3f,       // outward normal of this face
   @location(4) pu: vec3f,      // ∂p/∂(picture texel), undisplaced
   @location(5) pv: vec3f,
-  @location(6) disp: vec2f,    // displacement along n per unit height, mip level of the height
+  @location(6) disp: f32,      // displacement along n per unit height
 }
 fn turn(p: vec2f, a: f32) -> vec2f {
   return vec2f(cos(a)*p.x-sin(a)*p.y, sin(a)*p.x+cos(a)*p.y);
@@ -229,7 +275,7 @@ fn place(s: f32, t: f32, relief: f32, thick: f32, face: f32, needN: bool) -> Pla
   return Placed(p,n,fade);
 }
 @vertex fn vs(@builtin(vertex_index) i: u32, @builtin(instance_index) j: u32) -> Vertex {
-  let grid = vec2f(${segments},${strips})*select(1.0,2.0,u.displace!=0.0);
+  let grid = u.grid;
   // Instances past the first set draw the second face of a thickened non-orientable sheet.
   let rows = u32(grid.y);
   let face = select(1.0,-1.0,j>=rows);
@@ -238,24 +284,11 @@ fn place(s: f32, t: f32, relief: f32, thick: f32, face: f32, needN: bool) -> Pla
   let inside = u.exterior == 0;
   let uv = uvAt(s,t);
 
-  // Alpha of the G-buffer's first texture is the displacement height (the field that sets the palette).
+  // The height is the field that sets the palette, already filtered to the vertex spacing.
   var relief = 0.0;
   var thick = 0.0;
-  var lod = 0.0;
   if (u.displace!=0.0) {
-    // Filter to the vertex spacing, independent of viewport and texture repeats.
-    var span = vec2f(2.0);
-    if (u.shape==1) { span.x = select(1.5,32.0*s,inside); }
-    if (u.shape==3) { span.y = 1.0; }
-    if (u.shape==2 || u.shape==6) { span = vec2f(u.tiles,u.across)*u.copies; }
-    if (u.boundary!=0) { span = vec2f(0.5*u.tiles,u.across); }
-    let texels = vec2f(textureDimensions(picture));
-    let footprint = span*texels/grid;
-    lod = min(max(0.0,log2(max(footprint.x,footprint.y))+u.softness),f32(textureNumLevels(picture)-1u));
-    let d = 0.55*exp2(lod)/texels;
-    let e = vec2f(d.x,-d.y);
-    let avg = 0.25*(textureSampleLevel(picture,linear,uv+d,lod).a+textureSampleLevel(picture,linear,uv-d,lod).a
-                   +textureSampleLevel(picture,linear,uv+e,lod).a+textureSampleLevel(picture,linear,uv-e,lod).a);
+    let avg = heightAt(uv);
     relief = u.displace*(avg-0.5);
     // A scalar times a normal is not defined on a non-orientable surface, but a thickness is: the strip
     // and the bottle become sheets of half-thickness thick, drawn as both faces p ± thick·n (the
@@ -290,7 +323,7 @@ fn place(s: f32, t: f32, relief: f32, thick: f32, face: f32, needN: bool) -> Pla
   let aspect = u.res.x/u.res.y;
   let xy = turn(p.xy,u.roll)/vec2f(tangent*aspect,tangent);
   // Expand the frustum for lens warps without changing the camera's aspect or framing.
-  return Vertex(vec4f(xy*u.clipScale,p.z-0.025,p.z),uv,here.fade,p,out,pu,pv,vec2f(rate,lod));
+  return Vertex(vec4f(xy*u.clipScale,p.z-0.025,p.z),uv,here.fade,p,out,pu,pv,rate);
 }
 @fragment fn fs(v: Vertex, @builtin(front_facing) front: bool) -> @location(0) vec4f {
   let g0 = textureSample(picture,linear,v.uv);
@@ -314,13 +347,10 @@ fn place(s: f32, t: f32, relief: f32, thick: f32, face: f32, needN: bool) -> Pla
   var N = nf;
   if (det > 1e-6*(E+G)*(E+G)) {
     var dH = sqrt(sqrt(det))*g2.xy;
-    if (v.disp.x != 0.0) {
-      let step = exp2(v.disp.y);
-      let dims = vec2f(textureDimensions(picture));
-      let ex = vec2f(step/dims.x,0.0); let ey = vec2f(0.0,step/dims.y);
-      let da = vec2f(textureSampleLevel(picture,linear,v.uv+ex,v.disp.y).a-textureSampleLevel(picture,linear,v.uv-ex,v.disp.y).a,
-                     textureSampleLevel(picture,linear,v.uv+ey,v.disp.y).a-textureSampleLevel(picture,linear,v.uv-ey,v.disp.y).a)/(2.0*step);
-      dH += side*v.disp.x*da;
+    if (v.disp != 0.0) {
+      // The gradient of the same spline the vertices follow, per height texel, then per picture texel.
+      let da = slopeAt(v.uv)*vec2f(textureDimensions(height))/vec2f(textureDimensions(picture));
+      dH += side*v.disp*da;
     }
     N = normalize(nf-((G*dH.x-F*dH.y)*v.pu+(E*dH.y-F*dH.x)*v.pv)/det);
   }
