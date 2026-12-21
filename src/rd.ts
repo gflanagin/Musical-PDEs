@@ -41,7 +41,7 @@ export function seedIndex(x:number,y:number,w:number,h:number,bc:number) {
 
 export const RD = {
   gs: {
-    name: 'Gray–Scott', P: ['F', 'k'], lbl: ['F (feed)', 'k (kill)'],
+    name: 'Gray–Scott', P: ['F', 'L'], lbl: ['F (feed)', 'L (loss)'],
     range: [[0.005, 0.09, 0.0005], [0.035, 0.07, 0.0001]], man: [0.0367, 0.0649], fmt: 4,
     swing: [0, 0.006, 0.0001, 0.0025], spd: 1, lo: [0, 0], hi: [1, 1],
     imgOff: 0.1,     // image map: outside the image k → 0.1, far above every pattern region (u = 1 stable; a spot dies in ~20 steps)
@@ -52,16 +52,15 @@ export const RD = {
     // (quiet = outside the curve: sparse spots, loud = inside: waves, labyrinths)
     MAP: { Fdark: 0.060, Fbright: 0.010, dQuiet: 0.004, dLoud: -0.004, kMax: 0.0655 },
     audio(br, ld) { const M = this.MAP, F = rdLerp(M.Fdark, M.Fbright, br); return [F, Math.min(M.kMax, ksn(F) + rdLerp(M.dQuiet, M.dLoud, ld))]; },
-    dist: { lbl: 'k − k<sub>sn</sub>(F)', f: (p, q) => (q - ksn(p) >= 0 ? '+' : '−') + Math.abs(q - ksn(p)).toFixed(4) },
+    dist: { lbl: 'L − L<sub>sn</sub>(F)', f: (p, q) => (q - ksn(p) >= 0 ? '+' : '−') + Math.abs(q - ksn(p)).toFixed(4) },
     presets: [['mitosis', 0.0367, 0.0649], ['coral', 0.0545, 0.062], ['maze', 0.029, 0.057], ['chaos', 0.026, 0.051],
       ['waves', 0.014, 0.045], ['worms', 0.078, 0.061], ['u-skate', 0.062, 0.0609], ['solitons', 0.03, 0.062]],
-    map: { x: [0.035, 0.07], y: [0, 0.09], xl: 'k', yl: 'F', dots: true,
+    map: { x: [0.035, 0.07], y: [0, 0.09], xl: 'L', yl: 'F', dots: true,
       curves: () => [Array.from({ length: 121 }, (_, i) => { const F = 0.0625 * i / 120; return [ksn(F), F]; })],
       labels: [['mitosis', 0.0367, 0.0649], ['coral', 0.0545, 0.062], ['maze', 0.029, 0.057], ['holes', 0.039, 0.058], ['chaos', 0.026, 0.051],
         ['waves', 0.014, 0.045], ['worms', 0.078, 0.061], ['u-skate', 0.062, 0.0609], ['solitons', 0.03, 0.062]] },
-    sub: 'Gray–Scott chemicals carried by a 2D Navier–Stokes flow. Audio bands force the flow; loudness and brightness set F and k.',
-    eq: 'a<sub>t</sub> + u·∇a = D<sub>a</sub>Δa − ab² + F(1−a)<br>b<sub>t</sub> + u·∇b = D<sub>b</sub>Δb + ab² − (F+k)b',
-    music: 'Brightness (spectral centroid) sets the feed rate F; loudness sets how far k sits from the saddle-node curve k = √F/2 − F. The map shows the curve, named regimes and the live point.',
+    sub: 'The music stirs spots and stripes into swirls.',
+    eq: 'a<sub>t</sub> + u·∇a = D<sub>a</sub>Δa − ab² + F(1−a)<br>b<sub>t</sub> + u·∇b = D<sub>b</sub>Δb + ab² − (F+L)b',
     seed(n, p, q, rnd, h=n, bc=0) {
       const d = new Float32Array(n * h * 4);
       for (let i = 0; i < n * h; i++) { d[4 * i] = 1; d[4 * i + 3] = 1; }
@@ -111,9 +110,8 @@ fn SPL(s: vec2f, m: f32, d: vec2f) -> vec2f { return vec2f(mix(s.x, 0.5, m), max
     map: { x: [2, 7], y: [0.25, 1.05], xl: 'B', yl: 's',
       curves: () => [[[BRU.Bc, 0.25], [BRU.Bc, 1.05]], [[BRU.BH, 0.25], [BRU.BH, 1.05]]],
       labels: [['uniform', 0.95, 2.1], ['Turing', 0.95, 3.4], ['Hopf-unstable', 0.95, 5.15], ['Bc', 0.3, BRU.Bc], ['BH', 0.3, BRU.BH]] },
-    sub: 'Brusselator chemicals carried by a 2D Navier–Stokes flow: Turing spots and stripes that the eddies switch on and off. Loudness sets B, brightness the wavelength.',
+    sub: 'Spots and stripes appear as the music gets louder.',
     eq: 'u<sub>t</sub> + v·∇u = sD<sub>u</sub>Δu + γ(A − (B+1)u + u²w)<br>w<sub>t</sub> + v·∇w = sD<sub>w</sub>Δw + γ(Bu − u²w)',
-    music: 'Loudness sets B from just below the Turing threshold B<sub>c</sub> = (1 + A√(D<sub>u</sub>/D<sub>w</sub>))² (only eddies that the ω swing lifts past it form stripes) to just past the Hopf line B<sub>H</sub> = 1 + A² (dense, high-contrast patterns). Brightness sets the diffusion scale s: the wavelength goes as √s, so bright music gives finer patterns. A = 2, D<sub>w</sub>/D<sub>u</sub> = 8.',
     seed(n, p, q, rnd, h=n, bc=0) {
       const d = new Float32Array(n * h * 4), [u0, v0] = this.ss(p, q);
       for (let i = 0; i < n * h; i++) { d[4 * i] = u0 * (1 + 0.1 * (rnd() - 0.5)); d[4 * i + 1] = v0 * (1 + 0.1 * (rnd() - 0.5)); d[4 * i + 3] = 1; }
@@ -156,9 +154,8 @@ fn SPL(s: vec2f, m: f32, d: vec2f) -> vec2f { return vec2f(s.x + 1.5*KA*m, s.y);
     presets: [['spirals', 0.75, 0.02], ['wide', 0.95, 0.03], ['thin', 0.6, 0.01], ['fragile', 0.7, 0.1]],
     map: { x: [0, 0.26], y: [0.5, 1.0], xl: 'b', yl: 'a', curves: () => [BAR_FAIL.map(([a, b]) => [b, a])],
       labels: [['excitable', 0.92, 0.03], ['no waves', 0.6, 0.17]] },
-    sub: 'An excitable medium (Barkley) carried by a 2D Navier–Stokes flow: onsets launch waves, and the flow tears them into spirals. Loudness sets the excitability, brightness the band width.',
+    sub: 'Sharp sounds send out waves that curl into spirals.',
     eq: 'u<sub>t</sub> + v·∇u = Δu + ε<sup>−1</sup>u(1−u)(u − (w+b)/a)<br>w<sub>t</sub> + v·∇w = u − w',
-    music: 'Loudness lowers the threshold b (more excitable: faster waves, tighter spirals); quiet parts raise it until waves can barely travel. Brightness lowers a: thinner bands. Each onset excites a spot, and the stirring breaks the rings into spirals. The curve is where a pulse stops propagating in this discretization. ε = 0.02.',
     seed(n, p, q, rnd, h=n, bc=0) {
       // a few broken fronts: an excited strip with a refractory strip behind it; the free ends curl into spirals
       const d = new Float32Array(n * h * 4);
@@ -211,9 +208,8 @@ fn SPL(s: vec2f, m: f32, d: vec2f) -> vec2f { return vec2f(max(s.x, m), s.y); }`
     map: { x: [-3, 0.5], y: [0.2, 1.65], xl: 'β', yl: 'α',
       curves: () => [Array.from({ length: 81 }, (_, i) => { const a = 0.34 + (1.65 - 0.34) * i / 80; return [-1 / a, a]; })],
       labels: [['spirals', 0.5, -1.4], ['defect turbulence', 1.5, -2.9]] },
-    sub: 'A complex Ginzburg–Landau field carried by a 2D Navier–Stokes flow: rotating spirals that break into defect turbulence on loud parts. Shown is Re A.',
+    sub: 'Spirals break apart as the music gets louder.',
     eq: 'A<sub>t</sub> + v·∇A = A + (1 + iα)ΔA − (1 + iβ)|A|²A',
-    music: 'Loudness moves β across the Benjamin–Feir line 1 + αβ = 0: before it, spirals and phase waves; past it, defects multiply into turbulence. Brightness sets α. The colors show Re A, so spiral arms are the phase fronts; onsets drop a pair of phase defects.',
     seed(n, p, q, rnd, h=n, bc=0) {
       // smooth random field (bicubic-ish from a 24² lattice): many defects at once, which then coarsen
       const m = Math.max(2,Math.round(24*Math.sqrt(n/h))), my = Math.max(2,Math.round(24*Math.sqrt(h/n)));

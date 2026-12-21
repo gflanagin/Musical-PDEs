@@ -170,8 +170,8 @@ export function jogSwirl(dt) {
 }
 export function reseedAll() { reseed(); fluid.reset(); if (mfg && renderReady()) mfg.reseed(1e-3, () => randomFor('mfg')); if (renderReady() && parts.kind === 'sand') pourSand(false); }
 export const MODE_SUB = {
-  mfg: 'A density that clusters at the scales of the loudest bands: each band adds an attractive well of its own size.',
-  cla: 'A square plate driven by the music: each frequency rings its own mode shape, and sand gathers on the lines that stay still.',
+  mfg: 'The loudest sounds set the size of the clusters.',
+  cla: 'Music shakes the plate. Sand collects where the plate barely moves.',
 };
 // Acid glass already has luminous edges. Skip the whole-frame onset boost.
 export function surfaceFlash() { return prm.material === 8 ? 0 : feat.flash; }

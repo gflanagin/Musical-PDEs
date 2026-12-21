@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Musical PDEs</title>
-<meta name="description" content="A music visualizer where a song drives a Gray–Scott reaction–diffusion system advected by a forced 2D Navier–Stokes flow. Load an audio file or play the built-in demo track and watch spots, stripes and waves get stirred by the music in real time. Shows the band energies, the live (F, k) parameter point on the Gray–Scott regime map, and lets you tune stirring, reaction speed and view. Similar to cymatics or Milkdrop-style visualizers, built on PDEs.">
+<meta name="description" content="Play a song and watch it stir patterns, form clusters or draw shapes in sand. Try the demo or drop in your own track.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600&family=Inter:wght@400;500;600&family=display=swap" rel="stylesheet">
 <style>
@@ -37,6 +37,11 @@ button.pri{background:var(--acc);color:#04121a;border-color:transparent;font-wei
 #panel{position:fixed;top:14px;left:14px;width:380px;max-height:calc(100% - 110px);overflow:auto;background:var(--glass);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:16px;padding:16px;transition:opacity .25s}
 #panel h1{font:600 19px/1.15 "Inter Tight",sans-serif;margin:0 0 2px}
 #panel .sub{color:var(--dim);font-size:12.5px;margin:0 0 8px}
+#mathDetails summary{cursor:pointer;font-size:12px;color:var(--dim);padding:5px 0 9px}
+#mathDetails summary:hover,#panel .sec-t:hover{color:var(--acc)}
+#panel #mode-sel{font-weight:600;min-height:34px}
+#panel .sec-t .car{color:var(--acc)}
+#panel #map{background:rgba(0,0,0,.14);border-radius:8px}
 #panel .eq{font:500 11.5px/1.65 "Inter Tight",Inter,sans-serif;color:var(--ink);background:rgba(255,255,255,.04);border:1px solid var(--line);border-radius:4px;padding:6px 8px;margin:0 0 12px;overflow-x:auto;white-space:nowrap}
 #panel h2{font:600 13px/1.2 "Inter Tight",sans-serif;color:var(--dim);margin:0}
 #panel h2.plain{min-height:34px;display:flex;align-items:center}
@@ -93,11 +98,14 @@ body:not([data-kin=gs]) .kgs,body:not([data-kin=bru]) .kbru{display:none}
 </style>
 <aside id="panel">
   <h1>Musical PDEs</h1>
-  <p class="sub" id="sub">Gray–Scott chemicals carried by a 2D Navier–Stokes flow. Audio bands force the flow; loudness and brightness set F and k.</p>
-  <div class="eq gsonly" id="eqRD" aria-label="Model equations">a<sub>t</sub> + u·∇a = D<sub>a</sub>Δa − ab² + F(1−a)<br>b<sub>t</sub> + u·∇b = D<sub>b</sub>Δb + ab² − (F+k)b<br>ω<sub>t</sub> + u·∇ω = νΔω − μω + Σ<sub>b</sub> A<sub>b</sub>(t) f<sub>b</sub></div>
+  <p class="sub" id="sub">The music stirs spots and stripes into swirls.</p>
+  <div class="row" style="grid-template-columns:1fr"><select id="mode-sel" aria-label="Mode"><option value="gs" selected>Stirred reaction–diffusion</option><option value="mfg">Aggregation–diffusion</option><option value="cla">Chladni plate</option></select></div>
+  <details id="mathDetails">
+    <summary>Model equations</summary>
+  <div class="eq gsonly" id="eqRD" aria-label="Model equations">a<sub>t</sub> + u·∇a = D<sub>a</sub>Δa − ab² + F(1−a)<br>b<sub>t</sub> + u·∇b = D<sub>b</sub>Δb + ab² − (F+L)b<br>ω<sub>t</sub> + u·∇ω = νΔω − μω + Σ<sub>b</sub> A<sub>b</sub>(t) f<sub>b</sub></div>
   <div class="eq mfgonly" aria-label="Model equations">m<sub>t</sub> = ∇·( m ∇ 𝓜∗(ν log m + λm + K∗m) )<br>K̂(k,t) = −max<sub>b</sub> D<sub>b</sub>(t) e<sup>−(|k|−k<sub>b</sub>)²/2s<sub>b</sub>²</sup></div>
   <div class="eq claonly" aria-label="Model equations">u<sub>tt</sub> = −DΔ²u − γu<sub>t</sub> + f(t) δ(x − x<sub>0</sub>)<br>A²(x) = Σ<sub>s</sub> W<sub>s</sub>(t) ( Σ<sub>n²+m²=s</sub> φ<sub>nm</sub>(x<sub>0</sub>) φ<sub>nm</sub>(x) )²<br>dX = −χ∇A² dt + √(2κ(A² + ε)) dW</div>
-  <div class="row" style="grid-template-columns:1fr"><select id="mode-sel" aria-label="Mode"><option value="gs" selected>Stirred reaction–diffusion</option><option value="mfg">Aggregation–diffusion</option><option value="cla">Chladni plate</option></select></div>
+  </details>
 
   <div class="gsonly">
   <div class="row"><label for="kin-sel">Kinetics</label><select id="kin-sel" style="grid-column:span 2"><option value="gs" selected>Gray–Scott</option></select></div>
@@ -107,8 +115,8 @@ body:not([data-kin=gs]) .kgs,body:not([data-kin=bru]) .kbru{display:none}
   <div id="gridStatus" role="status" style="font-size:12px;opacity:.78;margin:0 0 8px">Checking graphics support…</div>
   <label class="chk" title="Average the chemistry cells under each screen pixel when the grid is finer than the screen (WebGPU)"><input type="checkbox" id="smoothView" disabled> Smooth fine grids</label>
   <div class="blk" id="fkb">
-    <h2 class="plain" id="fkh">(F, k)</h2>
-    <div class="seg" role="radiogroup" aria-label="How F and k are set">
+    <h2 class="plain" id="fkh">Feed (F) and loss (L)</h2>
+    <div class="seg" role="radiogroup" aria-label="How the pattern is controlled">
       <button role="radio" id="fkMusic" aria-checked="true">Set by music</button><button role="radio" id="fkManual" aria-checked="false">Set manually</button>
     </div>
     <div class="fk-music">
@@ -116,10 +124,10 @@ body:not([data-kin=gs]) .kgs,body:not([data-kin=bru]) .kbru{display:none}
     </div>
     <div class="fk-manual">
       <div class="row"><label for="fF" id="fFl">F (feed)</label><input type="range" id="fF" min="0.005" max="0.09" step="0.0005" value="0.0367"><output id="fFv"></output></div>
-      <div class="row"><label for="fk" id="fkl">k (kill)</label><input type="range" id="fk" min="0.035" max="0.07" step="0.0001" value="0.0649"><output id="fkv"></output></div>
+      <div class="row"><label for="fk" id="fkl">L (loss)</label><input type="range" id="fk" min="0.035" max="0.07" step="0.0001" value="0.0649"><output id="fkv"></output></div>
       <div class="chips" id="presets"></div>
     </div>
-    <div class="row"><label for="kap" id="kapl">k swing by ω</label><input type="range" id="kap" min="0" max="0.006" step="0.0001" value="0.0025"><output id="kapv"></output></div>
+    <div class="row"><label for="kap" id="kapl">Loss swing</label><input type="range" id="kap" min="0" max="0.006" step="0.0001" value="0.0025"><output id="kapv"></output></div>
   </div>
 
   <div class="blk">
@@ -127,7 +135,7 @@ body:not([data-kin=gs]) .kgs,body:not([data-kin=bru]) .kbru{display:none}
       <label class="chk"><input type="checkbox" id="turing"> Turing crossing on bass returns</label>
       <div class="sub2" id="turingNote" role="status" hidden>Load a song and use music mapping.</div>
     </div>
-    <label class="chk kgs" title="With audio mapping on, slow the loss of chemical patterns when coverage falls."><input type="checkbox" id="persist"> Pattern persistence</label>
+    <label class="chk kgs" title="Help fading patterns last longer when music controls the pattern."><input type="checkbox" id="persist" checked> Pattern persistence</label>
     <label class="chk kgs"><input type="checkbox" id="guard"> Fill limiter</label>
     <label class="chk"><input type="checkbox" id="splats" checked> Onsets drop new seeds</label>
     <div class="sec opt closed" data-sec="img">
@@ -181,7 +189,7 @@ body:not([data-kin=gs]) .kgs,body:not([data-kin=bru]) .kbru{display:none}
   </div>
 
   <section class="blk sec gsonly closed" data-sec="bands">
-    <h2 class="sec-h"><button class="sec-t" aria-expanded="false"><span id="meth">Audio bands and band specific forcing</span><span class="car" aria-hidden="true">▾</span></button></h2>
+    <h2 class="sec-h"><button class="sec-t" aria-expanded="false"><span id="meth">Audio bands</span><span class="car" aria-hidden="true">▾</span></button></h2>
     <div class="sec-body">
       <div id="gsMeters"><div id="bandControls">
         <div id="meters"></div>
@@ -359,7 +367,7 @@ body:not([data-kin=gs]) .kgs,body:not([data-kin=bru]) .kbru{display:none}
     <h2 class="sec-h"><button class="sec-t" aria-expanded="false"><span>Readout</span><span class="car" aria-hidden="true">▾</span></button></h2>
     <div class="sec-body">
       <div class="ro gsonly">
-        <div><span id="rFl">F</span><b id="rF">–</b></div><div><span id="rkl">k</span><b id="rk">–</b></div><div><span id="rdl">k − k<sub>sn</sub>(F)</span><b id="rd">–</b></div>
+        <div><span id="rFl">F</span><b id="rF">–</b></div><div><span id="rkl">L</span><b id="rk">–</b></div><div><span id="rdl">L − L<sub>sn</sub>(F)</span><b id="rd">–</b></div>
         <div>loudness<b id="rl">–</b></div><div>brightness<b id="rb">–</b></div><div>|u| rms<b id="ru">–</b></div>
         <div>|ω| rms<b id="rw">–</b></div><div>coverage<b id="rs">–</b></div><div>fill limiter<b id="rg">–</b></div>
         <div>kick spacing<b id="kI">–</b></div><div>pulse length now<b id="kP">–</b></div>
@@ -411,124 +419,42 @@ body:not([data-kin=gs]) .kgs,body:not([data-kin=bru]) .kbru{display:none}
 <style>
 #info{position:fixed;inset:0;z-index:15;display:grid;place-items:center;padding:20px;background:rgba(5,7,11,.55)}
 #info .card{position:relative;width:min(560px,100%);max-height:calc(100% - 40px);overflow:auto;background:var(--glass);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border:1px solid var(--line);border-radius:18px;padding:22px 24px}
-#info h2{font:600 22px/1.15 "Inter Tight",sans-serif;margin:0 0 4px}
-#info h3{font:600 13.5px/1.2 "Inter Tight",sans-serif;color:var(--acc);margin:18px 0 6px}
-#info dl{margin:0;display:grid;grid-template-columns:auto;gap:6px}
-#info dt{font-weight:500;font-size:13.5px}
-#info dd{margin:0 0 6px;color:var(--dim);font-size:13px}
-#info p{color:var(--dim);font-size:13px;margin:0 0 6px}
-#info .eq{font:500 13px/1.6 "Inter Tight",sans-serif;color:var(--ink);background:rgba(255,255,255,.05);border-radius:10px;padding:10px 12px;margin:4px 0 8px;overflow-x:auto;white-space:nowrap}
+#info h2{font-size:21px;margin:0 70px 14px 0}
+#info h3{font-size:15px;color:var(--acc);margin:0 0 6px}
+#info section{padding:14px 0;border-block:1px solid var(--line);margin:14px 0}
+#info p{font-size:14px;line-height:1.5;color:var(--dim);margin:7px 0}
+#info strong{color:var(--ink);font-weight:600}
+#info nav{display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:16px}
+#info a{color:var(--acc);font-size:13px;text-underline-offset:3px}
 #infoClose{position:absolute;top:12px;right:12px;min-height:34px;padding:4px 12px}
 </style>
 <div id="info" hidden role="dialog" aria-modal="true" aria-labelledby="infoTitle">
   <div class="card">
     <button id="infoClose" aria-label="Close">Close</button>
-    <h2 id="infoTitle">What the controls do</h2>
-    <p>Space play/pause · H hide panels · F full screen · V VJ mode · R reseed · E record · Esc closes this · drop an audio file or an image anywhere.</p>
-    <div class="gsonly">
-    <h3>Stirred reaction–diffusion</h3>
-    <p>The music forces a 2D fluid band by band: bass drives large eddies, treble small ones. The fluid carries two reacting chemicals that keep forming spots, stripes, waves or spirals as they are stretched.</p>
-    <div class="eq" id="infoEqRD">a<sub>t</sub> + u·∇a = D<sub>a</sub>Δa − ab² + F(1−a)<br>b<sub>t</sub> + u·∇b = D<sub>b</sub>Δb + ab² − (F+k)b<br>ω<sub>t</sub> + u·∇ω = νΔω − μω + Σ<sub>bands</sub> A<sub>b</sub>(t)·(shell |k| ≈ k<sub>b</sub>)</div>
-    <h3>Kinetics and parameters</h3>
-    <dl>
-      <dt>Chemistry grid</dt><dd>Auto times a short simulation at startup. Larger grids allow finer patterns and use more GPU time. Try 512² if playback stutters. Switching grids resamples the current pattern. WebGL 2 uses 512².</dd>
-      <dt>Kinetics</dt><dd>Which reaction the fluid carries. Gray–Scott: spots, labyrinths and waves near its saddle-node curve. Brusselator: Turing spots and stripes whose wavelength follows the brightness. Barkley: an excitable medium, so onsets launch waves that the flow tears into spirals. Complex Ginzburg–Landau: rotating spirals that turn into defect turbulence past the Benjamin–Feir line. Each one keeps its own manual values.</dd>
-      <dt>Set by music</dt><dd><span id="infoMusic">Brightness (spectral centroid) sets the feed rate F; loudness sets how far k sits from the saddle-node curve k = √F/2 − F. The map shows the curve, named regimes and the live point.</span> With no song playing, the manual values are used.</dd>
-      <dt>Set manually</dt><dd>The two parameters come from the sliders; the presets jump to known regimes.</dd>
-      <dt id="infoSwingT">k swing by ω</dt><dd id="infoSwing">The kill rate varies with the local vorticity, k + κ·tanh(ω / 1.5 ω<sub>rms</sub>), so eddies of opposite spin sit in different regimes.</dd>
-    </dl>
-    <h3>Flow and reaction</h3>
-    <dl>
-      <dt>Stir gain</dt><dd>Overall strength of the audio forcing. It multiplies every band's gain.</dd>
-      <dt>Flow speed</dt><dd>How much fluid time passes per second.</dd>
-      <dt>Idle reaction</dt><dd>Reaction steps per second between kicks. Low rate + strong stirring gives a marbled look; high rate gives crisp separate blobs.</dd>
-      <dt>Flow pulse</dt><dd>Kicks push stir gain and flow speed toward the kick values, then relax with the kick's decay.</dd>
-      <dt>Reaction pulse</dt><dd>Kicks push the reaction rate toward the kick rate, then relax with the kick's decay. A kick rate below the idle rate makes kicks slow the reaction down (0 freezes it).</dd>
-      <dt>Fixed pulse length</dt><dd>Off (auto): the pulses relax with the kick's decay, but never longer than a third of the time between kicks, so fast kicks stay separate pulses. On: every pulse relaxes over the length you set. Also sets how fast shockwaves die out.</dd>
-    </dl>
-    <h3>Kick shockwaves</h3>
-    <dl>
-      <dt>Kick shockwaves</dt><dd>Each kick launches a damped wave from a random point. The pattern and the eddies bend it.</dd>
-      <dt>Wave erase ↔ fill</dt><dd>Where the wave passes, the pattern is erased (left of center, −) or filled in (right, +), then grows back. Center = off.</dd>
-      <dt>Ripples</dt><dd>Uses the wave's sign instead of its strength: crests fill and troughs erase (flipped left of center), printing the ring's ripples into the pattern as bands.</dd>
-      <dt>Wave push</dt><dd>The wave shoves the pattern back and forth as it passes, like a pressure wave. In cells per second at a full-strength crest.</dd>
-      <dt>Reaction change</dt><dd>How much the wave changes the reaction rate where it passes, in steps/s at a full crest. Positive speeds it up; negative slows it down, and at minus the current rate it stops the reaction under the crest. <b>Match idle</b> sets it to the idle rate, keeping its sign: + doubles the idle rate at a crest, − freezes it.</dd>
-      <dt>Refraction α max</dt><dd>How strongly the pattern and eddies slow or speed the wave, scaled by how distorted the kick is.</dd>
-      <dt>Wave speed</dt><dd>In screens per second.</dd>
-    </dl>
-    <h3>Audio bands</h3>
-    <dl>
-      <dt>Only the strongest bands</dt><dd>Only the N loudest bands (after their gains) stir the flow; the rest fade out over 0.1 s. Lit meters are the bands in use.</dd>
-      <dt>Vortex scale</dt><dd>Turn up for larger eddies. Set each band’s base wavenumber in Audio bands. The meters show the resulting k after scaling.</dd>
-      <dt>Forcing gain per band</dt><dd>Scales how hard each band stirs its eddy size. Kicks' extra push on sub and bass is scaled by those two gains.</dd>
-      <dt>Pattern persistence</dt><dd>Gray–Scott with music mapping. Eases the kill rate down when projected pattern coverage falls below 22%. This helps surviving filaments grow during breaks. It adds no extra seeds.</dd>
-      <dt>Turing crossing on bass returns</dt><dd>Brusselator with music mapping. Analyzes a loaded song locally. Before a strong bass return, B approaches the Turing threshold from below. At the return, B rises above it for a burst of pattern formation. The normal mapping then resumes.</dd>
-      <dt>Fill limiter</dt><dd>Gray–Scott only. Only acts when the pattern covers more than 55% of the canvas: it nudges k up slightly until coverage drops. It also reseeds a canvas that has died out.</dd>
-      <dt>Onsets drop new seeds</dt><dd>Note onsets drop small new spots of chemical (Barkley: excite a spot, which launches a ring; Ginzburg–Landau: a pair of phase defects).</dd>
-      <dt>Image</dt><dd>Load an image or logo (Image… in the bar, or drop it on the page). Outside the image the reaction is moved to a setting where no pattern can live, so the pattern grows only inside it: kicks and the flow tear it apart and it grows back. <b>Strength</b> 1 = no pattern outside at all; Gray–Scott, Brusselator and Barkley go blank outside, Ginzburg–Landau turns to smooth phase waves. <b>Hold</b>: how much the image slows the flow that carries the chemicals inside it (1 = they stay put; the flow still drags at the edges and kicks still tear it). <b>Refill</b>: how fast the image re-seeds the parts of it the flow has emptied (seeds per second at each empty spot); 0 leaves the refilling to the reaction alone, which in Gray–Scott often means never. <b>Invert</b> swaps inside and outside. <b>Seed from image</b> fills the image with fresh pattern at once. The image is kept in this browser.</dd>
-    </dl>
-    <h3>View</h3>
-    <dl>
-      <dt>Show</dt><dd>Chemicals, chemicals over the vorticity field, or vorticity alone.</dd>
-      <dt>Look</dt><dd>Try a complete surface, then adjust any control. Restore previous settings returns to the settings before you started browsing. Looks and surface settings are shared across modes. Original restores the default surface.</dd>
-      <dt>Color motion</dt><dd>Original follows each palette's default. Static freezes hue, Spectral drift shifts colors with brightness and loudness, and Cycle rotates hue every 24 seconds. Neutral grays stay gray.</dd>
-      <dt>Surface detail</dt><dd>Broad slopes blends in wider normals. Curvature highlights crests and darkens troughs. Occlusion shades enclosed valleys. These scale with Relief. Bloom spreads bright colors across the finished view, including overlays. Zero turns each effect off.</dd>
-      <dt>Material, Light, Relief</dt><dd>These affect chemicals, crowd density or sand. Try Liquid chrome with Orbit or Obsidian with Music + orbit. Music steers the light and raises relief on kicks. Set Relief to zero to flatten the surface.</dd>
-      <dt>Colors</dt><dd>Colormap for the chemical. Shifting hues drifts with the music’s brightness and loudness; Viridis, Magma, Inferno, Plasma and Turbo are the standard scientific maps.</dd>
-      <dt>Zoom</dt><dd>How many tiles of the periodic domain fit on screen.</dd>
-      <dt>Flow tracers</dt><dd>Particles carried by the same flow as the chemicals (and by the wave push), drawn with fading trails, so you can see the streamlines and the mixing. Each one lives 2–6 s and then reappears somewhere random. <b>Tracers only</b> under Show hides the chemicals.</dd>
-    </dl>
-    <h3>Readout</h3>
-    <p>The live parameters and how far they sit from the model's threshold, the loudness and brightness that drive them, flow speed and vorticity r.m.s., pattern coverage and the fill limiter state.</p>
-    </div>
-    <div class="claonly">
-    <h3>Chladni plate</h3>
-    <p>A square plate is driven by the music at one point, like a plate on a speaker. Every frequency rings its own mode shape: the plate's modes cos(nπx)cos(mπy) ring at frequencies ∝ n² + m², so an octave up shrinks the figure by √2. Sand bounces where the plate moves and comes to rest on the lines that stay still.</p>
-    <div class="eq">u<sub>tt</sub> = −DΔ²u − γu<sub>t</sub> + f(t) δ(x − x<sub>0</sub>)<br>A²(x) = Σ<sub>s</sub> W<sub>s</sub>(t) ( Σ<sub>n²+m²=s</sub> φ<sub>nm</sub>(x<sub>0</sub>) φ<sub>nm</sub>(x) )²<br>dX = −χ∇A² dt + √(2κ(A² + ε)) dW</div>
-    <dl>
-      <dt>Shells at once</dt><dd>How many of the strongest resonances drive the plate. 1 gives one crisp figure; more mix figures together. A shell is a set of modes with the same n² + m², which ring at the same frequency. Each one is ranked by how far it sits above its own recent level, so the plate follows what changes in the music rather than the bass that is always there.</dd>
-      <dt>Pitch scale</dt><dd>Moves every resonance in frequency: above 1, a note rings a lower mode (a larger figure).</dd>
-      <dt>Resonance width</dt><dd>How far off its frequency a sound still rings a mode (the plate's damping), in Hz.</dd>
-      <dt>Bounce</dt><dd>How hard the sand jumps where the plate moves (κ). Louder music bounces it more.</dd>
-      <dt>Settle</dt><dd>How strongly the sand slides toward the still lines (χ/κ): higher gives sharper lines.</dd>
-      <dt>Kick knock</dt><dd>A kick knocks the plate: the sand jumps this many times harder for the kick's length, then settles again.</dd>
-      <dt>Kicks move the drive point</dt><dd>Each kick drives the plate from a new point, so the same note draws a new figure.</dd>
-      <dt>Stir the sand</dt><dd>Sets how strongly the flow carries grains off the nodal lines. Sand flow shares speed, gain, vortex scale and kick pulses with Stirred. Audio bands sets the vortex wavenumber for each band.</dd>
-      <dt>Scatter sand, Sand from image</dt><dd>Spread the sand evenly, or pour it in the shape of the loaded image (the first notes then shake it into a figure). R also scatters it.</dd>
-      <dt>Sand grains, Sand brightness, Trail, Show vibration</dt><dd>How many grains; how bright each grain is; how long moving grains leave a trace; a faint picture of the plate's motion under the sand.</dd>
-      <dt>Colors, Zoom</dt><dd>The colormap; at zoom 1 one plate fills the screen's height, and the neighbours are its mirror images.</dd>
-    </dl>
-    </div>
-    <div class="mfgonly">
-    <h3>Aggregation–diffusion</h3>
-    <p>A density that clusters at the scales of the loudest bands: each band adds an attractive well of its own size to the interaction kernel K.</p>
-    <div class="eq">m<sub>t</sub> = ∇·( m ∇ 𝓜∗(ν log m + λm + K(t)∗m) )<br>K̂(k, t) = −max<sub>b</sub> D<sub>b</sub>(t) · exp(−(|k| − k<sub>b</sub>)² / 2s<sub>b</sub>²)</div>
-    <h3>Aggregation</h3>
-    <dl>
-      <dt>Speed</dt><dd>Simulation time per second.</dd>
-      <dt>Cluster scale</dt><dd>Turn up for wider cluster spacing. In Audio bands, lower a band’s wavenumber for larger groups or raise it for finer groups.</dd>
-      <dt>Threshold</dt><dd>Band level at which that band starts forming clusters.</dd>
-      <dt>Pull</dt><dd>How strongly a loud band pulls the density together above the threshold.</dd>
-      <dt>Kick pulse</dt><dd>Kicks speed the dynamics up 1.5×.</dd>
-      <dt>Kick shockwaves</dt><dd>Each kick sends a ring out from a random point, as in the stirred mode. <b>Wave push</b> shoves the crowd along with the ring (screen/512 per second at a full-strength crest); the clusters regroup afterwards. Mass is conserved exactly. Ring damping follows the kick spacing and the pulse length settings of the stirred mode.</dd>
-      <dt>Only the strongest bands</dt><dd>Only the N loudest bands after gain form clusters; the others stay just below threshold. Lit meters are the bands forming clusters.</dd>
-      <dt>Peak cap</dt><dd>Extra crowding cost above the mean density, so clusters inside clusters can't pile up into spikes.</dd>
-      <dt>Show, Colors, Zoom</dt><dd>Density alone or with the potential; the colormap (motion follows the shared Color motion control); tiles on screen.</dd>
-    </dl>
-    </div>
-    <h3>Lens</h3>
-    <p>View-only effects on the finished picture, in every mode (under each mode's view section); the simulation underneath is unchanged. Each one has its own switch, with its slider on the same line, and all are off by default. Points that would fall off the screen show it mirrored, so the edges never go black. They are in the recorded video too.</p>
-    <dl>
-      <dt>Mirror</dt><dd>Left ↔ right copies the left half onto the right; top ↔ bottom the top half onto the bottom; four-way does both. Kaleidoscope folds the picture into <b>Slices</b> mirrored wedges around the centre.</dd>
-      <dt>Rotate, Spin</dt><dd>Turn the picture (under the mirrors, if on): by a fixed angle, and steadily in degrees per second.</dd>
-      <dt>Twist</dt><dd>Swirls the centre by up to this angle; the twist fades out toward the edges.</dd>
-      <dt>Pinch ↔ bulge</dt><dd>Right magnifies the centre like a fisheye; left pinches it, shrinking the centre and pulling more of the picture in.</dd>
-      <dt>Kick pinch ↔ bulge</dt><dd>Each kick bulges (right) or pinches (left) the picture for the length of the kick pulse.</dd>
-    </dl>
-    <h3>Presets</h3>
-    <p>16 slots that keep the current settings: flow, reaction, pulses, shockwaves, band gains and gates, fill limiter, onset seeds, jog swirl and the aggregation parameters; (F, k), the ω swing and music/manual only under the same kinetics. Mode, kinetics and the view (show, colors, zoom) are left alone. “Save current settings…”, then click a slot (Esc cancels); Shift+click a slot saves directly. Clicking a saved slot glides to it in 0.5 s. A MIDI controller's pads are the same slots (tap recalls, hold 1 s saves). They are kept in this browser and go with the MIDI Export / Import.</p>
-    <h3>Recording</h3>
-    <p>● Rec (or E) records the picture and the song’s audio as a video file, MP4 where the browser can write it, otherwise WebM. Only the simulation is recorded: the panels, the bar, the VJ overlay and messages are left out, so every control keeps working while you record. ▾ sets the frame (the window, 16:9, 9:16 or 1:1; the rest of the screen is dimmed) and whether recording starts the song from the beginning. Stop with the same button or E; a song that ends stops it too. The video has the window’s resolution and frame rate, so a larger window gives a sharper video, and frames the computer drops are missing from it too.</p>
+    <h2 id="infoTitle">Quick guide</h2>
+    <p>Drop in a song or press <strong>Demo</strong>. Switch modes at the top of the panel while the music plays.</p>
+    <section class="gsonly">
+      <h3>Stirred reaction-diffusion</h3>
+      <p>Try a different pattern under <strong>Kinetics</strong>. Choose <strong>Set manually</strong> to try presets or move the sliders yourself.</p>
+      <p class="kgs"><strong>Feed (F)</strong> adds fresh material. Higher <strong>loss (L)</strong> makes spots fade faster. <strong>Loss swing</strong> changes the loss rate depending on which way a swirl spins.</p>
+      <p class="kgs">With <strong>Set by music</strong>, brightness controls feed and volume helps set loss. <strong>Pattern persistence</strong> helps fading patterns survive quiet passages.</p>
+      <p>Raise <strong>Stir gain</strong> for stronger swirls. Turn on <strong>Kick shockwaves</strong> for ripples on the beat.</p>
+    </section>
+    <section class="mfgonly">
+      <h3>Aggregation-diffusion</h3>
+      <p>Adjust <strong>Cluster scale</strong> to change the size of the groups. Raise <strong>Pull</strong> to draw them together more strongly. Try <strong>Kick pulse</strong> for a burst of movement on each kick.</p>
+    </section>
+    <section class="claonly">
+      <h3>Chladni plate</h3>
+      <p>Raise <strong>Pitch scale</strong> for finer shapes. Raise <strong>Settle</strong> for clearer lines or <strong>Bounce</strong> for more motion. Try <strong>Scatter sand</strong> to watch a pattern form again.</p>
+    </section>
+    <p><strong>Audio bands</strong> lets you give the bass or treble more influence.<span class="gsonly"> Lower k makes larger swirls.</span><span class="mfgonly"> Lower k makes larger clusters.</span></p>
+    <p>Press <strong>R</strong> to start a fresh pattern, <strong>H</strong> to hide the controls or <strong>E</strong> to record with sound.</p>
+    <nav aria-label="Documentation">
+      <a href="https://github.com/gflanagin/Musical-PDEs/blob/main/docs/USER_GUIDE.md" target="_blank" rel="noopener">User guide</a>
+      <a href="https://github.com/gflanagin/Musical-PDEs/blob/main/docs/model.tex" target="_blank" rel="noopener">Math behind the patterns</a>
+      <a href="https://github.com/gflanagin/Musical-PDEs/blob/main/docs/ARCHITECTURE.md" target="_blank" rel="noopener">How the code works</a>
+    </nav>
   </div>
 </div>
 

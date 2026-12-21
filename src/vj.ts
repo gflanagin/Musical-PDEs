@@ -29,7 +29,7 @@ export const vj = (() => {
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const NAME = { stir: 'Stir gain', flow: 'Flow speed', rLo: 'Idle reaction', mtau: 'Speed', mon: 'Threshold', meps: 'Pull',
     zoom: 'Zoom', mzoom: 'Zoom', 'cmap-sel': 'Colors', 'mcmap-sel': 'Colors', 'view-sel': 'Show', mview: 'Show',
-    kap: 'k swing by ω', swirl: 'Jog swirl', drive: 'Drive', stirHi: 'Kick stir', flowHi: 'Kick flow', rHi: 'Kick reaction',
+    kap: 'Loss swing', swirl: 'Jog swirl', drive: 'Drive', stirHi: 'Kick stir', flowHi: 'Kick flow', rHi: 'Kick reaction',
     ckap: 'Bounce', cchi: 'Settle', cgam: 'Res. width', cknock: 'Kick knock', cstir: 'Stir sand', cfs: 'Pitch scale', cN: 'Shells', czoom: 'Zoom', 'ccmap-sel': 'Colors', csb: 'Sand bright.', imgK: 'Image', 
     beta: 'Reaction change', wfill: 'Erase ↔ fill', wpush: 'Wave push', ptau: 'Pulse length', alphaMax: 'α max', wspeed: 'Wave speed', btopk: 'Bands at once', mlam2: 'Cap strength', mtopk: 'Bands at once', mwpush: 'Wave push', mwspeed: 'Wave speed',
     lnMir: 'Mirror', lnN: 'Slices', lnRot: 'Rotate', lnSpin: 'Spin', lnTw: 'Twist', lnBul: 'Bulge', lnKick: 'Kick bulge',

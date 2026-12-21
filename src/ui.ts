@@ -42,7 +42,7 @@ export const ui: any = {
       const {id, label, max} = map;
       const panel = $(id + 'Map');
       panel.innerHTML = `<p class="sub2">${label} wavenumber per band</p>
-        <p class="sub">Lower k makes larger features. Meters show k after scaling (1–${max}).</p>` +
+        <p class="sub">Lower k makes larger shapes. Meters show the final k (1 to ${max}).</p>` +
         BAND_NAMES.map((name, i) => {
           const key = id + 'K' + i;
           return `<div class="row"><label for="${key}">${nb(name)}</label><input type="range" id="${key}" aria-label="${label} wavenumber for ${name}" min="1" max="${max}" step="1" value="${SHELLS[i]}"><output id="${key}v"></output></div>`;
@@ -184,7 +184,7 @@ export const ui: any = {
     setFK(prm.audioFK);
     // info dialog: the longer explanations of the controls
     const info = $('info'); let infoFrom = null;
-    const showInfo = (on) => { info.hidden = !on; if (on) { infoFrom = document.activeElement; $('infoClose').focus(); } else if (infoFrom) infoFrom.focus(); };
+    const showInfo = (on) => { info.hidden = !on; if (on) { info.querySelector('.card').scrollTop = 0; infoFrom = document.activeElement; $('infoClose').focus(); } else if (infoFrom) infoFrom.focus(); };
     $('infoBtn').addEventListener('click', () => showInfo(true)); $('infoClose').addEventListener('click', () => showInfo(false));
     info.addEventListener('click', (e: any) => { if (e.target === info) showInfo(false); });
     this.showInfo = showInfo;
@@ -415,20 +415,18 @@ export function setKin(id, first?) {
   if (!RD[id]) id = 'gs';
   if (renderReady() && P) { try { KP(id); } catch (e) { console.error('kinetics unavailable:', id, e); id = 'gs'; } }
   const M = RD[id]; prm.kin = id; $('kin-sel').value = id; document.body.dataset.kin = id;
-  $('fkh').textContent = `(${M.P[0]}, ${M.P[1]})`;
+  $('fkh').textContent = id === 'gs' ? 'Feed (F) and loss (L)' : `(${M.P[0]}, ${M.P[1]})`;
   $('fFl').textContent = M.lbl[0]; $('fkl').textContent = M.lbl[1];
   for (const [el, r, v] of [[$('fF'), M.range[0], prm.man[id][0]], [$('fk'), M.range[1], prm.man[id][1]]]) {
     el.min = r[0]; el.max = r[1]; el.step = r[2]; el.value = v; fillRange(el); $(el.id + 'v').textContent = (+v).toFixed(M.fmt); }
   const kp = $('kap'); kp.min = M.swing[0]; kp.max = M.swing[1]; kp.step = M.swing[2]; kp.value = prm.kapM[id]; fillRange(kp);
-  $('kapv').textContent = prm.kapM[id].toFixed(M.fmt + 1); $('kapl').textContent = M.P[1] + ' swing by ω';
+  $('kapv').textContent = prm.kapM[id].toFixed(M.fmt + 1); $('kapl').textContent = id === 'gs' ? 'Loss swing' : M.P[1] + ' swing by ω';
   $('presets').innerHTML = M.presets.map(([n]) => `<button class="preset" data-r="${n}">${n}</button>`).join('');
   $('rFl').textContent = M.P[0]; $('rkl').textContent = M.P[1]; $('rdl').innerHTML = M.dist.lbl;
   const omega = '<br>ω<sub>t</sub> + u·∇ω = νΔω − μω + Σ<sub>b</sub> A<sub>b</sub>(t) f<sub>b</sub>';
-  $('eqRD').innerHTML = M.eq + omega; $('infoEqRD').innerHTML = M.eq + omega;
-  $('infoMusic').innerHTML = M.music; $('infoSwingT').textContent = M.P[1] + ' swing by ω';
-  $('infoSwing').textContent = `${M.P[1]} varies with the local vorticity, ${M.P[1]} + κ·tanh(ω / 1.5 ω_rms), so eddies of opposite spin sit in different regimes.`;
+  $('eqRD').innerHTML = M.eq + omega;
   mapC.setAttribute('aria-label', `${M.name} parameter map (${M.map.xl} across, ${M.map.yl} up) with its thresholds and the current point`);
-  if (prm.mode !== 'mfg') $('sub').textContent = M.sub;
+  if (prm.mode === 'gs') $('sub').textContent = M.sub;
   sim.trail = []; [sim.F, sim.k] = chooseFK(false);
   if (!first) { reseed(); ui.sync(); }
 }
