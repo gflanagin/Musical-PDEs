@@ -2,7 +2,7 @@
 
 Play a song and watch it stir spots into ribbons, pull clusters together or shake sand into patterns. Drop in a logo to grow a pattern inside it. Use Studio to time changes to a song, then save a video with sound.
 
-## Run it
+## Running the application
 
 Open `index.html` in a recent desktop browser or launch the Windows app. Press **Demo** or drop an audio file onto the page. **Info** shows tips for the current mode.
 
