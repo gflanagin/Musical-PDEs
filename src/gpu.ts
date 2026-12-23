@@ -305,7 +305,7 @@ export function partAlloc(side, kind) {
   else parts.s = [0, 1].map(() => { const t = tex(side, side, gl.RGBA32F, gl.FLOAT, gl.NEAREST, d); const f = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0); return { t, f }; });
   parts.n = side; parts.cur = 0; parts.kind = kind; parts.per = kind === 'sand' ? 2 : 1; parts.fresh = true;
-  if (kind === 'sand') pourSand(false);
+  if (kind === 'sand') pourSand($('sandImage').checked);
 }
 export function pourSand(fromImage) {
   // with no music, a logo of sand rests for 3 s before the idle plate shakes it (it ramps in over the 4th);

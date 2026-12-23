@@ -44,10 +44,18 @@ export const rec = (() => {
   // main window is the projected picture
   function placeMask() {
     const show = (!!mr || !menu.hidden) && !document.body.classList.contains('vj');
-    const [x, y, w, h] = crop(curAspect()), r = (wgActive() ? wgx.canvas : canvas).getBoundingClientRect(), s = r.width / (canvas.width || 1);
+    const [x, y, w, h] = crop(curAspect());
+    const preview = wgActive() ? wgx.canvas : canvas;
+    const r = preview.getBoundingClientRect();
+    // The preview can fit inside the editor or crop evenly on both sides.
+    const fit = getComputedStyle(preview).objectFit;
+    const sx = r.width / (canvas.width || 1), sy = r.height / (canvas.height || 1);
+    const s = fit === 'cover' ? Math.max(sx,sy) : fit === 'contain' ? Math.min(sx,sy) : sx;
+    const left = r.left + (r.width - canvas.width * s) / 2;
+    const top = r.top + (r.height - canvas.height * s) / 2;
     const full = w >= canvas.width - 2 && h >= canvas.height - 2;
     mask.hidden = !show || full;
-    if (!mask.hidden) Object.assign(mask.style, { left: r.left + x * s + 'px', top: r.top + y * s + 'px', width: w * s + 'px', height: h * s + 'px' });
+    if (!mask.hidden) Object.assign(mask.style, { left: left + x * s + 'px', top: top + y * s + 'px', width: w * s + 'px', height: h * s + 'px' });
   }
   function describe() {
     const t = mimeType(), [, , w, h] = crop(curAspect());
@@ -150,7 +158,8 @@ export const rec = (() => {
     else if (e.key === 'Escape' && !menu.hidden) openMenu(false);
   });
   addEventListener('resize', () => { describe(); placeMask(); });
-  new ResizeObserver(placeMask).observe(canvas);   // Studio shows the picture smaller
+  new ResizeObserver(placeMask).observe(canvas);
+  new MutationObserver(() => { if (mr || !menu.hidden) placeMask(); }).observe(document.body,{attributes:true,attributeFilter:['class']});
   setFrame(st.frame);
   if (!mimeType()) { btn.disabled = true; btn.title = 'This browser cannot record video'; }
   show();

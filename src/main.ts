@@ -4,3 +4,4 @@
 // even where an earlier module calls into a later one (those calls happen only after loading).
 import './leaf.ts';
 import './render.ts';
+import './contour.ts';

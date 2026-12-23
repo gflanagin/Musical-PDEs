@@ -17,11 +17,14 @@ import { isDesktop, fullscreen as desktopFullscreen } from './desktop.ts';
 export const ui: any = {
   meters: [],
   init() {
-    const m = $('meters');
-    const nb = (n) => n.replace('-', '‑');   // non-breaking hyphen: labels stay on one line
-    m.innerHTML = BAND_NAMES.map((n, i) => `<div class="m"><div class="tr"><i id="mb${i}"></i></div><span>${nb(n)}<br><small>k=${SHELLS[i]}</small></span></div>`).join('');
+    $('gains').innerHTML = BAND_NAMES.map((n, i) => `
+      <div class="row m">
+        <label for="g${i}">${n} <small>k=${SHELLS[i]}</small></label>
+        <input type="range" id="g${i}" min="0" max="3" step="0.05" value="${P0.gain[i]}">
+        <output id="g${i}v"></output>
+        <div class="tr" aria-hidden="true"><i id="mb${i}"></i></div>
+      </div>`).join('');
     this.meters = BAND_NAMES.map((_, i) => $('mb' + i));
-    $('gains').innerHTML = BAND_NAMES.map((n, i) => `<div class="row"><label for="g${i}">${nb(n)} <small>k=${SHELLS[i]}</small></label><input type="range" id="g${i}" min="0" max="3" step="0.05" value="${P0.gain[i]}"><output id="g${i}v"></output></div>`).join('');
     // collapsible sections; which ones are open is remembered across visits
     let secOpen = {}; try { secOpen = JSON.parse(localStorage.getItem('stp.panel.v2')) || {}; } catch (e) {}
     document.querySelectorAll<HTMLElement>('.sec').forEach((s) => {
@@ -41,12 +44,30 @@ export const ui: any = {
     for (const map of spatialMaps) {
       const {id, label, max} = map;
       const panel = $(id + 'Map');
-      panel.innerHTML = `<p class="sub2">${label} wavenumber per band</p>
-        <p class="sub">Lower k makes larger shapes. Meters show the final k (1 to ${max}).</p>` +
+      const hint = `Lower k makes larger shapes. Meters show the final k (1 to ${max}).`;
+      const vortex = id === 'eddy';
+      const info = vortex ? '<span class="waveHelp" tabindex="0" role="img" aria-label="About vortex wavenumbers" aria-describedby="eddyHint">i</span>' : '';
+      panel.innerHTML = `<p class="sub2">${label} wavenumber per band${info}</p>` +
+        (vortex ? `<div id="eddyHint" class="st-info" role="tooltip" popover="manual">${hint}</div>` : `<p class="sub">${hint}</p>`) +
         BAND_NAMES.map((name, i) => {
           const key = id + 'K' + i;
-          return `<div class="row"><label for="${key}">${nb(name)}</label><input type="range" id="${key}" aria-label="${label} wavenumber for ${name}" min="1" max="${max}" step="1" value="${SHELLS[i]}"><output id="${key}v"></output></div>`;
+          return `<div class="row"><label for="${key}">${name}</label><input type="range" id="${key}" aria-label="${label} wavenumber for ${name}" min="1" max="${max}" step="1" value="${SHELLS[i]}"><output id="${key}v"></output></div>`;
         }).join('') + `<div class="chips"><button>Reset ${label.toLowerCase()} scale and bands</button></div>`;
+      if (vortex) {
+        const icon = panel.querySelector('.waveHelp'), tip = $('eddyHint');
+        const show = () => {
+          const r = icon.getBoundingClientRect();
+          if (!tip.matches(':popover-open')) tip.showPopover();
+          tip.style.left = Math.max(6, Math.min(r.right - tip.offsetWidth, innerWidth - tip.offsetWidth - 6)) + 'px';
+          tip.style.top = (r.top > tip.offsetHeight + 12 ? r.top - tip.offsetHeight - 6 : r.bottom + 6) + 'px';
+        };
+        const hide = () => { if (tip.matches(':popover-open')) tip.hidePopover(); };
+        icon.onmouseenter = show;
+        icon.onmouseleave = icon.onblur = hide;
+        icon.onfocus = () => { if (icon.matches(':focus-visible')) show(); };
+        icon.onkeydown = e => { if (e.key === 'Escape') hide(); };
+        $('panel').addEventListener('scroll', hide, true);
+      }
       const keys = [id + 'Scale', ...SHELLS.map((_, i) => id + 'K' + i)];
       keys.forEach((key, i) => {
         bind(key, key, i ? v => 'k=' + v : v => v.toFixed(2) + '×');
@@ -100,7 +121,7 @@ export const ui: any = {
     $('img').addEventListener('change', (e: any) => { prm.img = e.target.checked; if (prm.img && !imgS.has) { if (e.isTrusted) $('imgFile').click(); else imgSync(); } });
     $('imgFile').addEventListener('cancel', imgSync);
     $('imgInv').addEventListener('change', (e: any) => { prm.imgInv = e.target.checked; imgSave(); });
-    for (const id of ['pickImg', 'imgLoad']) $(id).addEventListener('click', () => $('imgFile').click());
+    for (const id of ['sandLoad', 'imgLoad']) $(id).addEventListener('click', () => $('imgFile').click());
     $('imgFile').addEventListener('change', (e: any) => { const f = e.target.files[0]; e.target.value = ''; if (f) loadImage(f); else imgSync(); });
     $('imgSeed').addEventListener('click', () => (prm.mode === 'cla' ? renderReady() && imgS.has && pourSand(true) : imgSeed()));
     $('imgClear').addEventListener('click', imgClear);
@@ -110,8 +131,26 @@ export const ui: any = {
     bind('cstir', 'cstir', (v) => (v ? v.toFixed(2) : 'off')); bind('csb', 'csb', (v) => v.toFixed(2)); bind('ctrail', 'ctrail', (v) => (v ? v.toFixed(2) + 's' : 'off'));
     bind('czoom', 'czoom', zfmt, (s) => 2 ** parseFloat(s));
     $('cgr').addEventListener('change', (e: any) => (prm.cgr = +e.target.value)); prm.cgr = +$('cgr').value;
-    $('cScatter').addEventListener('click', () => renderReady() && parts.kind === 'sand' && pourSand(false));
-    $('cSandImg').addEventListener('click', () => { if (!imgS.has) { $('imgFile').click(); return; } if (renderReady() && parts.kind === 'sand') pourSand(true); });
+    const stirSwitch = document.querySelector<HTMLInputElement>('[data-sand-switch]');
+    const coupling = $('cstir');
+    let lastCoupling = '1';
+    coupling.addEventListener('input', () => {
+      stirSwitch.checked = +coupling.value > 0;
+      if (stirSwitch.checked) lastCoupling = coupling.value;
+    });
+    stirSwitch.onchange = () => {
+      coupling.value = stirSwitch.checked ? lastCoupling : '0';
+      coupling.dispatchEvent(new Event('input', {bubbles:true}));
+    };
+    $('sandClear').onclick = imgClear;
+    $('sandImage').onchange = (event) => {
+      if ($('sandImage').checked && !imgS.has) { imgSync(); if (event.isTrusted) $('imgFile').click(); return; }
+      if (renderReady() && parts.kind === 'sand') pourSand($('sandImage').checked);
+    };
+    $('cSandImg').onclick = () => {
+      $('sandImage').checked = true;
+      if (renderReady() && parts.kind === 'sand') pourSand(true);
+    };
     // colormap: one setting shared by all modes, shown in each mode's view section
     const cmSel = document.querySelectorAll<HTMLSelectElement>('.cmap-sel');
     const setCmap = (i) => { prm.cmap = i; sim.cm = cmapData(i); cmSel.forEach((s) => (s.value = String(i))); };
@@ -212,12 +251,6 @@ export const ui: any = {
     $('demo').addEventListener('click', loadDemo);
     $('pick').addEventListener('click', () => $('file').click());
     $('play').addEventListener('click', togglePlay);
-    try { waveform.enabled = localStorage.getItem('stp.wave') !== 'off'; } catch {}
-    $('waveToggle').onclick = () => {
-      waveform.enabled = !waveform.enabled;
-      waveform.sync();
-      try { localStorage.setItem('stp.wave', waveform.enabled ? 'on' : 'off'); } catch {}
-    };
     waveform.sync();
     $('reseed').addEventListener('click', reseedAll);
     $('hide').addEventListener('click', () => toggleUI());
@@ -251,7 +284,8 @@ export const ui: any = {
     this.sync();
   },
   sync() {
-    $('play').textContent = audio.playing ? 'Pause' : 'Play';
+    $('play').setAttribute('aria-label', audio.playing ? 'Pause' : 'Play');
+    $('play').title = audio.playing ? 'Pause (Space)' : 'Play (Space)';
     $('play').disabled = !audio.buffer;
     waveform.sync();
     $('track').textContent = audio.buffer ? audio.name : 'No song loaded';
@@ -261,16 +295,17 @@ export const ui: any = {
   frame: 0,
   update(fps) {
     if (++this.frame % 3) return;
+    this.syncFaders?.();
     if (audio.buffer) {
       const t = audio.time;
       $('seek').value = t / audio.duration;
       fillRange($('seek'));
       $('time').textContent = fmtT(t) + ' / ' + fmtT(audio.duration);
-      if (waveform.enabled) waveform.progress(t / audio.duration);
+      waveform.progress(t / audio.duration);
     }
     if (prm.mode !== 'mfg') for (let b = 0; b < 6; b++) { const mm = this.meters[b].closest('.m'), on = sim.bGate[b] > 0.5;
       mm.classList.toggle('act', prm.btop && on); mm.classList.toggle('off', prm.btop && !on); }
-    for (let b = 0; b < 6; b++) this.meters[b].style.height = (100 * feat.env[b]).toFixed(0) + '%';
+    for (let b = 0; b < 6; b++) this.meters[b].style.width = (100 * feat.env[b]).toFixed(0) + '%';
     if (prm.mode === 'cla') {
       const nw = plate.norm().sort((a, b) => b[1] - a[1]), top = nw.length ? plate.shells[nw[0][0]] : null;
       $('cS').textContent = nw.map(([i]) => plate.shells[i].s).slice(0, 3).join(' · ') || '–';
@@ -278,8 +313,6 @@ export const ui: any = {
       $('cM').textContent = top ? top.modes.map(([n, m]) => n + ',' + m).slice(0, 4).join(' ') : '–';
       $('cX').textContent = plate.x0.map((v) => v.toFixed(2)).join(', ');
       $('cSub').textContent = sim.claSub || '–'; $('cL').textContent = (sim.claLvl || 0).toFixed(2);
-      $('cFlowNow').textContent = sim.sandStir ? sim.flowNow.toFixed(2) : 'off';
-      $('cStirNow').textContent = sim.sandStir ? sim.stirNow.toFixed(2) : 'off';
       $('fps').textContent = fps.toFixed(0) + ' fps'; $('dot').style.opacity = feat.flash > 0.05 ? 1 : 0.25;
       return;
     }
@@ -338,12 +371,11 @@ export function readMapColors() {
 // slider fill: --p = how far the thumb is along the track, for styles that colour the filled part
 // Fixed-resolution overview scales with the bar. Only the clip and cursor move during playback.
 export const waveform = {
-  enabled: true, buffer: null,
+  buffer: null,
   sync() {
-    $('waveToggle').setAttribute('aria-pressed', String(this.enabled));
-    $('timeline').classList.toggle('waves', this.enabled && !!audio.buffer);
+    $('timeline').classList.toggle('waves', !!audio.buffer);
     if (this.buffer !== audio.buffer) this.buffer = null;
-    if (!this.enabled || !audio.buffer) return;
+    if (!audio.buffer) return;
     if (!this.buffer) {
       $('envelope').setAttribute('d', this.path(audio.buffer));
       this.buffer = audio.buffer;
@@ -427,7 +459,8 @@ export function setKin(id, first?) {
   $('presets').innerHTML = M.presets.map(([n]) => `<button class="preset" data-r="${n}">${n}</button>`).join('');
   $('rFl').textContent = M.P[0]; $('rkl').textContent = M.P[1]; $('rdl').innerHTML = M.dist.lbl;
   const omega = '<br>ω<sub>t</sub> + u·∇ω = νΔω − μω + Σ<sub>b</sub> A<sub>b</sub>(t) f<sub>b</sub>';
-  $('eqRD').innerHTML = M.eq + omega;
+  $('infoReaction').textContent = '(' + M.name + ')';
+  $('eqRD').innerHTML = M.eq + (id === 'gs' ? omega : omega.replace('u·', 'v·'));
   mapC.setAttribute('aria-label', `${M.name} parameter map (${M.map.xl} across, ${M.map.yl} up) with its thresholds and the current point`);
   if (prm.mode === 'gs') $('sub').textContent = M.sub;
   sim.trail = []; [sim.F, sim.k] = chooseFK(false);
@@ -441,7 +474,7 @@ export async function loadImage(file) {
     const bmp = await createImageBitmap(file);
     setImage(imgMask(bmp), file.name, true);
     $('status').textContent = '';
-    if (prm.mode === 'cla') { if (renderReady() && parts.kind === 'sand') pourSand(true); return; }
+    if (prm.mode === 'cla') { $('sandImage').checked = true; if (renderReady() && parts.kind === 'sand') pourSand(true); return; }
     if (!prm.img) { $('img').checked = true; prm.img = true; }
     imgSeed();
   } catch (e) { console.error(e); $('status').textContent = 'Could not read that image. Try a PNG, JPEG, GIF, WebP or SVG.'; imgSync(); }
@@ -476,7 +509,9 @@ export function imgSync() {
   $('imgName').textContent = imgS.has ? imgS.name : 'No image loaded.';
   if (!imgS.has) { $('img').checked = false; prm.img = false; }
   $('imgSeed').disabled = $('imgClear').disabled = !imgS.has;
-  $('cSandImg').textContent = imgS.has ? 'Sand from image' : 'Sand from image…';
+  $('sandName').textContent = $('imgName').textContent;
+  $('cSandImg').disabled = $('sandClear').disabled = !imgS.has;
+  if (!imgS.has) $('sandImage').checked = false;
 }
 
 export async function loadFile(file) {
@@ -541,4 +576,3 @@ export function resize() {
   const g = $('viewgpu'); if (g) { g.width = canvas.width; g.height = canvas.height; }
 }
 addEventListener('resize', resize); resize();
-

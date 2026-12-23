@@ -62,10 +62,12 @@ void main(){
   const st = { mir: 4, n: 6, rot: 0, spin: 20, tw: 90, bul: 0.5, kick: 0.5, phase: 0 };
   let pr = null, P_ = null, t = null, f = null, w = 0, h = 0, home = '';
   const sec = $('lensSec'), HOME = { gs: 'view', mfg: 'dist', cla: 'cview' };
-  // one set of controls, moved into the View section of the mode that is on
-  function place() {
-    if (home === prm.mode) return;
-    const s = document.querySelector(`section[data-sec="${HOME[prm.mode] || 'view'}"] > .sec-body`);
+  // Studio has a dedicated View pane. In Play and compact layouts it lives in the active mode.
+  let studioPane = false;
+  function place(docked = studioPane) {
+    if (home === prm.mode && docked === studioPane) return;
+    studioPane = docked;
+    const s = docked ? $('stView') : document.querySelector(`section[data-sec="${HOME[prm.mode] || 'view'}"] > .sec-body`);
     if (s) { s.insertBefore(sec, s.querySelector(':scope > [data-sec="trk"]')); home = prm.mode; }   // above Flow tracers
     sec.querySelectorAll('[data-mode]').forEach((r) => (r.hidden = r.dataset.mode !== prm.mode));   // each mode's own Zoom
     showGeometry();
@@ -179,13 +181,12 @@ void main(){
     return {Shape,Bend,Knot,Radius,along:plan.along};
   };
   $('metricFlow').onchange=syncDomain;
-  const music = geometryControls(geo,()=>{phase=0; syncDomain();});
+  const music = geometryControls();
   domainMode.onchange=()=>{showGeometry(); syncDomain();};
   ratio.onchange=()=>{ratio.value=String(clamp(+ratio.value || 1,.125,64)); syncDomain();};
   function showGeometry() {
     gpuAvailable = wgActive();
     $('geoShape').disabled = !gpuAvailable;
-    $('geoPreset').disabled = !gpuAvailable;
     $('geoNote').hidden = gpuAvailable;
     const enabled = gpuAvailable && geo.Shape !== 0;
     const knot = geo.Shape === 6, loop = geo.Shape === 2 || knot, tube = loop || geo.Shape === 1;
@@ -243,5 +244,5 @@ void main(){
   place();
   // src/render.ts: start the spin and the camera's travel from 0, as a fresh page does
   function rewind() { st.phase = 0; phase = 0; }
-  return { st, on, apply, applyGL, rewind };
+  return { st, on, apply, applyGL, rewind, place };
 })();

@@ -5,6 +5,7 @@ testaudio/
 
 # local notes, tests and test output (not published)
 private/
+docs/ui-drafts/
 shots/
 __pycache__/
 

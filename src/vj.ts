@@ -87,7 +87,7 @@ export const vj = (() => {
     const md = MAIN[prm.mode] ? prm.mode : 'gs', gs = md === 'gs', perf = midi.perf;
     top.textContent = (gs ? 'Stirred RD · ' + RD[prm.kin].name : TITLE[md]) + ' · ' + $('fps').textContent;
     let h = `<div class="ln"><span class="dot" style="opacity:${feat.flash > 0.05 ? 1 : 0.2}"></span>` +
-      (audio.buffer ? `<span class="b pl" data-a="play" title="Play / pause (Space)">${audio.playing ? '❚❚' : '▶'}</span><span class="tr">${esc(audio.name)}</span><span class="dim">${esc($('time').textContent)}</span>`
+      (audio.buffer ? `<span class="b pl" data-a="play" title="Play / pause (Space)">${audio.playing ? '<svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-label="Pause"><path d="M2 1h4v12H2zm6 0h4v12H8z"/></svg>' : '▶'}</span><span class="tr">${esc(audio.name)}</span><span class="dim">${esc($('time').textContent)}</span>`
         : '<span class="dim">No song loaded</span>') + '</div>';
     const live = perf && (midi.connected || perf.vis('A') || perf.vis('B'));   // decks can be set from the panel too
     const views = live ? ['A', 'B'].map((d) => perf.view(d)) : [];

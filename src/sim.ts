@@ -168,7 +168,7 @@ export function jogSwirl(dt) {
     fluid.addVortex(x0, y0, (target - here) * (1 - Math.exp(-dt / SWIRL.tau)), SWIRL.sigma);
   }
 }
-export function reseedAll() { reseed(); fluid.reset(); if (mfg && renderReady()) mfg.reseed(1e-3, () => randomFor('mfg')); if (renderReady() && parts.kind === 'sand') pourSand(false); }
+export function reseedAll() { reseed(); fluid.reset(); if (mfg && renderReady()) mfg.reseed(1e-3, () => randomFor('mfg')); if (renderReady() && parts.kind === 'sand') pourSand($('sandImage').checked); }
 export const MODE_SUB = {
   mfg: 'The loudest sounds set the size of the clusters.',
   cla: 'Music shakes the plate. Sand collects where the plate barely moves.',
@@ -185,13 +185,11 @@ export function surfaceParams(hue) {
 
 export function refreshBandLabels() {
   const m = prm.mode, shells = m === 'mfg' ? MFG.shells : fluid.shells;
-  for (const group of [$('meters'), $('gains')]) {
-    group.querySelectorAll('small').forEach((el, i) => {
-      const range = BAND_EDGES[i] + '\u2013' + BAND_EDGES[i + 1] + ' Hz';
-      el.textContent = m === 'cla' && group === $('gains') ? range : 'k=' + shells[i];
-      el.parentElement.title = range;
-    });
-  }
+  $('gains').querySelectorAll('small').forEach((el, i) => {
+    const range = BAND_EDGES[i] + '\u2013' + BAND_EDGES[i + 1] + ' Hz';
+    el.textContent = m === 'cla' ? range : 'k=' + shells[i];
+    el.parentElement.title = range + ' · k=' + shells[i];
+  });
 }
 
 // A scale of 2 doubles the target wavelength. Integer shells keep the forcing on the FFT grid.
@@ -231,15 +229,15 @@ export function setMode(m) {
   // Move the original controls so Studio, MIDI and both modes see the same values.
   const flowRows = ['eddyScale','stir','flow'].map(id => $(id).closest('.row'));
   const pulse = $('flowPulse').closest('.sec');
+  const gridRow = $('flowGrid').closest('.row');
   if (m === 'cla') {
-    $('cFlowControls').append(...flowRows, pulse);
+    $('cFlowControls').append(gridRow, ...flowRows, pulse);
   } else {
-    const reaction = $('rLo').closest('.row');
-    reaction.before(...flowRows);
-    reaction.after(pulse);
+    $('chemGrid').closest('.row').after(gridRow);
+    $('flowTitle').after(...flowRows, pulse);
   }
   $(m === 'cla' ? 'cMeters' : 'gsMeters').after($('eddyMap'));
-  (m === 'cla' ? $('cN').closest('.row') : $('waves').closest('.sec')).after($('flowGate'));
+  (m === 'cla' ? $('cknock').closest('.row') : $('flow').closest('.row')).after($('flowGate'));
   $('gainLabel').textContent = m === 'cla' ? 'Strength per band (resonance and flow) · shared across modes'
     : m === 'mfg' ? 'Strength per band (clustering) · shared across modes' : 'Strength per band (stirring) · shared across modes';
   refreshBandLabels();
@@ -311,7 +309,7 @@ export function claStep(dt, live, kick) {
     return gains[b] * (sim.bGate[b] < .001 ? 0 : sim.bGate[b]);
   };
   plate.update(spec, feat.hz || 21.5, dt, prm.cN, response('cgam',prm.cgam), response('cfs',prm.cfs), resonanceGain);
-  const sandStir = sim.sandStir = response('cstir',prm.cstir);
+  const sandStir = response('cstir',prm.cstir);
   if (!sandStir) sim.kickEnv = 0; // Don't replay an old kick when stirring resumes.
   const T = sandStir > 0 ? flowStep(dt, live, kick, raw) : 0;
   if (!renderReady()) return;
@@ -469,4 +467,3 @@ export function step(dt) {
     ...surfaceParams(hue), uFlash: prm.view < 2 ? surfaceFlash() : feat.flash, uView: prm.view,
     uWaveVis: (prm.waves || studioWaves()) && prm.showWaves ? 1 : 0, uE0: WAVE.e0, uCm: sim.cm.a, uCmN: sim.cm.n }, chem, true);
 }
-

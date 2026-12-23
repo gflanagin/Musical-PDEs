@@ -2,33 +2,46 @@
 
 Press **Demo** or drop a song onto the page. Switch modes at the top of the panel while the music plays. **Info** gives tips for the current mode.
 
+## Play on desktop
+
+Drag the divider to resize the sidebar. Double-click it to reset. **H** hides or restores the entire interface.
+
+- Choose **Main**, **Motion**, or **Bands** below the settings. Click a fader label to change its assignment. Moving a motion fader turns on the corresponding lens effect.
+- Open **Model** for simulation settings and grid sizes. On the Chladni plate, expand **Stir the sand** to adjust the flow grid.
+- Open **Bands** to see the input level under each strength slider.
+- Use **Look** for colors and lighting, **View** for geometry and lens effects, and **Tools** for presets, MIDI, and readouts. **Info** includes the equations for the current mode.
+- The preview fills the available space and crops the edges as needed. Press **H** to see the full frame.
+- The sidebar width and fader assignments are saved on this device. Smaller windows use the compact panel.
+
 ## Pick a pattern
 
 | Mode | What to try |
 | --- | --- |
-| Stirred reaction-diffusion | Turn up **Stir gain** to stretch spots into ribbons. Try **Barkley** under **Kinetics** for curling waves. |
+| Reaction-Diffusion | Turn up **Stir gain** to stretch spots into ribbons. Use the arrow under the mode name to try **Barkley** for curling waves. |
 | Aggregation-diffusion | Adjust **Cluster scale** to resize the groups. Turn on **Kick pulse** to make them jump on the beat. |
 | Chladni plate | Watch sand gather along quiet parts of a vibrating plate. Raise **Pitch scale** for finer lines or **Bounce** for more motion. |
 
 ### Keep spots from fading
 
-In **Gray-Scott**, leave **Set by music** on. Brighter sounds change the feed rate **F**. Volume helps set the loss rate **L**. The dot on the map follows both values. Turn off **Show map** to hide it.
+In **Gray-Scott**, leave **Music** on. Brighter sounds change the feed rate **F**. Volume helps set the loss rate **L**. The dot on the map follows both values. Turn off **Show map** to hide it.
 
 **Pattern persistence** starts on and slows fading when few spots remain. If the screen goes blank, press **R**. If the pattern fills the screen, try **Fill limiter**.
 
-For a steadier look, choose **Set manually** and pick a preset. Raise **L** a little to make spots fade faster. Lower it to help them last. **Loss swing** makes the rate depend on which way a swirl spins.
+For a steadier look, choose **Manual** and pick a preset. Raise **L** a little to make spots fade faster. Lower it to help them last. **Loss swing** makes the rate depend on which way a swirl spins.
 
 ## Match the music
 
-- Open **Audio bands** and raise a band's strength to give that part of the song more influence. In Stirred it drives the flow harder, in Aggregation the clusters, and on the plate the resonances in that range. Try turning down the treble to bring out the bass.
-- In Stirred and Aggregation, **k** sets the size of swirls or clusters. Lower values make larger shapes.
-- In Stirred, **Flow speed** changes how fast patterns travel. **Idle reaction** changes how fast they grow or fade. Enable **Kick shockwaves** and **Show wavefronts** to see each pulse.
+- Open **Audio bands** and raise a band's strength to give that part of the song more influence. In Reaction-Diffusion it drives the flow harder, in Aggregation the clusters, and on the plate the resonances in that range. Try turning down the treble to bring out the bass.
+- In Reaction-Diffusion and Aggregation, **k** sets the size of swirls or clusters. Lower values make larger shapes.
+- In Reaction-Diffusion, **Flow speed** changes how fast patterns travel. **Idle reaction** changes how fast they grow or fade. Enable **Kick shockwaves** and **Show wavefronts** to see each pulse.
 
 ## Change the look
 
+On the plate, open **Stir the sand** to adjust the flow. **Sand coupling** sets how closely grains follow it. Find **Sand brightness** and **Trail** in **Look**.
+
 Choose a **Look**, then adjust **Colors**. Raise **Relief** for deeper ridges or **Bloom** for a glow.
 
-In Stirred, drop in a logo to grow patterns inside it. Try **Invert** if the background fills instead. On the plate, use **Sand from image** to start the grains in a shape.
+In Reaction-Diffusion, drop in a logo to grow patterns inside it. Try **Invert** if the background fills instead. On the plate, use **Sand from image** to start the grains in a shape.
 
 For a 3D view, open **View** and pick a **Surface** under **Geometry**. Try **Torus** with a little **Displacement**. Raise **Smoothing** if the edges look rough. 3D surfaces need WebGPU.
 
@@ -40,7 +53,7 @@ For a 3D view, open **View** and pick a **Surface** under **Geometry**. Try **To
 
 ## Plan changes in Studio
 
-Press **S** with a song loaded. Drag on the waveform to seek. Scroll to move through the lanes. To zoom the timeline, pinch or hold **Ctrl** (**Cmd** on a Mac) and scroll. Hold **Shift** and scroll to move along it. The picture shrinks to fit above Studio. In a wide window the model and its settings are on its left and the view settings on its right. Press **H** to see the picture full size.
+Press **S** with a song loaded. Drag on the waveform to seek. Scroll to move through the lanes. To zoom the timeline, pinch or hold **Ctrl** (**Cmd** on a Mac) and scroll. Hold **Shift** and scroll to move along it. On desktop, Studio puts controls on either side of the full preview. Drag the top edge of the timeline up to see more lanes and spread the settings across more columns. Drag it down to enlarge the preview. Settings share tabs when space is tight. Double-click the edge to reset. Press **H** to hide the interface.
 
 Drag the top edge of Studio, or the bottom edge of a row, to change its height. Double-click the edge to reset it. Drag the four dots on a lane to reorder the lanes. A setting that several modes share, such as **Zoom** or **bass wavenumber**, is one parameter and changes all of them.
 
@@ -79,7 +92,7 @@ For a smoother export, choose **Render HD** in the recording options. Pick a tim
 | Space | Play or pause |
 | H | Hide or show controls |
 | F | Toggle full screen |
-| R | Restart the pattern or scatter sand |
+| R | Restart the pattern or reseed the sand |
 | V | Toggle VJ mode |
 | S | Toggle Studio |
 | Ctrl+Z, Ctrl+Y | Undo, redo in Studio |
@@ -88,6 +101,6 @@ For a smoother export, choose **Render HD** in the recording options. Pick a tim
 | E | Start or stop recording |
 | Esc | Close Info |
 
-If playback stutters, lower **Flow grid** or **Cell budget** in Stirred. On the plate, try fewer **Sand grains**.
+If playback stutters, lower **Flow grid** or **Cell budget** in Reaction-Diffusion. On the plate, try fewer **Sand grains**.
 
 For more detail, see the [math notes](model.tex) or the [code overview](ARCHITECTURE.md). The notes use the traditional letter k for the Gray-Scott loss rate shown as L in the app.

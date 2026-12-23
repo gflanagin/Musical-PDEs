@@ -24,6 +24,7 @@ import { FFT } from './fluid.ts';
 import { KickDetector, KICK, kickBiquad } from './kick.ts';
 import { audio, offline } from './audio.ts';
 import { hooks, prm, renderState } from './state.ts';
+import { studioLayout } from './studioLayout.ts';
 import { fillRange, fmtT, ui, waveform } from './ui.ts';
 import { rec } from './rec.ts';
 import { midi } from './midiui.ts';
@@ -197,9 +198,9 @@ function normG(G) { const B = 4 * 60 / G.bpm; return { bpm: G.bpm, t0: ((G.t0 % 
 // own), the look and shape recipes (they only set other controls, which are stored themselves), the (F, k) and
 // swing sliders (stored per kinetics as prm.man / prm.kapM), files, and the MIDI, preset and readout sections
 // (but drive and jog swirl, which are settings).
-const SNAP_SKIP = new Set(['chemGrid', 'flowGrid', 'smoothView', 'surfaceLook', 'geoPreset', 'fkMap', 'fF', 'fk', 'kap', 'seek']);
+const SNAP_SKIP = new Set(['chemGrid', 'flowGrid', 'smoothView', 'surfaceLook', 'fkMap', 'fF', 'fk', 'kap', 'seek']);
 function settingEls(): any[] {
-  return [...document.querySelectorAll('#panel input[id], #panel select[id]')].filter((e: any) =>
+  return [...document.querySelectorAll('#panel input[id], #panel select[id], #playHeader select[id]')].filter((e: any) =>
     !SNAP_SKIP.has(e.id) && e.type !== 'file' && e.type !== 'button' &&
     (!e.closest('[data-sec="midi"], [data-sec="presets"], [data-sec="readout"]') || e.id === 'drive' || e.id === 'swirl'));
 }
@@ -786,7 +787,7 @@ export const studio: any = (() => {
   }
   function laneHeight(l, r = rows.querySelector(`[data-lane="${data.lanes.indexOf(l)}"]`)) {
     if (!r) return;
-    const h = l.h || ROW.lane; r.querySelector('canvas').setAttribute('height', h);
+    const h = l.h || ROW.lane; r.querySelector('canvas').style.height = h + 'px';
     Object.assign(r.querySelector('.st-head').style, h < ROW.lane ? { maxHeight: h + 'px', overflow: 'hidden' } : { maxHeight: '', overflow: '' });
   }
   function boundsInput(r, l, e) {   // the values at the bottom and top of the lane: the shape stays, its values move; empty: the slider's own
@@ -874,19 +875,30 @@ export const studio: any = (() => {
   let size: any = {}; try { size = JSON.parse(localStorage.getItem(SIZE_LS)) || {}; } catch {}
   const saveSize = () => { try { localStorage.setItem(SIZE_LS, JSON.stringify(size)); } catch {} };
   function applySize() {
-    for (const [k, v] of [['studio', '--studio-base']]) {
-      if (num(size[k])) document.documentElement.style.setProperty(v, `min(${size[k]}px, calc(100vh - 160px))`); else document.documentElement.style.removeProperty(v);
-    }
-    $('stRuler').setAttribute('height', num(size.song) ? clamp(size.song, 34, 300) : ROW.ruler);
-    $('stKicks').setAttribute('height', num(size.kicks) ? clamp(size.kicks, 30, 300) : ROW.kicks);
+    const root = document.documentElement.style;
+    if (num(size.studio)) root.setProperty('--studio-base', size.studio + 'px');
+    else root.removeProperty('--studio-base');
+    $('stRuler').style.height = (num(size.song) ? clamp(size.song, 34, 300) : ROW.ruler) + 'px';
+    $('stKicks').style.height = (num(size.kicks) ? clamp(size.kicks, 30, 300) : ROW.kicks) + 'px';
   }
   // ---- the kick editor's window: dragged by its title bar, resized by its edges, always inside the page ----
   const KE_MIN = [420, 300];
   function placeEditor() {
     const m = $('ke'); if (m.hidden) return;
-    const { clientWidth: W, clientHeight: H } = document.documentElement, s = size.ke || {}, G = 6;   // by default over the panel, above the lanes
-    const w = clamp(num(s.w) ?? (document.body.classList.contains('cols') ? Math.max(560, $('pc2').getBoundingClientRect().right - 14) : 860), Math.min(KE_MIN[0], W - 2 * G), W - 2 * G), h = clamp(num(s.h) ?? Math.min(560, box.offsetTop - 2 * G), Math.min(KE_MIN[1], H - 2 * G), H - 2 * G);
-    Object.assign(m.style, { width: w + 'px', height: h + 'px', left: clamp(num(s.x) ?? 14, G, W - G - w) + 'px', top: clamp(num(s.y) ?? G, G, H - G - h) + 'px' });
+    const { clientWidth: W, clientHeight: H } = document.documentElement, s = size.ke || {}, G = 6;
+    const desktop = document.body.classList.contains('contour');
+    const top = desktop ? $('playHeader').offsetHeight : 0;
+    const stage = box.getBoundingClientRect().top - top;
+    // Cover the left settings first. Keep a usable envelope graph on smaller screens.
+    const leftSpace = desktop ? studioLayout(W,H,stage).x : 0;
+    const defaultWidth = desktop ? clamp(leftSpace - 2 * G, 486, 860) : 860;
+    const w = clamp(num(s.w) ?? defaultWidth, Math.min(KE_MIN[0], W - 2 * G), W - 2 * G);
+    const h = clamp(num(s.h) ?? Math.min(560, stage - 2 * G), Math.min(KE_MIN[1], H - 2 * G), H - 2 * G);
+    Object.assign(m.style, {
+      width:w+'px', height:h+'px',
+      left:clamp(num(s.x) ?? (desktop ? G : 14), G, W - G - w)+'px',
+      top:clamp(num(s.y) ?? Math.min(top + G, top + stage - h - G), G, H - G - h)+'px'
+    });
   }
   function editorWindow() {
     const m = $('ke'), move = (ev, x, y) => {   // x, y: the edge that moves (-1, 0, 1); 0, 0 moves the window
@@ -1044,6 +1056,8 @@ export const studio: any = (() => {
     const held = data.lanes.filter((l) => l.held).length;
     $('stBackAll').hidden = !held; $('stBackAll').textContent = held > 1 ? `Back to lanes (${held})` : 'Back to lanes';
     gridUI();
+    $('stWelcome').hidden = !!song;
+    rows.hidden = !song;
     const ps = params(), add = $('stAdd'); add.disabled = !song;
     const top = rows.scrollTop;   // the list is short for a moment, which would scroll it up
     rows.querySelectorAll('.st-row[data-lane]').forEach((r) => r.remove());
@@ -1055,8 +1069,9 @@ export const studio: any = (() => {
   }
 
   // ---- drawing ----
+  // Keep CSS height independent of the pixel buffer on high-DPI displays.
   function fit(cv) {
-    const d = Math.min(2, devicePixelRatio || 1), w = cv.clientWidth, h = +cv.getAttribute('height');
+    const d = Math.min(2, devicePixelRatio || 1), w = cv.clientWidth, h = cv.clientHeight;
     if (cv.width !== Math.round(w * d) || cv.height !== Math.round(h * d)) { cv.width = Math.round(w * d); cv.height = Math.round(h * d); }
     const g = cv.getContext('2d'); g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, w, h);
     return { g, w, h };
@@ -1069,15 +1084,15 @@ export const studio: any = (() => {
     if (!(pxb > 0 && Number.isFinite(pxb))) return false;
     const unit = pxb >= 7 ? 1 : 4 * Math.pow(2, Math.max(0, Math.ceil(Math.log2(7 / (4 * pxb)))));
     const first = Math.ceil((view.t0 - G.t0) / P / unit);
-    g.lineWidth = 1; g.font = '10px system-ui,sans-serif';
+    g.lineWidth = 1; g.font = '10px Consolas,monospace';
     // Grid lines are at least seven pixels apart. Bound work even with a malformed grid.
     for (let i = 0; i <= Math.ceil(w / 7); i++) {
       const k = (first + i) * unit;
       const t = G.t0 + k * P; if (t > view.t1) break;
       const bar = ((k % 4) + 4) % 4 === 0, x = Math.round(X(t, w)) + 0.5;
-      g.strokeStyle = bar ? 'rgba(255,214,120,.18)' : 'rgba(255,255,255,.06)';
+      g.strokeStyle = bar ? 'rgba(191,167,233,.23)' : 'rgba(255,255,255,.06)';
       g.beginPath(); g.moveTo(x, labels ? 12 : 0); g.lineTo(x, h); g.stroke();
-      if (labels && bar && 4 * pxb >= 34 * unit / 4) { g.fillStyle = 'rgba(255,214,120,.7)'; g.fillText(String(k / 4 + 1), x + 3, h - 3); }
+      if (labels && bar && 4 * pxb >= 34 * unit / 4) { g.fillStyle = 'rgba(208,189,246,.85)'; g.fillText(String(k / 4 + 1), x + 3, h - 3); }
     }
     return true;
   }
@@ -1085,7 +1100,7 @@ export const studio: any = (() => {
     if (!label && gridLines(g, w, h, false)) return;
     const span = view.t1 - view.t0, steps = [0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300];
     const st = steps.find((s) => s * w / span >= 70) || 600;
-    g.strokeStyle = 'rgba(255,255,255,.07)'; g.fillStyle = 'rgba(255,255,255,.45)'; g.font = '10px system-ui,sans-serif'; g.lineWidth = 1;
+    g.strokeStyle = 'rgba(255,255,255,.07)'; g.fillStyle = '#bab9c3'; g.font = '10px Consolas,monospace'; g.lineWidth = 1;
     for (let t = Math.ceil(view.t0 / st) * st; t <= view.t1; t += st) {
       const x = Math.round(X(t, w)) + 0.5; g.beginPath(); g.moveTo(x, label ? 12 : 0); g.lineTo(x, label ? 12 : h); g.stroke();
       if (label) g.fillText(st < 1 ? t.toFixed(st < 0.1 ? 2 : 1) + ' s' : fmtT(t), x + 3, 10);
@@ -1112,7 +1127,7 @@ export const studio: any = (() => {
     ticks(g, w, h, true);
     if (!song) return;
     const mid = 12 + (h - 12) / 2, amp = (h - 14) / 2, n = song.length, sr = song.sampleRate;
-    g.fillStyle = 'rgba(170,190,215,.55)';
+    g.fillStyle = 'rgba(193,197,202,.62)';
     const spp = (view.t1 - view.t0) * sr / w;   // samples per pixel
     if (spp >= 600 && !peaks) return;            // zoomed out: wait for the scan's peaks
     if (spp < 600) {   // close in: straight from the samples (mono mix)
@@ -1229,8 +1244,12 @@ export const studio: any = (() => {
       if (label.textContent !== text) label.textContent = text;
       label.style.color = type.color;
     }
+    const clock = $('stClock'), t = audio.time;
+    const time = fmtT(t) + '.' + String(Math.floor(t * 100) % 100).padStart(2,'0');
+    if(clock.textContent !== time)clock.textContent=time;
     drawRuler(); sections.draw(); drawKicks(); rows.querySelectorAll('.st-row[data-lane]').forEach(drawLane);
   }
+  let frameId = 0;
   function frame() {
     if (!open) return;
     check();
@@ -1244,7 +1263,7 @@ export const studio: any = (() => {
       rows.scrollTop += order.y < b.top + 24 ? -8 : order.y > b.bottom - 24 ? 8 : 0; markOrder();
     }
     draw();
-    requestAnimationFrame(frame);
+    frameId = requestAnimationFrame(frame);
   }
 
   // ---- view: Ctrl/Cmd+wheel (a trackpad pinch arrives as one) zooms around the pointer, Shift+wheel or a
@@ -1315,7 +1334,7 @@ export const studio: any = (() => {
     cv.addEventListener('pointerdown', (ev) => {
       if (!song || scan || ev.button !== 0) return;
       capture(cv, ev); lastUsed = 'kicks';
-      const w = cv.clientWidth, h = +cv.getAttribute('height');
+      const w = cv.clientWidth, h = cv.clientHeight;
       let k = kickAt(cv, px(ev));
       const added = !k;
       if (!k) {
@@ -1390,7 +1409,7 @@ export const studio: any = (() => {
       if (!song || ev.button !== 0 || (l.src && !musicCurve(l))) return;
       lastUsed = 'lane'; editor.graph.clear();
       capture(cv, ev);
-      const w = cv.clientWidth, h = +cv.getAttribute('height'), x = px(ev), y = py(ev);
+      const w = cv.clientWidth, h = cv.clientHeight, x = px(ev), y = py(ev);
       const pick = ev.ctrlKey || ev.metaKey, bend = !pick && (ev.shiftKey || ev.altKey), z = !pick && !ev.altKey && boxPart(l, x, y, w, h), edge = z && (z.x || z.y);
       let p = edge ? null : hit(x, y, w, h), fresh = false;
       if (!p && bend && !z) {   // drag to bend the segment; an audio one turns into a line first
@@ -1418,7 +1437,7 @@ export const studio: any = (() => {
       draw();
     });
     cv.addEventListener('pointermove', (ev) => {
-      const w = cv.clientWidth, h = +cv.getAttribute('height');
+      const w = cv.clientWidth, h = cv.clientHeight;
       if (!lDrag) {
         const x = px(ev), y = py(ev), z = !ev.altKey && !ev.ctrlKey && !ev.metaKey && boxPart(l, x, y, w, h);
         cv.style.cursor = !z ? (ev.shiftKey && hit(x, y, w, h) ? 'ew-resize' : '') : z.x && z.y ? (z.x === z.y ? 'nesw-resize' : 'nwse-resize') : z.x ? 'ew-resize' : z.y ? 'ns-resize' : ev.shiftKey ? 'copy' : 'move'; return;
@@ -1484,13 +1503,13 @@ export const studio: any = (() => {
     cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
     cv.addEventListener('contextmenu', (ev) => {
       ev.preventDefault(); if (!song || lDrag) return;
-      const w = cv.clientWidth, h = +cv.getAttribute('height'), x = px(ev), y = py(ev), p = hit(x, y, w, h), g = group(l);
+      const w = cv.clientWidth, h = cv.clientHeight, x = px(ev), y = py(ev), p = hit(x, y, w, h), g = group(l);
       if (g && (p ? g.includes(p) : boxPart(l, x, y, w, h))) laneMenu(ev, l, g[0].t);
       else if (p) { sel = { l, p }; draw(); laneMenu(ev, l, p.t); }
       else laneMenu(ev, l, snapT(clamp(T(x, w), 0, song.duration), ev));
     });
     cv.addEventListener('dblclick', (ev) => {
-      const p = hit(px(ev), py(ev), cv.clientWidth, +cv.getAttribute('height'));
+      const p = hit(px(ev), py(ev), cv.clientWidth, cv.clientHeight);
       if (p) { unsplit(l.pts, p); sel = null; l.w = null; save(); draw(); }
     });
     cv.addEventListener('wheel', wheel, { passive: false });
@@ -1517,29 +1536,25 @@ export const studio: any = (() => {
     } catch (e) { say('Could not read that file.'); }
   }
 
-  // While Studio is on screen, show the whole picture scaled into the space beside the panel and above Studio.
-  // CSS only: the canvas keeps its full size. H and VJ mode hide Studio, which gives the picture the window back.
+  // Desktop Studio arranges its own columns around the preview. In compact Studio, fit the preview
+  // alongside or above the floating panel without changing recording resolution.
   let framed = false;
   function placePicture() {
-    const { clientWidth: W, clientHeight: H } = document.documentElement, gap = 14, panel = $('panel'); framed = box.offsetHeight > 0;
-    let css = { left: '', top: '', width: '', height: '' };
-    const cols = framed && W >= 1100;   // room for the panel's three columns, at least 250 px each
-    if (cols !== document.body.classList.contains('cols')) {
-      document.body.classList.toggle('cols', cols);
-      cols ? $('pc1').append($('pcEnd')) : panel.append($('pcEnd'));
+    const { clientWidth: W, clientHeight: H } = document.documentElement;
+    framed = box.offsetHeight > 0;
+    const compact = framed && !document.body.classList.contains('contour');
+    const css = { left: '', top: '', width: '', height: '' };
+    if (compact && W && H) {
+      const gap = 14, p = $('panel').getBoundingClientRect(), side = p.right < W * .6;
+      const w = Math.max(1,W - (side ? p.right : 0) - 2 * gap);
+      const h = Math.max(1,Math.min(box.offsetTop, side ? H : p.top) - 2 * gap);
+      const scale = Math.min(w/W,h/H);
+      Object.assign(css,{left: W - gap - scale*W + 'px', top: gap+'px', width: scale*W+'px',height:scale*H+'px'});
     }
-    if (!cols) panel.style.width = panel.style.height = '';
-    let left = null;
-    if (framed && W && H) {
-      const p = panel.getBoundingClientRect(), side = cols || p.right < W * 0.6;   // on a phone the panel is at the bottom
-      const x = cols ? 3 * gap + 750 : side ? p.right + gap : gap, w = Math.max(1, W - gap - x);
-      const h = Math.max(1, Math.min(box.offsetTop, side ? H : p.top) - 2 * gap), s = Math.min(w / W, h / H);
-      const col = (W - 4 * gap - s * W) / 3;   // one column: two go left of the picture, the view right of it
-      if (cols) left = 2 * gap + 2 * col;
-      css = { left: (left ?? W - gap - s * W) + 'px', top: gap + 'px', width: s * W + 'px', height: s * H + 'px' };
-      if (cols) { panel.style.width = W - 2 * gap + 'px'; panel.style.height = h + 'px'; panel.style.setProperty('--pic', s * W + 2 * gap + 'px'); }
+    for (const id of ['view', 'viewgpu']) {
+      Object.assign($(id).style,css);
+      $(id).classList.toggle('framed',compact);
     }
-    for (const id of ['view', 'viewgpu']) { Object.assign($(id).style, css); $(id).classList.toggle('framed', framed); }
     placeEditor();
   }
 
@@ -1556,9 +1571,15 @@ export const studio: any = (() => {
 
   // ---- wiring ----
   function show(on = !open) {
+    if (open === on) return;
     open = on; box.hidden = !on; document.body.classList.toggle('studio', on);
     $('studioBtn').setAttribute('aria-pressed', String(on));
-    if (on) { check(); build(); requestAnimationFrame(frame); } else if (armed) setArm(false);
+    if (on) { check(); build(); frameId = requestAnimationFrame(frame); }
+    else {
+      cancelAnimationFrame(frameId);
+      if (!$('ke').hidden) $('keClose').click();
+      if (armed) setArm(false);
+    }
   }
   if (box) {
     $('studioBtn').addEventListener('click', () => show());
@@ -1691,9 +1712,28 @@ export const studio: any = (() => {
     addEventListener('resize', draw);
     applySize();
     editorWindow(); popover($('kpBox'), () => $('kpOpen'), sections.pushOpen); $('kbSelect').addEventListener('change', () => { lastUsed = 'kicks'; });
-    resizer($('stSize'), () => box.offsetHeight, (h) => { size.studio = h && clamp(h, 150, Math.max(150, document.documentElement.clientHeight - 160)); applySize(); }, saveSize, -1);
+    const grip = $('stSize');
+    function timelineLimits() {
+      const desktop = document.body.classList.contains('contour');
+      const min = desktop ? parseInt(document.body.style.getPropertyValue('--st-min')) || 164 : 150;
+      const reserve = desktop ? $('playHeader').offsetHeight + $('bar').offsetHeight + 230 : 160;
+      return { min, max: Math.max(min,document.documentElement.clientHeight - reserve) };
+    }
+    function resizeTimeline(h:number | null) {
+      const {min,max} = timelineLimits();
+      size.studio = h === null ? null : clamp(h,min,max);
+      applySize();
+    }
+    resizer(grip, () => box.offsetHeight, resizeTimeline, saveSize, -1);
+    grip.onkeydown = ev => {
+      const {min,max} = timelineLimits();
+      const heights = { ArrowUp: box.offsetHeight + 16, ArrowDown: box.offsetHeight - 16, Home: min, End: max };
+      if (!(ev.key in heights)) return;
+      ev.preventDefault(); ev.stopPropagation();
+      resizeTimeline(heights[ev.key]); saveSize();
+    };
     for (const el of rows.querySelectorAll('[data-size]') as any) {
-      const k = el.dataset.size; resizer(el, () => +el.parentElement.querySelector('canvas').getAttribute('height'), (h) => { size[k] = h && clamp(h, 30, 300); applySize(); }, saveSize);
+      const k = el.dataset.size; resizer(el, () => el.parentElement.querySelector('canvas').clientHeight, (h) => { size[k] = h && clamp(h, 30, 300); applySize(); }, saveSize);
     }
     // Studio's height changes with its top edge, and is 0 while hidden
     $('stIdle').checked = idleOn;
@@ -1701,7 +1741,16 @@ export const studio: any = (() => {
     for (const type of ['input', 'click']) $('panel').addEventListener(type, wake, true);
     for (const type of ['change', 'drop', 'keydown']) document.addEventListener(type, wake, true);
     addEventListener('resize', wake);   // the canvas is cleared
-    const ro = new ResizeObserver(placePicture); ro.observe(box); ro.observe($('panel'));
+    const ro = new ResizeObserver(() => {
+      placePicture();
+      if (framed) {
+        const {min,max} = timelineLimits();
+        grip.setAttribute('aria-valuemin',String(min));
+        grip.setAttribute('aria-valuemax',String(max));
+        grip.setAttribute('aria-valuenow',String(box.offsetHeight));
+      }
+    });
+    ro.observe(box); ro.observe($('panel'));
     addEventListener('resize', placePicture);
   }
   // src/render.ts: the song starts over (lanes write again from their first point, the kick track from 0:00)
