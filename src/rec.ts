@@ -153,7 +153,7 @@ export const rec = (() => {
   if (vjB) vjB.addEventListener('click', toggle);
   addEventListener('keydown', (e: any) => {
     if (e.target.tagName === 'INPUT' && e.target.type !== 'range' && e.target.type !== 'checkbox') return;
-    if (e.ctrlKey || e.metaKey || e.altKey || !$('info').hidden) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === 'e' || e.key === 'E') toggle();
     else if (e.key === 'Escape' && !menu.hidden) openMenu(false);
   });

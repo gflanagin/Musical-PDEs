@@ -8,7 +8,7 @@ Play a song and watch it stir spots into ribbons, pull clusters together or shak
 
 ## Running the application
 
-Open `index.html` in a recent desktop browser or launch the Windows app. Press **Demo** or drop an audio file onto the page. **Info** shows tips for the current mode.
+Open `index.html` in a recent desktop browser or launch the Windows app. Press **Demo** or drop an audio file onto the page. **Guide** opens the user guide at the mode you are using.
 
 Use HTTPS or localhost for WebGPU and browser MIDI. To run locally, start this command in the project folder and open [localhost](http://localhost:8765).
 

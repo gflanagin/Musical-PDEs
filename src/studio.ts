@@ -7,7 +7,7 @@ import './lab.ts';   // load order: the previous module first (see src/main.ts)
 // - Automation lanes: breakpoint curves over song time for any preset slider. A lane writes its slider's value
 //   before each step (hooks.step, src/sim.ts), the way MIDI does (set the value, fire 'input'). If anything
 //   else moves the slider (hand, MIDI, a preset), the lane pauses until "Back to lanes", as in a DAW.
-// - A lane's Options smooth or flip it, or draw it from a feature of the song (band levels, loudness, brightness, onsets, kicks),
+// - A lane's Options smooth or flip it, or draw it from a feature of the song (band levels, loudness, brightness, onsets),
 //   computed over the whole file by the same worker and scaled to the song's own 5th–95th percentiles, or from
 //   another lane. An audio curve is kept as samples between two points (waves, below), so it can be split, moved and
 //   stretched without changing shape. A saved lane may still follow a feature live (src); its points
@@ -612,6 +612,12 @@ export const studio: any = (() => {
     gridUI(); draw();
     if (commit) save();
   }
+  // Change the tempo by dragging a beat by dt seconds, with the first bar line fixed.
+  function stretchGrid({t0, period, beat}, dt) {
+    const bpm = clamp(60 / Math.max(1e-3, period + dt/beat), 40, 250);
+    data.grid = normG({bpm:+bpm.toFixed(4), t0});
+    gridUI(); draw();
+  }
   function fillOptions(region) {
     const scope = $('stFillScope'), type = $('stFillType'), regions = data.bank.regions;
     if (lastRegion !== region || (fillRegion && !regions.includes(fillRegion))) fillRegion = region;
@@ -930,7 +936,8 @@ export const studio: any = (() => {
     const l = shapeLane, src = $('shSrc'), sec = $('shSec'); if (!l?.id) return;
     src.replaceChildren(new Option('This lane', 'self')); $('shSm').value = 0; $('shInv').checked = false;
     const group = (label, opts) => { if (!opts.length) return; const g = document.createElement('optgroup'); g.label = label; g.append(...opts); src.add(g); };
-    group('Music', FEATS.map(([f, name]) => new Option(name, f)));
+    group('Music', FEATS.filter(([f]) => f !== 'kick').map(   // 'kick' only plays older saved lanes
+      ([f, name]) => new Option(name, f)));
     group('Lanes', data.lanes.flatMap((x, i) => (x.id && x !== l ? [new Option(`Lane ${i + 1} · ${nameOf(x.id)}`, 'lane' + i)] : [])));
     sec.replaceChildren(new Option('Whole song', 'song'), new Option(`In view (${fmtT(view.t0)}–${fmtT(view.t1)})`, 'view'));
     data.bank.regions.forEach((r, i) => sec.add(new Option(`${r.name} (${fmtT(r.start)}–${fmtT(r.end)})`, String(i))));
@@ -1656,7 +1663,7 @@ export const studio: any = (() => {
     const up = () => { for (const id of down) { const r = touch.get(id); if (r) r.last = performance.now(); } down.clear(); };
     document.addEventListener('pointerup', up, true); document.addEventListener('pointercancel', up, true);
     const ruler = $('stRuler');
-    let scrub = false, slide = null;
+    let scrub = false, slide = null, stretch = null;
     ruler.addEventListener('pointerdown', ev => {
       if (ev.button !== 0 || !song) return;
       capture(ruler, ev);
@@ -1664,15 +1671,25 @@ export const studio: any = (() => {
         slide = {x:px(ev), t0:grid().t0, scale:(view.t1-view.t0)/ruler.clientWidth};
         return;
       }
+      if ((ev.ctrlKey || ev.metaKey) && grid()) {
+        const G = grid(), period = 60/G.bpm, scale = (view.t1-view.t0)/ruler.clientWidth;
+        const beat = Math.max(1, Math.round((T(px(ev), ruler.clientWidth)-G.t0)/period));
+        stretch = {x:px(ev), t0:G.t0, period, beat, scale, moved:false};
+        return;
+      }
       scrub = true; seek(T(px(ev), ruler.clientWidth));
     });
     ruler.addEventListener('pointermove', ev => {
       if (slide) moveGrid(slide.t0 + (px(ev)-slide.x)*slide.scale, false);
+      else if (stretch) {
+        const dx = px(ev)-stretch.x;
+        if (dx || stretch.moved) { stretch.moved = true; stretchGrid(stretch, dx*stretch.scale); }
+      }
       else if (scrub) seek(T(px(ev), ruler.clientWidth));
     });
     ruler.addEventListener('lostpointercapture', () => {
-      if (slide) save();
-      slide = null; scrub = false;
+      if (slide || stretch?.moved) save();
+      slide = stretch = null; scrub = false;
     });
     ruler.addEventListener('wheel', wheel, { passive: false });
     kickInput($('stKicks'));

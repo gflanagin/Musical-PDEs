@@ -44,30 +44,27 @@ export const ui: any = {
     for (const map of spatialMaps) {
       const {id, label, max} = map;
       const panel = $(id + 'Map');
-      const hint = `Lower k makes larger shapes. Meters show the final k (1 to ${max}).`;
-      const vortex = id === 'eddy';
-      const info = vortex ? '<span class="waveHelp" tabindex="0" role="img" aria-label="About vortex wavenumbers" aria-describedby="eddyHint">i</span>' : '';
+      const hint = `Lower k makes larger ${id === 'eddy' ? 'vortices' : 'clusters'}. Meters show the final k (1 to ${max}).`;
+      const info = `<span class="waveHelp" tabindex="0" role="img" aria-label="About ${label.toLowerCase()} wavenumbers" aria-describedby="${id}Hint">i</span>`;
       panel.innerHTML = `<p class="sub2">${label} wavenumber per band${info}</p>` +
-        (vortex ? `<div id="eddyHint" class="st-info" role="tooltip" popover="manual">${hint}</div>` : `<p class="sub">${hint}</p>`) +
+        `<div id="${id}Hint" class="st-info waveHint" role="tooltip" popover="manual">${hint}</div>` +
         BAND_NAMES.map((name, i) => {
           const key = id + 'K' + i;
           return `<div class="row"><label for="${key}">${name}</label><input type="range" id="${key}" aria-label="${label} wavenumber for ${name}" min="1" max="${max}" step="1" value="${SHELLS[i]}"><output id="${key}v"></output></div>`;
         }).join('') + `<div class="chips"><button>Reset ${label.toLowerCase()} scale and bands</button></div>`;
-      if (vortex) {
-        const icon = panel.querySelector('.waveHelp'), tip = $('eddyHint');
-        const show = () => {
-          const r = icon.getBoundingClientRect();
-          if (!tip.matches(':popover-open')) tip.showPopover();
-          tip.style.left = Math.max(6, Math.min(r.right - tip.offsetWidth, innerWidth - tip.offsetWidth - 6)) + 'px';
-          tip.style.top = (r.top > tip.offsetHeight + 12 ? r.top - tip.offsetHeight - 6 : r.bottom + 6) + 'px';
-        };
-        const hide = () => { if (tip.matches(':popover-open')) tip.hidePopover(); };
-        icon.onmouseenter = show;
-        icon.onmouseleave = icon.onblur = hide;
-        icon.onfocus = () => { if (icon.matches(':focus-visible')) show(); };
-        icon.onkeydown = e => { if (e.key === 'Escape') hide(); };
-        $('panel').addEventListener('scroll', hide, true);
-      }
+      const icon = panel.querySelector('.waveHelp'), tip = $(id + 'Hint');
+      const show = () => {
+        const r = icon.getBoundingClientRect();
+        if (!tip.matches(':popover-open')) tip.showPopover();
+        tip.style.left = Math.max(6, Math.min(r.right - tip.offsetWidth, innerWidth - tip.offsetWidth - 6)) + 'px';
+        tip.style.top = (r.top > tip.offsetHeight + 12 ? r.top - tip.offsetHeight - 6 : r.bottom + 6) + 'px';
+      };
+      const hide = () => { if (tip.matches(':popover-open')) tip.hidePopover(); };
+      icon.onmouseenter = show;
+      icon.onmouseleave = icon.onblur = hide;
+      icon.onfocus = () => { if (icon.matches(':focus-visible')) show(); };
+      icon.onkeydown = e => { if (e.key === 'Escape') hide(); };
+      $('panel').addEventListener('scroll', hide, true);
       const keys = [id + 'Scale', ...SHELLS.map((_, i) => id + 'K' + i)];
       keys.forEach((key, i) => {
         bind(key, key, i ? v => 'k=' + v : v => v.toFixed(2) + '×');
@@ -224,12 +221,6 @@ export const ui: any = {
     showMap();
     $('fkMusic').addEventListener('click', () => setFK(true)); $('fkManual').addEventListener('click', () => setFK(false));
     setFK(prm.audioFK);
-    // info dialog: the longer explanations of the controls
-    const info = $('info'); let infoFrom = null;
-    const showInfo = (on) => { info.hidden = !on; if (on) { info.querySelector('.card').scrollTop = 0; infoFrom = document.activeElement; $('infoClose').focus(); } else if (infoFrom) infoFrom.focus(); };
-    $('infoBtn').addEventListener('click', () => showInfo(true)); $('infoClose').addEventListener('click', () => showInfo(false));
-    info.addEventListener('click', (e: any) => { if (e.target === info) showInfo(false); });
-    this.showInfo = showInfo;
     $('splats').addEventListener('change', (e: any) => (prm.splats = e.target.checked));
     $('turing').addEventListener('change', (e: any) => {
       prm.turing=e.target.checked;
@@ -267,7 +258,6 @@ export const ui: any = {
     setKin($('kin-sel').value || prm.kin, true);
     addEventListener('keydown', (e: any) => {
       if (e.target.tagName === 'INPUT' && e.target.type !== 'range' && e.target.type !== 'checkbox') return;
-      if (!info.hidden) { if (e.key === 'Escape') showInfo(false); return; }
       if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
       else if (e.key === 'h' || e.key === 'H') toggleUI();
       else if ((e.key === 'f' || e.key === 'F') && !e.ctrlKey && !e.metaKey && !e.altKey) toggleFull();
@@ -445,7 +435,7 @@ export function drawMap() {
   c.textAlign = 'end'; c.fillText(tick(KX[1]), X(KX[1]) - 30, H - 4); c.textAlign = 'start';
 }
 
-// switch the kinetics: slider ranges and labels, presets, equations and help text, then reseed
+// switch the kinetics: slider ranges and labels, presets and map, then reseed
 export function setKin(id, first?) {
   if (!RD[id]) id = 'gs';
   if (renderReady() && P) { try { KP(id); } catch (e) { console.error('kinetics unavailable:', id, e); id = 'gs'; } }
@@ -458,9 +448,6 @@ export function setKin(id, first?) {
   $('kapv').textContent = prm.kapM[id].toFixed(M.fmt + 1); $('kapl').textContent = id === 'gs' ? 'Loss swing' : M.P[1] + ' swing by ω';
   $('presets').innerHTML = M.presets.map(([n]) => `<button class="preset" data-r="${n}">${n}</button>`).join('');
   $('rFl').textContent = M.P[0]; $('rkl').textContent = M.P[1]; $('rdl').innerHTML = M.dist.lbl;
-  const omega = '<br>ω<sub>t</sub> + u·∇ω = νΔω − μω + Σ<sub>b</sub> A<sub>b</sub>(t) f<sub>b</sub>';
-  $('infoReaction').textContent = '(' + M.name + ')';
-  $('eqRD').innerHTML = M.eq + (id === 'gs' ? omega : omega.replace('u·', 'v·'));
   mapC.setAttribute('aria-label', `${M.name} parameter map (${M.map.xl} across, ${M.map.yl} up) with its thresholds and the current point`);
   if (prm.mode === 'gs') $('sub').textContent = M.sub;
   sim.trail = []; [sim.F, sim.k] = chooseFK(false);

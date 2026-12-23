@@ -268,7 +268,7 @@ body:not([data-kin=gs]) .kgs,body:not([data-kin=bru]) .kbru{display:none}
     <div class="sec-body">
       <div class="row"><label for="view-sel">Show</label><select id="view-sel" style="grid-column:span 2"><option value="0" selected>Chemicals</option><option value="1">Chemicals + vorticity</option><option value="2">Vorticity</option><option value="3">Tracers only</option></select></div>
     <div id="lookControls">
-      <div class="row"><label for="surfaceLook">Look</label><select id="surfaceLook" style="grid-column:span 2"><option value="" disabled>Custom</option></select></div>
+      <div class="row"><label for="surfaceLook">Look preset</label><select id="surfaceLook" style="grid-column:span 2"><option value="" disabled>Custom</option></select></div>
       <div class="row" id="restoreLookRow" hidden><button type="button" id="restoreLook" style="grid-column:1/-1">Restore previous settings</button></div>
     </div>
       <div class="row"><label for="cmap-sel">Colors</label><select id="cmap-sel" class="cmap-sel" style="grid-column:span 2"></select></div>
@@ -427,51 +427,50 @@ body:not([data-kin=gs]) .kgs,body:not([data-kin=bru]) .kbru{display:none}
       <input type="file" id="midiFile" accept=".json,application/json" hidden>
     </div>
   </section>
-  <div class="acts2"><button id="reseed">Reseed</button><button id="hide">Hide panels</button><button id="fullBtn" title="F">Full screen</button><button id="vjBtn" title="V">VJ mode</button><button id="infoBtn" aria-haspopup="dialog">Info</button></div>
+  <div class="acts2"><button id="reseed">Reseed</button><button id="hide">Hide panels</button><button id="fullBtn" title="F">Full screen</button><button id="vjBtn" title="V">VJ mode</button><button id="infoBtn" aria-controls="info" aria-expanded="false">Guide</button></div>
   </div>
 </aside>
 
 <style>
-#info{position:fixed;inset:0;z-index:15;display:grid;place-items:center;padding:20px;background:rgba(5,7,11,.55)}
-#info .card{position:relative;width:min(560px,100%);max-height:calc(100% - 40px);overflow:auto;background:var(--glass);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border:1px solid var(--line);border-radius:18px;padding:22px 24px}
-#info h2{font-size:21px;margin:0 70px 14px 0}
-#info h3{font-size:15px;color:var(--acc);margin:0 0 6px}
-#info section{padding:14px 0;border-block:1px solid var(--line);margin:14px 0}
-#info p{font-size:14px;line-height:1.5;color:var(--dim);margin:7px 0}
-#info strong{color:var(--ink);font-weight:600}
-#info nav{display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:16px}
-#info a{color:var(--acc);font-size:13px;text-underline-offset:3px}
-#infoClose{position:absolute;top:12px;right:12px;min-height:34px;padding:4px 12px}
+/* The user guide (src/guide.ts) sits beside the controls, so they stay usable while reading. */
+#info{position:fixed;z-index:10;top:14px;right:14px;bottom:110px;width:min(600px,calc(100vw - 28px));container-type:inline-size;background:var(--glass);border:1px solid var(--line);border-radius:18px;overflow:hidden}
+#info .guideCols{display:grid;grid-template-columns:158px minmax(0,1fr);height:100%}
+#guideNav{overflow:auto;padding:12px 8px;border-right:1px solid var(--line);display:flex;flex-direction:column;gap:2px}
+#guideText{overflow:auto;overscroll-behavior:contain;padding:18px 22px 24px;outline:none;scrollbar-width:thin;scrollbar-color:#42444b transparent;user-select:text}
+body[data-theme] #guideNav button{flex:none;min-height:32px;padding:5px 9px;text-align:left;font-size:12.5px;color:var(--dim);background:none;border-color:transparent}
+body[data-theme] #guideNav button:hover{color:var(--ink)}
+body[data-theme] #guideNav button[aria-current]{color:var(--ink);background:#363041}
+#info h2{font-size:20px;line-height:1.25;margin:0 64px 10px 0}
+#info :is(p,li,td,th){font-size:13.5px;line-height:1.5;color:var(--dim)}
+#info p{margin:8px 0}
+#info ul{margin:8px 0;padding-left:18px}
+#info li{margin:6px 0}
+#info table{border-collapse:collapse;width:100%;margin:10px 0}
+#info :is(td,th){text-align:left;vertical-align:top;padding:6px 10px 6px 0;border-bottom:1px solid var(--line)}
+#info :is(th,strong,td:first-child){color:var(--ink);font-weight:600}
+#info a{color:var(--acc);text-underline-offset:3px}
+#info h3{font-size:15px;color:var(--ink);margin:18px 0 6px}
+#info .pri{margin:12px 0 0}
+#info .guideTabs{display:flex;flex-wrap:wrap;gap:2px 14px;margin:16px 0 10px;border-bottom:1px solid var(--line)}
+body[data-theme] #info .guideTabs button{min-height:32px;padding:0 0 2px;background:none;border:0;border-radius:0;font-size:13px;color:var(--dim)}
+body[data-theme] #info .guideTabs button:is(:hover,[aria-current]){color:var(--ink)}
+body[data-theme] #info .guideTabs button[aria-current]{box-shadow:inset 0 -2px var(--acc)}
+#infoClose{position:absolute;top:12px;right:16px;min-height:30px;padding:3px 10px}
+@container (max-width:480px){
+  #info .guideCols{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
+  #guideNav{flex-direction:row;margin-right:78px;padding:10px 0 8px 8px;border-right:0;border-bottom:1px solid var(--line)}
+  body[data-theme] #guideNav button{white-space:nowrap}
+  #info h2{margin-right:0}
+}
+@media(max-width:600px){#info{inset:8px;width:auto;z-index:14}}
+body:is(.bare,.vj) #info{display:none}
 </style>
-<div id="info" hidden role="dialog" aria-modal="true" aria-labelledby="infoTitle">
-  <div class="card">
-    <button id="infoClose" aria-label="Close">Close</button>
-    <h2 id="infoTitle">Quick guide</h2>
-    <p>Drop in a song or press <strong>Demo</strong>. Switch modes at the top of the panel while the music plays.</p>
-    <section class="gsonly">
-      <h3>Reaction-Diffusion <span id="infoReaction"></span></h3>
-      <p>Use the arrow under <strong>Reaction-Diffusion</strong> or the Kinetics menu to change reactions. Choose <strong>Manual</strong> to try presets or move the sliders yourself.</p>
-      <p class="kgs"><strong>Feed (F)</strong> adds fresh material. Higher <strong>loss (L)</strong> makes spots fade faster. <strong>Loss swing</strong> changes the loss rate depending on which way a swirl spins.</p>
-      <p class="kgs">With <strong>Music</strong>, brightness controls feed and volume helps set loss. <strong>Pattern persistence</strong> helps fading patterns survive quiet passages.</p>
-      <p>Raise <strong>Stir gain</strong> for stronger swirls. Turn on <strong>Kick shockwaves</strong> for ripples on the beat.</p>
-      <div class="eq gsonly" id="eqRD" aria-label="Model equations">a<sub>t</sub> + u·∇a = D<sub>a</sub>Δa − ab² + F(1−a)<br>b<sub>t</sub> + u·∇b = D<sub>b</sub>Δb + ab² − (F+L)b<br>ω<sub>t</sub> + u·∇ω = νΔω − μω + Σ<sub>b</sub> A<sub>b</sub>(t) f<sub>b</sub></div>
-    </section>
-    <section class="mfgonly">
-      <h3>Aggregation-diffusion</h3>
-      <p>Adjust <strong>Cluster scale</strong> to change the size of the groups. Raise <strong>Pull</strong> to draw them together more strongly. Try <strong>Kick pulse</strong> for a burst of movement on each kick.</p>
-        <div class="eq mfgonly" aria-label="Model equations">m<sub>t</sub> = ∇·( m ∇ 𝓜∗(ν log m + λm + K∗m) )<br>K̂(k,t) = −max<sub>b</sub> D<sub>b</sub>(t) e<sup>−(|k|−k<sub>b</sub>)²/2s<sub>b</sub>²</sup></div>
-    </section>
-    <section class="claonly">
-      <h3>Chladni plate</h3>
-      <p>Open <strong>Stir the sand</strong> to adjust how closely the grains follow the flow. Raise <strong>Pitch scale</strong> for finer shapes. Raise <strong>Settle</strong> for clearer lines or <strong>Bounce</strong> for more motion. Press <strong>Reseed</strong> to watch a pattern form again.</p>
-        <div class="eq claonly" aria-label="Model equations">u<sub>tt</sub> = −DΔ²u − γu<sub>t</sub> + f(t) δ(x − x<sub>0</sub>)<br>A²(x) = Σ<sub>s</sub> W<sub>s</sub>(t) ( Σ<sub>n²+m²=s</sub> φ<sub>nm</sub>(x<sub>0</sub>) φ<sub>nm</sub>(x) )²<br>dX = −χ∇A² dt + √(2κ(A² + ε)) dW</div>
-    </section>
-    <p><strong>Audio bands</strong> lets you give the bass or treble more influence.<span class="gsonly"> Lower k makes larger swirls.</span><span class="mfgonly"> Lower k makes larger clusters.</span></p>
-    <p>Press <strong>R</strong> to start a fresh pattern, <strong>H</strong> to hide the controls or <strong>E</strong> to record with sound.</p>
-    <nav aria-label="Documentation">
-      <a href="https://github.com/gflanagin/Musical-PDEs/blob/main/docs/USER_GUIDE.md" target="_blank" rel="noopener">User guide</a>
-    </nav>
+<div id="info" hidden role="dialog" aria-label="User guide">
+  <div class="guideCols">
+    <nav id="guideNav" aria-label="Guide pages"></nav>
+    <article id="guideText" tabindex="-1"></article>
   </div>
+  <button id="infoClose" aria-label="Close the guide" title="Close (Esc)">Close</button>
 </div>
 
 <style>
@@ -678,7 +677,7 @@ body.rec #recMask{outline-color:#e0453a}
   <div class="st-bar" id="stToolbar">
     <span class="st-caption">Timeline</span>
     <label class="st-grp">BPM <input type="number" id="stBpm" min="40" max="250" step="0.01" aria-label="Tempo in BPM"></label><span class="st-grp"><button id="stTap" title="Tap along from the first beat of a bar (while paused: put the bar line at the playhead)">Tap</button><button id="stNudgeL" aria-label="Move the grid earlier" title="Move the grid 10 ms earlier (Shift: one beat)">◂</button><button id="stNudgeR" aria-label="Move the grid later" title="Move the grid 10 ms later (Shift: one beat)">▸</button><button id="stGridAuto" hidden title="Use the tempo estimated from the kicks again">Auto</button></span>
-    <label class="st-grp" title="First bar line in milliseconds. Shift-drag the song waveform to move the grid directly.">Offset <input type="range" id="stOffset" min="0" max="2000" step="1" value="0"><input type="number" id="stOffsetMs" step="1" aria-label="Grid offset in milliseconds"> ms</label>
+    <label class="st-grp" title="First bar line in milliseconds. Shift-drag the song waveform to move the grid directly; Ctrl-drag it to change the BPM.">Offset <input type="range" id="stOffset" min="0" max="2000" step="1" value="0"><input type="number" id="stOffsetMs" step="1" aria-label="Grid offset in milliseconds"> ms</label>
     <label class="st-chk" title="Points and kicks snap to the grid (hold Alt while dragging to place freely)">Snap <select id="stSnap"><option value="0">Off</option><option value="4">Bar</option><option value="1">Beat</option><option value="0.5">1/2</option><option value="0.25">1/4</option><option value="0.125">1/8</option></select></label>
     <button id="stArm" aria-pressed="false" title="Record slider moves (by hand or MIDI) into lanes while the song plays">● Arm</button>
     <button id="stBackAll" hidden title="Sliders moved by hand follow their lanes again"></button>
@@ -792,8 +791,9 @@ body.rec #recMask{outline-color:#e0453a}
     <span id="kpInfo" class="st-dim"></span>
     <button id="kpApply" class="pri">Copy</button>
   </div>
-  <div id="stKickHelp" class="st-info" popover="manual" role="tooltip"><b>Kick lane</b><dl><dt>Click</dt><dd>Add a kick</dd><dt>Drag</dt><dd>Move it; up or down sets its strength</dd><dt>Double-click</dt><dd>Delete it</dd><dt>Right-click</dt><dd>Copy, paste here or set the kick type</dd><dt><kbd>Shift</kbd> + click</dt><dd>Select a range of kicks</dd><dt><kbd>Ctrl</kbd> + click</dt><dd>Add a kick to the selection or take it out</dd><dt><kbd>1</kbd>–<kbd>9</kbd></dt><dd>Give the selected kicks that kick type</dd><dt><kbd>Ctrl</kbd> + <kbd>C</kbd> / <kbd>V</kbd></dt><dd>Copy the selected kicks; paste at the playhead</dd><dt><kbd>Alt</kbd> + drag</dt><dd>Ignore Snap</dd><dt><kbd>Ctrl</kbd> + <kbd>Z</kbd> / <kbd>Y</kbd></dt><dd>Undo, redo</dd></dl></div>
+  <div id="stKickHelp" class="st-info" popover="manual" role="tooltip"><b>Kick lane</b><dl><dt>Click</dt><dd>Add a kick</dd><dt>Drag</dt><dd>Move it; up or down sets its strength</dd><dt>Double-click</dt><dd>Delete it</dd><dt>Right-click</dt><dd>Copy, paste here or set the kick type</dd><dt><kbd>Ctrl</kbd> + click</dt><dd>Select from the selected kick to here</dd><dt><kbd>Shift</kbd> + click</dt><dd>Select one more kick, or unselect it</dd><dt><kbd>1</kbd>–<kbd>9</kbd></dt><dd>Give the selected kicks that kick type</dd><dt><kbd>Ctrl</kbd> + <kbd>C</kbd> / <kbd>V</kbd></dt><dd>Copy the selected kicks; paste at the playhead</dd><dt><kbd>Alt</kbd> + drag</dt><dd>Ignore Snap</dd><dt><kbd>Ctrl</kbd> + <kbd>Z</kbd> / <kbd>Y</kbd></dt><dd>Undo, redo</dd></dl></div>
   <div id="keHelp" class="st-info" popover="manual" role="tooltip"><b>Envelope</b><dl><dt>Click</dt><dd>Add a point on the curve; its shape stays</dd><dt>Drag a point</dt><dd>Move it</dd><dt>Click a point</dt><dd>Select it, or deselect it</dd><dt>Double-click a point</dt><dd>Delete it</dd><dt><kbd>Tab</kbd></dt><dd>Show or hide the selected point's value</dd><dt><kbd>Shift</kbd> + drag a point</dt><dd>Slide it along the curve</dd><dt><kbd>Shift</kbd> + drag the line</dt><dd>Bend it between two points</dd><dt><kbd>Ctrl</kbd> + click</dt><dd>Select from the selected point to here</dd><dt>Drag the box</dt><dd>Move the selection; its edges and corners stretch it</dd><dt><kbd>Shift</kbd> + drag the box</dt><dd>Place a copy; the rest of the curve stays</dd><dt><kbd>Ctrl</kbd> + <kbd>C</kbd></dt><dd>Copy the selection, or the whole curve</dd><dt><kbd>Ctrl</kbd> + <kbd>V</kbd></dt><dd>Paste at the selected point, or from the start</dd><dt>Right-click</dt><dd>Copy or paste here</dd><dt><kbd>Esc</kbd></dt><dd>Clear the selection</dd><dt><kbd>Ctrl</kbd> + <kbd>Z</kbd> / <kbd>Y</kbd></dt><dd>Undo, redo</dd></dl></div>
+  <div id="stSongInfo" class="st-info" popover="manual" role="tooltip"><b>Song and beat grid</b><dl><dt>Click or drag</dt><dd>Move the playhead</dd><dt><kbd>Shift</kbd> + drag</dt><dd>Slide the beat grid to line it up with the song</dd><dt><kbd>Ctrl</kbd> + drag</dt><dd>Stretch or squeeze the grid to change the BPM; the first bar line stays put</dd><dt><kbd>Ctrl</kbd> + scroll</dt><dd>Zoom</dd><dt><kbd>Shift</kbd> + scroll</dt><dd>Move along the song</dd></dl></div>
   <div id="stLaneInfo" class="st-info" popover="manual" role="tooltip"><b>Every parameter lane</b><dl><dt>Click</dt><dd>Add a point on the curve; its shape stays</dd><dt>Drag a point</dt><dd>Move it</dd><dt>Click a point</dt><dd>Select it, or deselect it</dd><dt>Double-click a point</dt><dd>Delete it</dd><dt><kbd>Tab</kbd></dt><dd>Show or hide the selected point's value</dd><dt><kbd>Shift</kbd> + drag a point</dt><dd>Slide it along the curve</dd><dt><kbd>Shift</kbd> + drag the line</dt><dd>Bend it between two points</dd><dt><kbd>Shift</kbd> + click an audio curve</dt><dd>Turn it into a straight line</dd><dt><kbd>Ctrl</kbd> + click</dt><dd>Select from the selected point to here</dd><dt>Drag the box</dt><dd>Move the selection; its edges and corners stretch it</dd><dt><kbd>Shift</kbd> + drag the box</dt><dd>Place a copy; the rest of the curve stays</dd><dt><kbd>Ctrl</kbd> + <kbd>C</kbd> / <kbd>V</kbd></dt><dd>Copy; paste at the selected point</dd><dt>Right-click</dt><dd>Copy or paste here</dd><dt><kbd>Esc</kbd></dt><dd>Clear the selection</dd><dt><kbd>Alt</kbd> + drag</dt><dd>Ignore Snap</dd><dt><kbd>Ctrl</kbd> + <kbd>Z</kbd> / <kbd>Y</kbd></dt><dd>Undo, redo</dd><dt>Scroll</dt><dd>Move through the lanes</dd><dt><kbd>Ctrl</kbd> + scroll, or pinch</dt><dd>Zoom the timeline</dd><dt><kbd>Shift</kbd> + scroll</dt><dd>Move along the timeline</dd></dl></div>
   <div id="stWelcome" hidden>
     <svg width="48" height="32" viewBox="0 0 48 32" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M3 14v4m6-10v16M15 5v22m6-15v8M27 2v28m6-20v12m6-15v18m6-12v6"/></svg>
@@ -801,7 +801,7 @@ body.rec #recMask{outline-color:#e0453a}
     <button data-forward="pick">Choose song</button><button data-forward="demo">Demo</button>
   </div>
   <div id="stRows">
-    <div class="st-row"><div class="st-head"><div class="st-name"><b>Song</b><span id="stClock">0:00.00</span></div></div><div class="st-cv"><canvas id="stRuler" style="height:54px" title="Click to seek. Shift-drag to slide the grid. Ctrl + scroll to zoom."></canvas><div class="st-hs" data-size="song" title="Drag to resize · double-click to reset"></div></div></div>
+    <div class="st-row"><div class="st-head"><div class="st-name"><b>Song</b><span id="stClock">0:00.00</span></div><button type="button" class="st-i" data-info="stSongInfo" aria-label="Song and beat grid controls">i</button></div><div class="st-cv"><canvas id="stRuler" style="height:54px" aria-label="Song waveform"></canvas><div class="st-hs" data-size="song" title="Drag to resize · double-click to reset"></div></div></div>
     <div class="st-row" id="ksRow" hidden>
       <div class="st-head"><div class="st-name"><b>Sections</b><span class="st-dim">Drag to draw or resize</span></div><button id="ksAdd" title="Add a section at the playhead">+ Add</button></div>
       <canvas id="ksTrack" style="height:34px" title="Drag empty space to create a section. Drag a section to move it or an edge to resize it. Double-click to edit its kicks, right-click to delete it. Hold Alt to ignore snapping."></canvas>
@@ -815,7 +815,7 @@ body.rec #recMask{outline-color:#e0453a}
         <option value="2">Every 2nd</option><option value="4">Every 4th</option><option value="8">Every 8th</option><option value="clear">Clear</option>
       </select>
       <span class="st-dim">Assign</span><span id="kbTypes"></span>
-      <span class="st-dim">Shift for range · Ctrl to toggle · 1–9 to assign</span>
+      <span class="st-dim">Ctrl for range · Shift to toggle · 1–9 to assign</span>
     </div>
     <button id="stAdd" title="Add another lane">+ Add lane</button>
     <p id="stEmpty" class="st-dim">Choose a parameter, then click its lane to draw a curve. Use <b>Options</b> to follow the music.</p>
@@ -843,7 +843,7 @@ body.rec #recMask{outline-color:#e0453a}
     <select id="rdChem"><option value="512">512²</option><option value="1024">1024²</option><option value="2048">2048²</option></select>
     <label for="rdFlow">Flow grid</label>
     <select id="rdFlow"><option value="64">64²</option><option value="128">128²</option><option value="256">256²</option><option value="512">512²</option></select>
-    <label for="rdLook">Look</label><select id="rdLook"><option value="">As now</option></select>
+    <label for="rdLook">Look preset</label><select id="rdLook"><option value="">As now</option></select>
     <label for="rdQuality">Quality</label>
     <select id="rdQuality"><option value="q20">High: constant quality</option><option value="q16">Master: near-lossless (largest)</option><option value="b40">Small: 40 Mbit/s (visibly compressed)</option></select>
     <label for="rdSmooth">Smooth fine grids</label><label class="chk"><input type="checkbox" id="rdSmooth"> Average the cells under each pixel</label>
@@ -863,7 +863,7 @@ body.rec #recMask{outline-color:#e0453a}
    A flat DAW-style device panel layered over the base styles above, via <body data-theme="studio">:
    custom sliders with a filled portion (--p, set by fillRange in src/ui.ts), square toggles, segmented
    meters and section title bars. */
-body[data-theme] #panel,body[data-theme] #bar,body[data-theme] #info .card{backdrop-filter:none;-webkit-backdrop-filter:none}
+body[data-theme] #panel,body[data-theme] #bar,body[data-theme] #info{backdrop-filter:none;-webkit-backdrop-filter:none}
 body[data-theme] input[type=range]{-webkit-appearance:none;appearance:none;background:transparent;height:26px;cursor:pointer}
 body[data-theme] input[type=range]::-webkit-slider-runnable-track{height:var(--trk-h);border-radius:var(--trk-r);background:linear-gradient(to right,var(--trk-fill) var(--p,0%),var(--trk-bg) var(--p,0%));box-shadow:var(--trk-sh,none)}
 body[data-theme] input[type=range]::-moz-range-track{height:var(--trk-h);border-radius:var(--trk-r);background:linear-gradient(to right,var(--trk-fill) var(--p,0%),var(--trk-bg) var(--p,0%));box-shadow:var(--trk-sh,none)}
@@ -887,7 +887,7 @@ body[data-theme=studio]{--ink:#e7e8ea;--dim:#9a9ea5;--line:#33353a;--acc:#aa89e2
   --cb-s:14px;--cb-r:2px;--cb-off:#141517;--cb-bd:#55585e;--cb-on:#aa89e2 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M1.6 5.3l2.2 2.2 4.6-4.9' fill='none' stroke='%23151515' stroke-width='1.8'/%3E%3C/svg%3E") center/10px no-repeat;--cb-on-bd:#aa89e2;
   --mt-off:#141517;--mt-on:linear-gradient(to top,#5bd16d 0 65%,#e0d04a 65% 85%,#ff5a4a 85%);--seg-on:2px;--seg-p:3px;
   --map-pt:#aa89e2;--map-curve:rgba(150,185,255,.6);--map-trail:rgba(255,143,63,.5)}
-body[data-theme=studio] #panel,body[data-theme=studio] #bar,body[data-theme=studio] #info .card{background:rgba(30,31,34,.98);border:1px solid #0c0d0e;border-radius:4px;box-shadow:inset 0 0 0 1px #2d2f33,0 10px 26px rgba(0,0,0,.45)}
+body[data-theme=studio] #panel,body[data-theme=studio] #bar,body[data-theme=studio] #info{background:rgba(30,31,34,.98);border:1px solid #0c0d0e;border-radius:4px;box-shadow:inset 0 0 0 1px #2d2f33,0 10px 26px rgba(0,0,0,.45)}
 body[data-theme=studio] #panel{font-size:12.5px}
 body[data-theme=studio] #panel h1{font:600 14px/1.2 Inter,sans-serif;letter-spacing:.01em}
 body[data-theme=studio] #panel .sub{font-size:11.5px}
@@ -1000,7 +1000,7 @@ body.vj.bare #vj{display:none}body.vj.bare::after{content:none}
   <strong id="playBrand"></strong>
   <nav class="ctTabs" aria-label="Workspace"><button aria-pressed="true" id="playHome">Play</button><button id="studioHome" aria-pressed="false">Studio</button><button data-forward="vjBtn">VJ</button></nav>
   <nav id="playModes" class="ctTabs" aria-label="Simulation"></nav>
-  <button data-forward="infoBtn">Info</button><button data-forward="reseed">Reseed</button>
+  <button data-forward="infoBtn" aria-controls="info" aria-expanded="false">Guide</button><button data-forward="reseed">Reseed</button>
   <button data-forward="hide" title="Hide all panels (H)">Hide UI</button>
   <button data-forward="fullBtn" aria-label="Full screen" title="Full screen (F)">⛶</button>
 </header>
@@ -1022,7 +1022,7 @@ body[data-theme=studio]{
  --cb-on-bd:var(--acc);--map-pt:var(--acc);--map-trail:rgba(170,137,226,.5);
  --desk:#141517;--strip:#0e0f11;--top:56px;--bottom:68px;--rack:clamp(168px,25vh,222px);--head:114px;
 }
-body[data-theme=studio] :is(#panel,#bar,#info .card,#studio,#recMenu,#renderDlg,#ke){
+body[data-theme=studio] :is(#panel,#bar,#info,#studio,#recMenu,#renderDlg,#ke){
  background:var(--desk);border-color:var(--line);border-radius:2px;box-shadow:none
 }
 body[data-theme=studio] :is(button:not(.sec-t),select){background:#222327;border-color:var(--line);border-radius:2px}
@@ -1146,13 +1146,13 @@ body:not(.mfg,.cla) #reactionSlot .row{display:block;position:absolute;inset:aut
 #panel #fkh,#panel .groupTitle,#panel #gainLabel,#panel :is(#eddyMap,#clusterMap)>p.sub2:first-child{
  font-size:14px;font-weight:600;color:var(--ink);line-height:1.4
 }
-#eddyMap .sub2{display:flex;align-items:center;gap:6px}
-#eddyMap .waveHelp{
+#panel :is(#eddyMap,#clusterMap) .sub2{display:flex;align-items:center;gap:6px}
+#panel .waveHelp{
  display:inline-grid;place-items:center;flex:none;width:16px;height:16px;border:1px solid currentColor;
  border-radius:50%;font:italic 600 11px Georgia,serif;color:var(--dim);cursor:help
 }
-#eddyMap .waveHelp:is(:hover,:focus-visible){color:var(--acc)}
-#eddyHint{width:min(250px,calc(100vw - 12px));padding:8px 10px;line-height:1.45}
+#panel .waveHelp:is(:hover,:focus-visible){color:var(--acc)}
+#panel .waveHint{width:min(250px,calc(100vw - 12px));padding:8px 10px;line-height:1.45}
 #panel #fkh{margin:0;padding:0;border:0;background:none}
 #panel #geoBands summary{font-size:13px;font-weight:600}
 #panel .opt>.sec-body{border:0;margin:0 0 8px;padding:0 0 0 24px}
@@ -1174,6 +1174,11 @@ body.contour #panel #flowTitle{margin-top:14px}
 @media(max-height:700px){
  body.contour{--head:94px;--top:46px;--bottom:56px}
  body.contour #playHead{padding-top:4px}
+}
+/* The guide keeps one place in Play and Studio: over the picture in Play, over the left side of Studio. */
+body.contour #info{
+ inset:var(--top) auto var(--bottom) 0;width:min(600px,calc(100% - var(--sidebar,360px)));
+ border-width:0 1px 0 0;border-radius:0
 }
 /* Studio uses the space on either side of the native-aspect preview.
    These controls are the original inputs, so automation and MIDI stay connected. */
@@ -9740,34 +9745,31 @@ fn cw(x: f32) -> vec4f {   // Catmull-Rom weights
       for (const map of spatialMaps) {
         const { id, label, max } = map;
         const panel = $(id + "Map");
-        const hint = `Lower k makes larger shapes. Meters show the final k (1 to ${max}).`;
-        const vortex = id === "eddy";
-        const info2 = vortex ? '<span class="waveHelp" tabindex="0" role="img" aria-label="About vortex wavenumbers" aria-describedby="eddyHint">i</span>' : "";
-        panel.innerHTML = `<p class="sub2">${label} wavenumber per band${info2}</p>` + (vortex ? `<div id="eddyHint" class="st-info" role="tooltip" popover="manual">${hint}</div>` : `<p class="sub">${hint}</p>`) + BAND_NAMES.map((name, i) => {
+        const hint = `Lower k makes larger ${id === "eddy" ? "vortices" : "clusters"}. Meters show the final k (1 to ${max}).`;
+        const info = `<span class="waveHelp" tabindex="0" role="img" aria-label="About ${label.toLowerCase()} wavenumbers" aria-describedby="${id}Hint">i</span>`;
+        panel.innerHTML = `<p class="sub2">${label} wavenumber per band${info}</p><div id="${id}Hint" class="st-info waveHint" role="tooltip" popover="manual">${hint}</div>` + BAND_NAMES.map((name, i) => {
           const key = id + "K" + i;
           return `<div class="row"><label for="${key}">${name}</label><input type="range" id="${key}" aria-label="${label} wavenumber for ${name}" min="1" max="${max}" step="1" value="${SHELLS[i]}"><output id="${key}v"></output></div>`;
         }).join("") + `<div class="chips"><button>Reset ${label.toLowerCase()} scale and bands</button></div>`;
-        if (vortex) {
-          const icon = panel.querySelector(".waveHelp"), tip = $("eddyHint");
-          const show = () => {
-            const r = icon.getBoundingClientRect();
-            if (!tip.matches(":popover-open")) tip.showPopover();
-            tip.style.left = Math.max(6, Math.min(r.right - tip.offsetWidth, innerWidth - tip.offsetWidth - 6)) + "px";
-            tip.style.top = (r.top > tip.offsetHeight + 12 ? r.top - tip.offsetHeight - 6 : r.bottom + 6) + "px";
-          };
-          const hide = () => {
-            if (tip.matches(":popover-open")) tip.hidePopover();
-          };
-          icon.onmouseenter = show;
-          icon.onmouseleave = icon.onblur = hide;
-          icon.onfocus = () => {
-            if (icon.matches(":focus-visible")) show();
-          };
-          icon.onkeydown = (e) => {
-            if (e.key === "Escape") hide();
-          };
-          $("panel").addEventListener("scroll", hide, true);
-        }
+        const icon = panel.querySelector(".waveHelp"), tip = $(id + "Hint");
+        const show = () => {
+          const r = icon.getBoundingClientRect();
+          if (!tip.matches(":popover-open")) tip.showPopover();
+          tip.style.left = Math.max(6, Math.min(r.right - tip.offsetWidth, innerWidth - tip.offsetWidth - 6)) + "px";
+          tip.style.top = (r.top > tip.offsetHeight + 12 ? r.top - tip.offsetHeight - 6 : r.bottom + 6) + "px";
+        };
+        const hide = () => {
+          if (tip.matches(":popover-open")) tip.hidePopover();
+        };
+        icon.onmouseenter = show;
+        icon.onmouseleave = icon.onblur = hide;
+        icon.onfocus = () => {
+          if (icon.matches(":focus-visible")) show();
+        };
+        icon.onkeydown = (e) => {
+          if (e.key === "Escape") hide();
+        };
+        $("panel").addEventListener("scroll", hide, true);
         const keys = [id + "Scale", ...SHELLS.map((_, i) => id + "K" + i)];
         keys.forEach((key, i) => {
           bind(key, key, i ? (v) => "k=" + v : (v) => v.toFixed(2) + "×");
@@ -10009,22 +10011,6 @@ fn cw(x: f32) -> vec4f {   // Catmull-Rom weights
       $("fkMusic").addEventListener("click", () => setFK(true));
       $("fkManual").addEventListener("click", () => setFK(false));
       setFK(prm.audioFK);
-      const info = $("info");
-      let infoFrom = null;
-      const showInfo = (on) => {
-        info.hidden = !on;
-        if (on) {
-          info.querySelector(".card").scrollTop = 0;
-          infoFrom = document.activeElement;
-          $("infoClose").focus();
-        } else if (infoFrom) infoFrom.focus();
-      };
-      $("infoBtn").addEventListener("click", () => showInfo(true));
-      $("infoClose").addEventListener("click", () => showInfo(false));
-      info.addEventListener("click", (e) => {
-        if (e.target === info) showInfo(false);
-      });
-      this.showInfo = showInfo;
       $("splats").addEventListener("change", (e) => prm.splats = e.target.checked);
       $("turing").addEventListener("change", (e) => {
         prm.turing = e.target.checked;
@@ -10088,10 +10074,6 @@ fn cw(x: f32) -> vec4f {   // Catmull-Rom weights
       setKin($("kin-sel").value || prm.kin, true);
       addEventListener("keydown", (e) => {
         if (e.target.tagName === "INPUT" && e.target.type !== "range" && e.target.type !== "checkbox") return;
-        if (!info.hidden) {
-          if (e.key === "Escape") showInfo(false);
-          return;
-        }
         if (e.code === "Space") {
           e.preventDefault();
           togglePlay();
@@ -10393,9 +10375,6 @@ fn cw(x: f32) -> vec4f {   // Catmull-Rom weights
     $("rFl").textContent = M.P[0];
     $("rkl").textContent = M.P[1];
     $("rdl").innerHTML = M.dist.lbl;
-    const omega = "<br>ω<sub>t</sub> + u·∇ω = νΔω − μω + Σ<sub>b</sub> A<sub>b</sub>(t) f<sub>b</sub>";
-    $("infoReaction").textContent = "(" + M.name + ")";
-    $("eqRD").innerHTML = M.eq + (id === "gs" ? omega : omega.replace("u·", "v·"));
     mapC.setAttribute("aria-label", `${M.name} parameter map (${M.map.xl} across, ${M.map.yl} up) with its thresholds and the current point`);
     if (prm.mode === "gs") $("sub").textContent = M.sub;
     sim.trail = [];
@@ -12072,7 +12051,7 @@ fn cw(x: f32) -> vec4f {   // Catmull-Rom weights
       }
       return h + "</div>";
     }
-    function render() {
+    function render2() {
       const md = MAIN[prm.mode] ? prm.mode : "gs", gs = md === "gs", perf = midi.perf;
       top.textContent = (gs ? "Stirred RD · " + RD[prm.kin].name : TITLE[md]) + " · " + $("fps").textContent;
       let h = `<div class="ln"><span class="dot" style="opacity:${feat.flash > 0.05 ? 1 : 0.2}"></span>` + (audio2.buffer ? `<span class="b pl" data-a="play" title="Play / pause (Space)">${audio2.playing ? '<svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-label="Pause"><path d="M2 1h4v12H2zm6 0h4v12H8z"/></svg>' : "▶"}</span><span class="tr">${esc(audio2.name)}</span><span class="dim">${esc($("time").textContent)}</span>` : '<span class="dim">No song loaded</span>') + "</div>";
@@ -12114,8 +12093,8 @@ fn cw(x: f32) -> vec4f {   // Catmull-Rom weights
       timer = 0;
       shown = "";
       if (on) {
-        timer = setInterval(render, 100);
-        render();
+        timer = setInterval(render2, 100);
+        render2();
       }
       $("midiHud").hidden = true;
       midi.hudHook = on ? (s) => (say(s), true) : null;
@@ -12179,7 +12158,7 @@ fn cw(x: f32) -> vec4f {   // Catmull-Rom weights
             arm = false;
           } else midi.recallPreset(i);
           shown = "";
-          render();
+          render2();
         }, { once: true });
         return;
       } else if (a === "pad") {
@@ -12188,7 +12167,7 @@ fn cw(x: f32) -> vec4f {   // Catmull-Rom weights
         return;
       }
       shown = "";
-      render();
+      render2();
     });
     root.addEventListener("click", (e) => {
       const b = e.target.closest("button");
@@ -12199,19 +12178,19 @@ fn cw(x: f32) -> vec4f {   // Catmull-Rom weights
         save();
         b.setAttribute("aria-pressed", st.pads);
         shown = "";
-        render();
+        render2();
       } else if (b.id === "vjExit") set2(false);
     });
     padsB.setAttribute("aria-pressed", st.pads);
     $("vjBtn").addEventListener("click", () => set2(true));
     addEventListener("keydown", (e) => {
       if (e.target.tagName === "INPUT" && e.target.type !== "range" && e.target.type !== "checkbox") return;
-      if (e.ctrlKey || e.metaKey || e.altKey || !$("info").hidden) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.key === "v" || e.key === "V") set2(!st.on);
       else if (e.key === "Escape" && arm) {
         arm = false;
         shown = "";
-        render();
+        render2();
       }
     });
     addEventListener("pagehide", () => {
@@ -12222,7 +12201,7 @@ fn cw(x: f32) -> vec4f {   // Catmull-Rom weights
       return st.on;
     }, get popped() {
       return !!pop;
-    }, popOut, dock, render, say };
+    }, popOut, dock, render: render2, say };
   })();
   window.__viz.vj = vj;
 
@@ -12432,7 +12411,7 @@ fn cw(x: f32) -> vec4f {   // Catmull-Rom weights
     if (vjB) vjB.addEventListener("click", toggle);
     addEventListener("keydown", (e) => {
       if (e.target.tagName === "INPUT" && e.target.type !== "range" && e.target.type !== "checkbox") return;
-      if (e.ctrlKey || e.metaKey || e.altKey || !$("info").hidden) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.key === "e" || e.key === "E") toggle();
       else if (e.key === "Escape" && !menu.hidden) openMenu(false);
     });
@@ -12942,12 +12921,12 @@ void main(){
       return JSON.stringify({ prm, lens: lens.on, canvas: [canvas.width, canvas.height], frame: rec.st.frame });
     }
     function prepare(data, variant, cues, seed, from, log) {
-      const split2 = variant === "S12", auto = variant === "V3-auto";
+      const split3 = variant === "S12", auto = variant === "V3-auto";
       const impacts = auto ? data.events.filter((e) => e.kind === "impact") : variant === "V3" ? cues.map(({ build, impact }, id) => ({ build, raw: impact, ...MusicLab.snap(impact, data.kicks), kind: "impact", id, src: "cue" })) : [];
       impacts.sort((a, b) => a.t - b.t);
       const returns = variant === "Turing" ? data.events.filter((e) => e.kind === "impact") : [];
       log.returns = returns;
-      const pending = split2 ? data.events.concat(data.kicks.map((k) => ({ ...k, kind: "kick" }))).sort((a, b) => a.t - b.t) : impacts;
+      const pending = split3 ? data.events.concat(data.kicks.map((k) => ({ ...k, kind: "kick" }))).sort((a, b) => a.t - b.t) : impacts;
       let index = 0, lastHigh = -Infinity, lastImpact = -Infinity, release2 = 0;
       let cursor = 0, frame = 0, previous;
       while (cursor < data.kicks.length && data.kicks[cursor].t <= from) cursor++;
@@ -12964,7 +12943,7 @@ void main(){
         persist: variant === "Persist",
         health: log.health,
         random: MusicLab.streams(seed),
-        split: split2,
+        split: split3,
         forcing: log.forcing,
         events: log.events,
         kicks() {
@@ -13010,7 +12989,7 @@ void main(){
             const e = pending[index++];
             let applied = true;
             if (e.kind === "impact") {
-              if (split2) this.lowHit = 1;
+              if (split3) this.lowHit = 1;
               else {
                 release2 = this.tension || 0;
                 lastImpact = t;
@@ -13036,7 +13015,7 @@ void main(){
           const next = impacts.find((e) => t >= e.build && t < e.t);
           this.tension = next ? ((t - next.build) / (next.t - next.build)) ** 1.5 : 0;
           this.focus = Math.max(this.tension, release2 * Math.max(0, 1 - age / 0.25));
-          this.quietBreak = split2 && data.energy[Math.floor(t * 10)] < 0.1;
+          this.quietBreak = split3 && data.energy[Math.floor(t * 10)] < 0.1;
         }
       };
     }
@@ -13895,7 +13874,7 @@ void main(){
       list2.push(copy);
       return copy;
     }
-    function render() {
+    function render2() {
       if (hit && (hit !== single() || slotOf(get(), hit) !== types.editing)) hit = null;
       timeline.fillOptions(region);
       $("ksRow").hidden = !duration();
@@ -14175,7 +14154,7 @@ void main(){
       say("Copied the kick to " + to.length + (to.length > 1 ? " places." : " place."));
     };
     return {
-      render,
+      render: render2,
       draw,
       reset,
       local,
@@ -14299,13 +14278,13 @@ void main(){
     }
     function choose(i) {
       editing = i;
-      render();
+      render2();
       refresh();
     }
     function select(k, ev) {
       const ks = kicks();
-      const toggle = ev.ctrlKey || ev.metaKey;
-      if (ev.shiftKey && anchor && ks.includes(anchor)) {
+      const toggle = ev.shiftKey, range = ev.ctrlKey || ev.metaKey;
+      if (range && anchor && ks.includes(anchor)) {
         const a = ks.indexOf(anchor), b = ks.indexOf(k);
         if (!toggle) selected.clear();
         for (const q of ks.slice(Math.min(a, b), Math.max(a, b) + 1)) selected.add(q);
@@ -14315,7 +14294,7 @@ void main(){
         else selected.add(k);
         anchor = k;
       }
-      if (!toggle && !ev.shiftKey) choose(slotOf(bank(), k));
+      if (!toggle && !range) choose(slotOf(bank(), k));
       else {
         count();
         refresh();
@@ -14388,7 +14367,7 @@ void main(){
       $("kbTools").hidden = !kicks() || $("ke").hidden && Object.keys(types()).length === 1 && !selected.size;
       for (const b of $("kbTypes").children) b.disabled = !selected.size;
     }
-    function render() {
+    function render2() {
       const focused = list.contains(document.activeElement);
       list.replaceChildren();
       slots.forEach((key, i) => {
@@ -14410,7 +14389,7 @@ void main(){
           }],
           ["Color…", () => paint(ev, type.color, (v) => {
             type.color = v;
-            render();
+            render2();
             save();
           })],
           ["Duplicate", () => create(i), full2()],
@@ -14517,7 +14496,7 @@ void main(){
       refresh();
       e.target.blur?.();
     };
-    $("stEditKick").addEventListener("click", () => render());
+    $("stEditKick").addEventListener("click", () => render2());
     return {
       choose,
       open: open2,
@@ -14530,7 +14509,7 @@ void main(){
       select,
       selected,
       context,
-      render,
+      render: render2,
       assign,
       current,
       clear,
@@ -16096,6 +16075,12 @@ onmessage = (${createScanner.toString()})(FFT, KickDetector, ${JSON.stringify(BA
       draw();
       if (commit2) save();
     }
+    function stretchGrid({ t0, period, beat }, dt) {
+      const bpm = clamp(60 / Math.max(1e-3, period + dt / beat), 40, 250);
+      data.grid = normG({ bpm: +bpm.toFixed(4), t0 });
+      gridUI();
+      draw();
+    }
     function fillOptions(region) {
       const scope = $("stFillScope"), type = $("stFillType"), regions = data.bank.regions;
       if (lastRegion !== region || fillRegion && !regions.includes(fillRegion)) fillRegion = region;
@@ -16609,7 +16594,10 @@ onmessage = (${createScanner.toString()})(FFT, KickDetector, ${JSON.stringify(BA
         g.append(...opts);
         src.add(g);
       };
-      group3("Music", FEATS.map(([f, name]) => new Option(name, f)));
+      group3("Music", FEATS.filter(([f]) => f !== "kick").map(
+        // 'kick' only plays older saved lanes
+        ([f, name]) => new Option(name, f)
+      ));
       group3("Lanes", data.lanes.flatMap((x, i) => x.id && x !== l ? [new Option(`Lane ${i + 1} · ${nameOf(x.id)}`, "lane" + i)] : []));
       sec.replaceChildren(new Option("Whole song", "song"), new Option(`In view (${fmtT(view2.t0)}–${fmtT(view2.t1)})`, "view"));
       data.bank.regions.forEach((r, i) => sec.add(new Option(`${r.name} (${fmtT(r.start)}–${fmtT(r.end)})`, String(i))));
@@ -17718,7 +17706,7 @@ onmessage = (${createScanner.toString()})(FFT, KickDetector, ${JSON.stringify(BA
       document.addEventListener("pointerup", up, true);
       document.addEventListener("pointercancel", up, true);
       const ruler = $("stRuler");
-      let scrub = false, slide2 = null;
+      let scrub = false, slide2 = null, stretch2 = null;
       ruler.addEventListener("pointerdown", (ev) => {
         if (ev.button !== 0 || !song) return;
         capture(ruler, ev);
@@ -17726,16 +17714,28 @@ onmessage = (${createScanner.toString()})(FFT, KickDetector, ${JSON.stringify(BA
           slide2 = { x: px(ev), t0: grid2().t0, scale: (view2.t1 - view2.t0) / ruler.clientWidth };
           return;
         }
+        if ((ev.ctrlKey || ev.metaKey) && grid2()) {
+          const G = grid2(), period = 60 / G.bpm, scale = (view2.t1 - view2.t0) / ruler.clientWidth;
+          const beat = Math.max(1, Math.round((T2(px(ev), ruler.clientWidth) - G.t0) / period));
+          stretch2 = { x: px(ev), t0: G.t0, period, beat, scale, moved: false };
+          return;
+        }
         scrub = true;
         seek(T2(px(ev), ruler.clientWidth));
       });
       ruler.addEventListener("pointermove", (ev) => {
         if (slide2) moveGrid(slide2.t0 + (px(ev) - slide2.x) * slide2.scale, false);
-        else if (scrub) seek(T2(px(ev), ruler.clientWidth));
+        else if (stretch2) {
+          const dx = px(ev) - stretch2.x;
+          if (dx || stretch2.moved) {
+            stretch2.moved = true;
+            stretchGrid(stretch2, dx * stretch2.scale);
+          }
+        } else if (scrub) seek(T2(px(ev), ruler.clientWidth));
       });
       ruler.addEventListener("lostpointercapture", () => {
-        if (slide2) save();
-        slide2 = null;
+        if (slide2 || stretch2?.moved) save();
+        slide2 = stretch2 = null;
         scrub = false;
       });
       ruler.addEventListener("wheel", wheel, { passive: false });
@@ -18792,7 +18792,7 @@ onmessage = (${createScanner.toString()})(FFT, KickDetector, ${JSON.stringify(BA
   }
   function initContour() {
     const modes = ["gs", "mfg", "cla"];
-    const pages = {
+    const pages2 = {
       gs: { reaction: "Model", bands: "Bands", look: "Look", view: "View", tools: "Tools" },
       mfg: { crowd: "Model", bands: "Bands", look: "Look", view: "View", tools: "Tools" },
       cla: { plate: "Model", bands: "Bands", look: "Look", view: "View", tools: "Tools" }
@@ -18929,7 +18929,7 @@ onmessage = (${createScanner.toString()})(FFT, KickDetector, ${JSON.stringify(BA
       page = key;
       panel.dataset.page = key;
       panel.scrollTop = 0;
-      mark($("playTabs"), Object.keys(pages[mode]).indexOf(key));
+      mark($("playTabs"), Object.keys(pages2[mode]).indexOf(key));
       for (const section of panel.querySelectorAll("#pc2 section[data-sec]")) {
         const id = section.dataset.sec;
         section.classList.toggle("currentPage", id === key || key === "reaction" && id === "flow" || key === "bands" && id.endsWith("bands"));
@@ -18945,7 +18945,7 @@ onmessage = (${createScanner.toString()})(FFT, KickDetector, ${JSON.stringify(BA
       $("playName").textContent = $("mode-sel").selectedOptions[0].textContent;
       $("playIndex").textContent = "0" + (i + 1) + " / Simulation";
       modeButtons.forEach((button, j) => button.setAttribute("aria-pressed", String(i === j)));
-      const tabs = pages[mode];
+      const tabs = pages2[mode];
       buttons($("playTabs"), Object.values(tabs), (j) => showPage(Object.keys(tabs)[j]));
       showPage(page in tabs ? page : Object.keys(tabs)[0]);
       mountBank();
@@ -18962,7 +18962,7 @@ onmessage = (${createScanner.toString()})(FFT, KickDetector, ${JSON.stringify(BA
     });
     $("playHome").onclick = () => {
       if (body.classList.contains("studio")) $("stClose").click();
-      else showPage(Object.keys(pages[mode])[0]);
+      else showPage(Object.keys(pages2[mode])[0]);
     };
     $("studioHome").onclick = () => {
       if (!body.classList.contains("studio")) $("studioBtn").click();
@@ -19037,6 +19037,149 @@ onmessage = (${createScanner.toString()})(FFT, KickDetector, ${JSON.stringify(BA
     ui.syncFaders = syncFaders;
   }
   initContour();
+
+  // docs/USER_GUIDE.md
+  var USER_GUIDE_default = "# Musical PDEs\n\nThe app shows this guide too. Press **Guide** and it opens at the mode you are using.\n\n## Getting started\n\nPress **Demo** or drop a song onto the page. Switch modes at the top while the music plays.\n\n| Mode | What you see |\n| --- | --- |\n| [Reaction-Diffusion](#reaction-diffusion) | Music stirs spots, stripes and spirals into swirls. It has four reactions to choose from. |\n| [Aggregation-diffusion](#aggregation-diffusion) | A crowd gathers into clusters. Each part of the music makes its own size. |\n| [Chladni plate](#chladni-plate) | Sand settles along the quiet lines of a vibrating plate. |\n\n### Find your way around\n\n- The sidebar on the right holds the settings. **Model** has the simulation itself, **Bands** sets how strongly each part of the music counts, **Look** has colors and lighting, **View** has 3D surfaces and lens effects, and **Tools** has presets, MIDI and readouts.\n- The six faders under **Live controls**, at the bottom of the sidebar, are quick copies of sliders from the settings. Three buttons above them choose which six you see. **Main** has the most useful sliders for the current mode. **Motion** has zoom, spin, twist and other camera effects. **Bands** has the strength of each audio band.\n- Click the name under a fader to put a different slider there. Moving a **Motion** fader also turns its effect on.\n- Drag the divider to resize the sidebar. Double-click it to reset. Its width and your fader choices are saved on this device. Smaller windows use a compact panel without the faders.\n- The picture fills the available space and crops the edges as needed. Press **H** to hide the entire interface and see the full frame. Press it again to bring the controls back.\n- Press **S** or choose **Studio** at the top to plan changes along a song's timeline. See [Studio](#studio).\n\nIf playback stutters, lower **Flow grid** or **Cell budget** in Reaction-Diffusion. On the plate, try fewer **Sand grains**.\n\n## Reaction-Diffusion\n\nTwo chemicals react and spread while the music stirs them. Bass makes large swirls and treble makes small ones. Use the arrow under the mode name to change the reaction.\n\n- **Stir gain** sets how hard the music drives the flow. Turn it up to stretch spots into ribbons.\n- **Flow speed** changes how fast patterns travel. **Idle reaction** changes how fast they grow or fade.\n- Turn on **Kick shockwaves** to send a wave out from each kick. It speeds up the reaction and pushes the pattern as it passes.\n- Choose **Music** to let the song move the two reaction settings, or **Manual** to pick a preset and move them yourself. The dot on the map shows where you are. Turn off **Show map** to hide it.\n- **Onsets drop new seeds** adds small disturbances at random places when a new sound starts, such as a drum hit. Stronger hits add more. They grow into new spots, bumps or waves, depending on the reaction. Turn it off to leave the pattern to itself.\n- Turn on **Image** and pick a logo, or drop one onto the page, to grow patterns inside it. Try **Invert** if the background fills instead.\n\n### Gray-Scott\n\nChemical **b** makes more of itself by using up **a**. **Feed (F)** adds fresh **a**, and **loss (L)** removes **b**. Spots, worms and mazes appear where growth and loss nearly balance.\n\n- With **Music**, brighter sounds lower **F** for finer waves. Louder music lowers **L** to help the pattern fill in.\n- For a steadier look, choose **Manual** and pick a preset. Raise **L** a little to make spots fade faster. Lower it to help them last.\n- **Loss swing** makes the loss rate depend on which way a swirl spins.\n- **Pattern persistence** starts on and slows fading when few spots remain. It works with **Music**. If the screen goes blank, press **R**.\n- **Fill limiter** does the opposite. With **Music**, it slowly raises **L** while the pattern covers more than about half the screen, which thins it out. It starts off.\n\nThe curve on the map marks where a uniform mix can no longer keep **b** alive. Many of the best patterns sit close to it.\n\n### Brusselator\n\nThis reaction can start patterns on its own. The second chemical spreads eight times faster than the first, so small bumps grow into evenly spaced spots and stripes. This is a Turing instability. It starts once **B** passes about 2.9.\n\n- With **Music**, louder music raises **B** and brings the pattern out. Brighter sounds lower **s** for finer detail.\n- With **Manual**, start at **spots** and raise **B** slowly to see spots join into a labyrinth.\n- **B swing by ω** raises **B** in swirls that spin one way and lowers it in the others. Near the threshold, only some swirls carry a pattern.\n- **Turing crossing on bass returns** holds the pattern back just before the bass comes in, then releases it. Load a song and choose **Music** to use it.\n\nThe two lines on the map mark where patterns start and where the uniform mix would begin to oscillate.\n\n### Barkley\n\nThis is an excitable medium, like heart tissue or a stadium wave. A strong enough push sets off a wave. The medium behind it needs time to recover before it can fire again. A broken wave curls into a spiral.\n\n- With **Music**, louder music lowers the threshold **b** for faster waves and tighter spirals. Brighter sounds lower **a** for thinner bands.\n- With **Manual**, compare **spirals** with **fragile**, where waves break easily.\n\nPast the curve on the map, waves die out before they can travel.\n\n### Complex Ginzburg-Landau\n\nEvery point swings back and forth like a small pendulum and pulls on its neighbors. Color shows where each point is in its swing. Spirals turn around points where the swing stops.\n\n- With **Music**, quiet passages keep the spirals smooth and loud ones break them into turbulence. Brighter sounds raise **α**.\n- With **Manual**, compare **spirals** with **turbulence**. Try **frozen** or **glass** for something calmer.\n\nThe curve on the map is where 1 + αβ = 0. Past it, neighbors can no longer stay in step. This is the Benjamin-Feir instability.\n\n## Aggregation-diffusion\n\nA crowd keeps rearranging itself to lower an interaction potential. Each person's potential depends on how everyone else is spread out, so it changes as the crowd moves. The music shapes it. Each audio band rewards clusters of its own size, large for bass and small for treble. Crowding and diffusion push back and keep clusters from collapsing. People only move, so the total never changes.\n\n- Adjust **Cluster scale** to resize the groups.\n- **Threshold** sets how strong a band must be before it forms clusters. **Pull** sets how tightly it draws them together.\n- **Speed** changes how fast the crowd moves. Turn on **Kick pulse** to give it a burst on each beat.\n- **Only the strongest bands** keeps a few cluster sizes at once so the picture stays clear. If clusters become too sharp, turn on **Peak cap**.\n- Turn on **Kick shockwaves** to push the crowd outward from each kick.\n\n## Chladni plate\n\nThe music makes a square plate vibrate at its natural frequencies. Sand bounces away from the parts that move and collects along the lines that stay still. Each shape rings at its own frequency, and higher notes ring finer shapes.\n\n- **Pitch scale** changes which shape a note rings. Raise it for larger, simpler shapes and lower it for finer ones, the same way **Vortex scale** and **Cluster scale** work.\n- Raise **Settle** for clearer lines or **Bounce** for more motion.\n- **Shells at once** mixes several resonances. One gives the cleanest shapes.\n- With **Kicks move the drive point** on, kicks shake the plate from a new place and change the figure. **Kick knock** makes the grains jump.\n- Expand **Stir the sand** to let the music's flow carry the grains. **Sand coupling** sets how closely they follow it.\n- Use **Sand from image** to start the grains in a shape.\n- Find **Sand brightness** and **Trail** in **Look**. Press **R** to pour the sand again.\n\n## Match the music\n\nThe song is split into six bands from **sub** to **air**. In every mode, low bands make large shapes and high bands make small ones.\n\n- Open **Bands** and raise a band's strength to give that part of the song more influence. In Reaction-Diffusion it drives the flow harder, in Aggregation the clusters, and on the plate the resonances in that range. Try turning down the treble to bring out the bass.\n- In Reaction-Diffusion and Aggregation, **k** sets the size of swirls or clusters. It is roughly how many fit across the simulation, so lower values make larger shapes.\n\n## Change the look\n\nThe settings in **Look** and **View** change only how the picture is drawn, except for a few 3D options that say so below. Start with a **Look preset**. It sets the colors, material, light and the sliders under them in one step. Then adjust anything you like. **Restore previous settings** brings back what you had before.\n\n### Look\n\n- **Show** picks what is drawn. In Reaction-Diffusion you can add the flow's rotation as a red and blue tint, show only the rotation, or show only the tracers. In Aggregation you can add the potential.\n- **Colors** is the palette. **Color motion** changes it over time: **Static** holds it still, **Spectral drift** follows how bright and loud the music is, and **Cycle** turns through the hues steadily. **Original** lets only the **Shifting hues** palette follow the music.\n- **Material** sets how the surface takes light. **Classic** is softly glossy and **Clay** is matte. **Liquid chrome** and **Obsidian** have sharp reflections. **Iridescent** changes color with the angle. **Bioluminescent** glows on steep slopes, **Molten** glows in seams, **Neon contours** draws glowing outlines, and **Acid glass** adds a green rim.\n- **Light** stays **Fixed** or moves in an **Orbit**. **Music + orbit** also turns it with the brightness of the sound and deepens the relief on kicks.\n- **Relief** sets how deep the pattern's bumps look. At 0 the surface is flat.\n- **Broad slopes** adds the larger hills and valleys to the shading, so the picture looks less like fine texture.\n- **Curvature** brightens ridges and darkens creases.\n- **Occlusion** darkens hollows that are closed in by higher ground.\n- **Bloom** makes the bright parts glow into their surroundings.\n- On the Chladni plate, **Sand brightness** sets how bright the grains are and **Trail** how long they leave a streak.\n\n### 3D surfaces\n\nThese are in **View** under **Geometry** and need WebGPU. Try a **Torus** with a little **Displacement**.\n\n- **Surface** wraps the picture around a shape. **Camera** views it from inside or outside.\n- **Speed** moves the camera along the surface from inside, or turns the shape from outside. **Path offset** moves to a fixed place along it. **Field of view** widens the view and **Roll** tilts it sideways.\n- **Orbit tilt** and **Distance** place the outside camera.\n- **Displacement** pushes the bright parts of the pattern out of the surface, or into it below 0. **Smoothing** rounds off the bumps. Raise it if the edges look rough.\n- **Bend radius** sets how wide the torus is. **Knot** picks the kind of knot and **Tube radius** its thickness.\n- **Lobes** and **Lobe depth** add ridges around a tube, and **Tube twist** winds them into a spiral.\n- **Along path** and **Around tube** set how many times the pattern repeats in each direction.\n- **Geometry by audio band** lets each band move one of these settings.\n- **Boundaries**, **Grid shape**, **Surface diffusion** and **Surface flow** change the simulation. They make the pattern spread and flow as it would on the surface itself.\n\n### Lens and tracers\n\n- **Zoom** moves closer to or farther from the picture.\n- **Mirror** reflects the picture. **Kaleidoscope** repeats it in **Slices** around the center.\n- **Rotate** turns the picture by a fixed angle and **Spin** keeps it turning.\n- **Twist** winds up the center.\n- **Pinch ↔ bulge** shrinks the center to the left and swells it to the right. **Kick pinch ↔ bulge** does it on each kick.\n- **Flow tracers**, in Reaction-Diffusion, draws small particles carried by the flow. Set how many there are, how long their trails last, and their brightness and color. **Follow the wave push** lets shockwaves move them too.\n- **Smooth fine grids** averages the cells under each pixel when the simulation is finer than the screen.\n\n## Presets and live play\n\n- In **Presets**, choose **Save current settings** and click a slot. Click the slot again to recall it. Pick the mode, kinetics and view separately.\n- For MIDI, use the desktop app or serve the page [locally](../README.md#running-the-application). Choose **Connect**, then **Guided setup**. Use **Learn** for extra knobs. If a knob seems stuck, turn it past the current value.\n- **V** opens the VJ controls. Use **Pop out** to keep the controls on your laptop and the picture on a projector.\n\n## Studio\n\nPlan changes along a song. Press **S** with a song loaded. Each lane moves one parameter over time, and lanes keep playing when you close Studio.\n\n**Any parameter can follow the music.** Choose it on a lane, open the lane's **Options**, and take the shape from a part of the sound, such as the bass, loudness or brightness. To make a parameter react to kicks, add it in the **Kick editor**.\n\n### Timeline\n\n- Drag on the waveform to seek. Scroll to move through the lanes.\n- If the beat grid is off, hold **Shift** and drag the waveform to slide the grid until a bar line sits on the first beat. If it drifts later in the song, go there, hold **Ctrl** (**Cmd** on a Mac) and drag a beat line onto its beat. This stretches or squeezes the grid and changes the **BPM**, while the first bar line stays put.\n- To zoom the timeline, pinch or hold **Ctrl** (**Cmd** on a Mac) and scroll. Hold **Shift** and scroll to move along it.\n- **Undo** (**Ctrl+Z**) and **Redo** (**Ctrl+Y**) cover lanes, kicks and the beat grid.\n- With **Pause with song** on, the picture stops computing while the song is paused. It runs for about two seconds when you change a setting or move the playhead.\n- On desktop, Studio puts controls on either side of the full preview. Drag the top edge of the timeline up to see more lanes and spread the settings across more columns. Drag it down to enlarge the preview. Settings share tabs when space is tight.\n- Drag the bottom edge of a row to change its height. Double-click an edge to reset it.\n\n### Kicks\n\nCheck the kicks first. Hover over the **i** beside **Kicks** to see the mouse and keyboard controls.\n\n- Click to add a kick, drag to move it or change its strength, and double-click to delete it.\n- To select several kicks, click the first and **Ctrl**-click (**Cmd** on a Mac) the last, as on a lane. **Shift**-click to add or remove kicks from your selection.\n- To give kicks a type, select them and press **1** to **9**, or right-click one and pick from **Set kick type**. A new kick gets the type chosen in the **Kick editor**, where **Add type** makes more. Each type can have its own effect.\n- **Ctrl+C** copies the selected kicks with their spacing and types, and **Ctrl+V** pastes them at the playhead, replacing the kicks there. You can also right-click the lane to paste.\n- **Snap** lines up edits with the beat grid.\n- **Fill kicks** places kicks on the beat or where they are detected in the song. To go back to the detected kicks, pick **Auto detect from song** and turn on **Replace current kicks**.\n- Draw sections in the **Sections** row. Double-click a section to edit its kicks, or right-click it to delete it.\n\n### Kick editor\n\nShape what a kick does. Keep the switch beside **Kicks** on. In the **Kick editor**, add a parameter and shape its curve. Right-click a parameter to remove it. Drag the title bar to move the window and its edges to resize it.\n\n- Pick a kick type and a section on the left to choose what you edit. **Default** is for kicks outside the sections. A section uses only what you set in it, unless you turn on **Use Default for the rest**.\n- Double-click a type or section to rename it, or right-click it for its color and more.\n- The dots on the curve work like those on a lane: click to add or select, **Ctrl**-click to select a stretch, **Shift** to bend or slide, **Ctrl+C** and **Ctrl+V** to copy. With nothing selected, **Ctrl+C** copies the whole curve, and you can paste it into another parameter. Hover over the **i** above the graph for the full list.\n- **Intensity** scales everything the kick does, for that type and section. **Copy kick to…** copies all of the kick's settings to other types and sections, and **Clear** removes them.\n- While the song plays, the title bar shows the parameter's value now and where its slider is.\n- A parameter you add replaces its built-in reaction to kicks. **Mute built-in kick effects** turns off every other built-in reaction, for all kick types and sections: the flow, reaction and Aggregation pulses, shockwaves, the bass boost, the Chladni jump and knock, the lens bulge and the displaced-surface pulse. Shockwaves set to **On** in the editor still play.\n- Open **Advanced: match a sound** to see a kick or an imported sample behind the curve. **Fit length** matches its length and **Trace the sound** copies its loudness as the curve.\n\n### Lanes\n\nUse a lane for a longer change. Choose a parameter on it and click to place points. The first click sets the value. Later ones add a point on the curve without changing its shape. Hover over the **i** on the top lane to see the controls.\n\n- Open a lane's **Options** to match it to a feature of the music or to another lane, smooth it, or flip it upside down. Pick a section of the song to leave the rest of the lane as it is.\n- Drag a point to move it, or double-click it to delete it. Hold **Shift** while dragging a point to slide it along the curve without changing the shape. Hold **Shift** and drag between two points to bend the line.\n- Click a point to select it and type its value. Click it again to deselect it. Press **Tab** to hide or show the value.\n- To select a stretch, click a point and **Ctrl**-click (**Cmd** on a Mac) where it should end. Drag inside the box to move it, or drag an edge or corner to stretch it. Hold **Shift** while dragging to place a copy there and leave the rest of the curve as it was.\n- **Ctrl+C** copies the selected points and **Ctrl+V** pastes them from the selected point on, in any lane. You can also right-click a lane to copy or paste.\n- The two numbers on a lane are the values at its bottom and top. Changing them keeps the shape.\n- **Add lane** is below the last lane. Drag the four dots on a lane to reorder the lanes. You can switch a lane to another parameter later.\n- A setting that several modes share, such as **Zoom** or **bass wavenumber**, is one parameter and changes all of them.\n- A curve from the music keeps its full detail between its points. **To move a point without breaking the curve, hold Shift while you drag it.** Without **Shift**, the curves on both sides of the point turn into straight lines. Moving or stretching a selected stretch keeps the curve inside it. **Shift**-clicking a curve turns that curve into a straight line.\n- Use **Arm** to record slider moves. If you override a lane by hand, **Back to lane** lets it take over again.\n\n### Save your work\n\nEdits stay in this browser for the song. **Export** saves the lanes, kicks, grid and panel settings. Keep the song with the file so you can load it again before using **Import**.\n\n## Record a video\n\nPress **E** to start and again to stop. The video includes the music and picture without the controls. Check the options beside **Rec** first if you want a vertical crop or want to start partway through the song.\n\nFor a smoother export, choose **Render HD** in the recording options. Pick a time range and size, then **Start render**. Try a short clip first. Keep the window visible until saving finishes.\n\n## Shortcuts\n\n| Key | Action |\n| --- | --- |\n| Space | Play or pause |\n| H | Hide or show controls |\n| F | Toggle full screen |\n| R | Restart the pattern or reseed the sand |\n| V | Toggle VJ mode |\n| S | Toggle Studio |\n| Ctrl+Z, Ctrl+Y | Undo, redo in Studio |\n| Ctrl+C, Ctrl+V | Copy, paste lane points or kicks in Studio |\n| Tab | Show or hide the selected point's value |\n| E | Start or stop recording |\n| Esc | Close the guide |\n\n## Learn more\n\nThe [math notes](model.tex) have the full equations and how audio drives them. They use the traditional letter k for the Gray-Scott loss rate shown as L in the app. The [code overview](ARCHITECTURE.md) is for developers.\n";
+
+  // src/guide.ts
+  var MODE_PAGE = { gs: "reaction-diffusion", mfg: "aggregation-diffusion", cla: "chladni-plate" };
+  var KIN_TAB = { gs: "gray-scott", bru: "brusselator", bar: "barkley", cgl: "complex-ginzburg-landau" };
+  var EQ = {
+    mfg: "m<sub>t</sub> = ∇·( m ∇ 𝓜∗(ν log m + λm + K∗m) )<br>K̂(k,t) = −max<sub>b</sub> D<sub>b</sub>(t) e<sup>−(|k|−k<sub>b</sub>)²/2s<sub>b</sub>²</sup>",
+    cla: "u<sub>tt</sub> = −DΔ²u − γu<sub>t</sub> + f(t) δ(x − x<sub>0</sub>)<br>A²(x) = Σ<sub>s</sub> W<sub>s</sub>(t) ( Σ<sub>n²+m²=s</sub> φ<sub>nm</sub>(x<sub>0</sub>) φ<sub>nm</sub>(x) )²<br>dX = −χ∇A² dt + √(2κ(A² + ε)) dW"
+  };
+  var FLOW2 = "ω<sub>t</sub> + u·∇ω = νΔω − μω + Σ<sub>b</sub> A<sub>b</sub>(t) f<sub>b</sub>";
+  var DOCS = "https://github.com/gflanagin/Musical-PDEs/blob/main/docs/";
+  var slugOf = (title) => title.toLowerCase().replace(/[^\w\- ]/g, "").replace(/ /g, "-");
+  var keyOf = (map, slug) => Object.keys(map).find((k) => map[k] === slug);
+  function inline(text) {
+    return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>").replace(/\[(.+?)\]\((.+?)\)/g, (_, label, to) => to[0] === "#" ? `<a href="${to}">${label}</a>` : `<a href="${new URL(to, DOCS)}" target="_blank" rel="noopener">${label}</a>`);
+  }
+  function render(text) {
+    return text.split(/\n{2,}/).map((block) => {
+      const lines = block.trim().split("\n");
+      if (lines[0].startsWith("- ")) return `<ul>${lines.map((l) => `<li>${inline(l.slice(2))}</li>`).join("")}</ul>`;
+      if (lines[0][0] === "|") {
+        const [head, , ...rows] = lines.map((l) => l.split("|").slice(1, -1).map((c) => inline(c.trim())));
+        const row = (cells, tag) => `<tr>${cells.map((c) => `<${tag}>${c}</${tag}>`).join("")}</tr>`;
+        return `<table>${row(head, "th")}${rows.map((r) => row(r, "td")).join("")}</table>`;
+      }
+      return lines[0] && `<p>${inline(lines.join(" "))}</p>`;
+    }).join("");
+  }
+  function split2(text, mark) {
+    const [intro, ...parts2] = ("\n" + text).split("\n" + mark + " ");
+    return { intro, parts: parts2.map((part2) => {
+      const end = (part2 + "\n").indexOf("\n"), title = part2.slice(0, end).trim();
+      return { title, slug: slugOf(title), body: part2.slice(end) };
+    }) };
+  }
+  var pages = split2(USER_GUIDE_default.replace(/\r/g, ""), "##").parts.map(({ title, slug, body }) => {
+    const { intro, parts: parts2 } = split2(body, "###");
+    return { title, slug, html: render(intro), tabs: parts2.map((t) => ({ title: t.title, slug: t.slug, html: render(t.body) })) };
+  });
+  function initGuide() {
+    const box2 = $("info"), nav = $("guideNav"), article = $("guideText");
+    const openers = document.querySelectorAll("#infoBtn,[data-forward=infoBtn]");
+    let page = pages[0], tab, from = null;
+    function button(section, current, go) {
+      const b = document.createElement("button");
+      b.textContent = section.title;
+      if (current) b.setAttribute("aria-current", "true");
+      b.onclick = go;
+      return b;
+    }
+    function html(text, className = "") {
+      const el = document.createElement("div");
+      el.className = className;
+      el.innerHTML = text;
+      return el;
+    }
+    function pick(id, value) {
+      if ($(id).value === value) return;
+      $(id).value = value;
+      $(id).dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    function model() {
+      const mode = keyOf(MODE_PAGE, page.slug), kin = mode === "gs" && keyOf(KIN_TAB, tab.slug);
+      if (!mode) return [];
+      const flow2 = kin === "gs" ? FLOW2 : FLOW2.replace("u·", "v·");
+      const eq = html(kin ? RD[kin].eq + "<br>" + flow2 : EQ[mode], "eq");
+      eq.setAttribute("aria-label", "Model equations");
+      if (mode === prm.mode && (!kin || kin === prm.kin)) return [eq];
+      const run = document.createElement("button");
+      run.className = "pri";
+      run.textContent = "Switch to " + (kin ? tab : page).title;
+      run.onclick = () => {
+        if (kin) pick("kin-sel", kin);
+        pick("mode-sel", mode);
+        article.focus();
+      };
+      return [run, eq];
+    }
+    function show(slug, tabSlug = "") {
+      const next = pages.find((p) => p.slug === slug || p.tabs.some((t) => t.slug === slug));
+      if (!next) {
+        console.warn("No guide page for", slug);
+        return;
+      }
+      page = next;
+      const want = tabSlug || (slug === page.slug ? slug === MODE_PAGE.gs ? KIN_TAB[prm.kin] : "" : slug);
+      tab = page.tabs.find((t) => t.slug === want) || page.tabs[0];
+      nav.replaceChildren(...pages.map((p) => button(p, p === page, () => show(p.slug))));
+      const head = document.createElement("h2");
+      head.textContent = page.title;
+      const parts2 = [head, html(page.html)];
+      if (page.tabs.length === 1) parts2.push(html(`<h3>${tab.title}</h3>`));
+      else if (tab) {
+        const tabs = html("", "guideTabs");
+        tabs.append(...page.tabs.map((t) => button(t, t === tab, () => {
+          const top = article.scrollTop;
+          show(page.slug, t.slug);
+          article.scrollTop = top;
+          article.querySelector(".guideTabs [aria-current]").focus({ preventScroll: true });
+        })));
+        parts2.push(tabs);
+      }
+      parts2.push(...model());
+      if (tab) parts2.push(html(tab.html));
+      article.replaceChildren(...parts2);
+      article.scrollTop = 0;
+      nav.querySelector("[aria-current]").scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+    function open2(on) {
+      box2.hidden = !on;
+      openers.forEach((b) => b.setAttribute("aria-expanded", String(on)));
+      if (!on) {
+        from?.focus();
+        return;
+      }
+      from = document.activeElement;
+      show(document.body.classList.contains("studio") ? "studio" : MODE_PAGE[prm.mode]);
+      article.focus();
+    }
+    $("infoBtn").addEventListener("click", () => open2(box2.hidden));
+    $("infoClose").addEventListener("click", () => open2(false));
+    article.addEventListener("click", (e) => {
+      const to = e.target.closest("a")?.getAttribute("href");
+      if (to?.[0] === "#") {
+        e.preventDefault();
+        show(to.slice(1));
+      }
+    });
+    addEventListener("keydown", (e) => {
+      if (e.key !== "Escape" || !box2.offsetWidth || e.target.closest("#renderDlg,input:not([type=range],[type=checkbox])")) return;
+      e.stopImmediatePropagation();
+      open2(false);
+    }, true);
+    let running = prm.mode + prm.kin;
+    new MutationObserver(() => {
+      if (running === prm.mode + prm.kin) return;
+      running = prm.mode + prm.kin;
+      if (!box2.hidden && keyOf(MODE_PAGE, page.slug)) show(MODE_PAGE[prm.mode]);
+    }).observe(document.body, { attributes: true, attributeFilter: ["class", "data-kin"] });
+  }
+  initGuide();
 })();
 
 </script>

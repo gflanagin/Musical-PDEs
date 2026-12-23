@@ -68,6 +68,8 @@ src/kickbank.ts    Type management, kick selection and assignment
 src/studio.ts      Studio: per-song automation lanes and the editable kick track; panel settings snapshot
 src/render.ts      HD render: fixed-step offline re-simulation of the song, WebCodecs encode, seeded
 src/mp4.ts         MP4 muxer (H.264 + AAC, samples streamed, moov last); no DOM, Node-testable
+src/guide.ts       the user guide in the app: docs/USER_GUIDE.md as pages (##) and tabs (###), opened at the
+                   running mode and reaction (matched by heading), with that model's equations
 
 build.py           bundles src/main.ts with esbuild into index.html
 package.json       dev tools (esbuild, TypeScript); tsconfig.json: type-check settings

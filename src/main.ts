@@ -5,3 +5,4 @@
 import './leaf.ts';
 import './render.ts';
 import './contour.ts';
+import './guide.ts';

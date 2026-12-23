@@ -193,7 +193,7 @@ export const vj = (() => {
   $('vjBtn').addEventListener('click', () => set(true));
   addEventListener('keydown', (e: any) => {
     if (e.target.tagName === 'INPUT' && e.target.type !== 'range' && e.target.type !== 'checkbox') return;
-    if (e.ctrlKey || e.metaKey || e.altKey || !$('info').hidden) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === 'v' || e.key === 'V') set(!st.on);
     else if (e.key === 'Escape' && arm) { arm = false; shown = ''; render(); }
   });

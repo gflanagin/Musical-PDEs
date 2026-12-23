@@ -29,8 +29,8 @@ export function kickBank(bank: () => Bank, kicks: () => Kick[], edit: () => Kick
   }
   function select(k: Kick, ev: MouseEvent) {
     const ks = kicks();
-    const toggle = ev.ctrlKey || ev.metaKey;
-    if (ev.shiftKey && anchor && ks.includes(anchor)) {
+    const toggle = ev.shiftKey, range = ev.ctrlKey || ev.metaKey;   // Ctrl selects up to a kick, as on the lanes
+    if (range && anchor && ks.includes(anchor)) {
       const a = ks.indexOf(anchor), b = ks.indexOf(k);
       if (!toggle) selected.clear();
       for (const q of ks.slice(Math.min(a,b), Math.max(a,b)+1)) selected.add(q);
@@ -39,7 +39,7 @@ export function kickBank(bank: () => Bank, kicks: () => Kick[], edit: () => Kick
       if (toggle && selected.has(k)) selected.delete(k); else selected.add(k);
       anchor = k;
     }
-    if (!toggle && !ev.shiftKey) choose(slotOf(bank(), k)); else { count(); refresh(); }
+    if (!toggle && !range) choose(slotOf(bank(), k)); else { count(); refresh(); }
   }
   function assign(i: number) {
     if (!types()[slots[i]] || !selected.size) return;
