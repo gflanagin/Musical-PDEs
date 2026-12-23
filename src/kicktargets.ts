@@ -39,7 +39,7 @@ function bands<P extends string>(prefix:P, title:string, label:string, max:numbe
   const out = {} as Record<`${P}${Band}`,Spec>;
   BAND_NAMES.forEach((name,i)=>{
     const hz = BAND_EDGES[i]+'–'+BAND_EDGES[i+1]+' Hz';
-    const hint = prefix==='g' ? hz+' · Shared across all three modes.' : hz+' · Lower k makes larger features. Scale is applied before rounding.';
+    const hint = prefix==='g' ? hz+' · How much this band counts, in all three modes.' : hz+' · Lower k makes larger features. Scale is applied before rounding.';
     out[(prefix+i) as keyof typeof out]=group(title,hint)(label+' · '+name,max,peak,prefix==='g'?0:1);
   });
   return out;
@@ -55,12 +55,14 @@ function kinetics<K extends keyof typeof RD>(id:K, short:string) {
   return specs;
 }
 export const targets = {
-  // Scoped switches, stored alongside envelopes so they inherit and reset with them (gates: never drawn).
+  // Settings of a whole kick, stored alongside its envelopes so they inherit and copy with them (gates: never drawn).
+  // gain scales its effects by the amount; restGate, in a section, fills in what is not set there from Default.
   waveGate: wave('Kick shockwaves',1,1),
   ripGate: stirredWave('Wave ripples',1,1),
+  gain: view('Intensity',2,1), restGate: view('Use Default for the rest',1,1),
   flow: sharedFlow('Flow speed',3,3), stir: sharedFlow('Stir gain',3,3), reaction:flow('Reaction rate',2400,600),
   eddyScale:sharedFlow('Vortex scale',2,1.5,.5),
-  ...bands('g','Band gains','Gain',3,3),
+  ...bands('g','Band strength','Strength',3,3),
   ...bands('eddyK','Vortex wavenumbers','Vortex k',VORTEX_MAX,4),
   wave:{...wave('Wave emission',1,1),hint:'Set Shockwaves to On here or enable them in the panel. Emission follows bass energy.'}, wspeed:wave('Wave speed',3,1.6,.3), wpush:wave('Wave push',600,300),
   alphaMax:stirredWave('Refraction max',4,3), beta:stirredWave('Wave reaction change',3600,1200,-2400),
@@ -81,4 +83,4 @@ export const targets = {
   imgH:img('Image hold',1,.3), imgR:img('Image refill',8,4), imgK:img('Image strength',1,.5),
 };
 export type Target=keyof typeof targets;
-export const isGate = (id:string) => id==='waveGate' || id==='ripGate';
+export const isGate = (id:string) => id==='waveGate' || id==='ripGate' || id==='gain' || id==='restGate';

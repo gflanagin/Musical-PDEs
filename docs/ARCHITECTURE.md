@@ -59,7 +59,9 @@ src/kickmotion.ts  Cumulative motion and integrated angular speed at a given son
 src/bands.ts       Shared frequency ranges, shell defaults and wavenumber limits
 src/kicktargets.ts Grouped kick targets, bounds, defaults and mode hints
 src/kickmod.ts     Song-time trigger lookup, bank validation and envelope math
-src/kickeditor.ts  Parameter routes and interactive envelope graph
+src/curve.ts       Curves through points: evaluate, split, slide, join (lanes and kick envelopes)
+src/kickgraph.ts   Envelope graph: selecting, dragging, stretching and pasting points
+src/kickeditor.ts  Parameter routes and the form around the graph
 src/kicksections.ts Section timeline, scope selection and local envelope editing
 src/kickpresets.ts  Built-in multi-parameter kick presets
 src/kickbank.ts    Type management, kick selection and assignment
@@ -212,19 +214,40 @@ when **Stir the sand** is on.
   evaluated every 128 samples in an AudioWorklet. A kick is a fast rise in the low band that the rest
   of the spectrum doesn't share. The median latency is about 28 ms. Without AudioWorklet support, an
   FFT-based detector in `src/audio.ts` is used instead.
-- **Kick modulation** uses Studio JSON v6 (v7 adds `settings`: see HD render). Edited hits store onset, rise, optional zero-based
-  type slot and optional per-hit routes. The bank stores sorted, nonoverlapping sections with
-  half-open onset intervals, intensity and sparse routes by type. Per-hit routes override section
-  routes, which override type routes independently for each parameter. Legacy pairs use slot zero. The latest kick at song time minus 28 ms determines which
+- **Kick modulation** uses Studio JSON v6 (v7 adds `settings`: see HD render; v8 adds `waves`). Edited hits store onset, rise, optional zero-based
+  type slot and optional per-hit routes. Routes always apply (the bank's `enabled` is kept for older versions). The bank stores sorted, nonoverlapping sections with
+  half-open onset intervals and sparse routes by type. A kick inside a section uses
+  only that section's routes for its type, a kick outside uses the type's own. Per-hit routes override either for each parameter.
+  Four route ids are settings of the whole kick rather than envelopes (`isGate`): `waveGate`, `ripGate`, `gain` (its amount scales the
+  kick) and, in a section, `restGate`, which fills in what the section does not set from the type's own routes. A bank without `own` is
+  from when sections always did that: loading adds `restGate`, and turns a section's old `intensity` into `gain`. Legacy pairs use slot zero. The latest kick at song time minus 28 ms determines which
   routes apply. The simulation and lens use the same per-step response after lane automation. Missing
   routes fall back to the built-in effects. Color shift adds to the surface tint angle.
   Accumulating routes and Spin use a cached timeline with prefix sums for completed envelopes and
   direct evaluation of the most recent five seconds. Spin integrates the exponential segments
   analytically. Captured shapes use the normal route point format. Reference audio stays in memory.
+- **Studio picture** (`placePicture`, `src/studio.ts`): while Studio is visible, CSS scales the canvases into the
+  space above Studio, at the right. The drawing size stays that of the window, so recordings do not change. From 1100 px of
+  window width the panel (`body.cols`) is three columns of at least 250 px: `#pc1` and `#pc2` left of the picture, `#pc3` (view) right of it; `#pcEnd`
+  (presets, readout, MIDI) moves into the first. Otherwise the four follow each other in one column.
+- **Studio undo**: every edit ends in `save()`, which pushes the previous state (lanes, kicks, bank, grid) as JSON, up to
+  100 steps per loaded song. A lane with an empty `id` is waiting for a parameter; a song starts with three. A parameter
+  has at most one lane. `SHARED` lists the sliders that several modes have under one name: they are one parameter, whose
+  lane writes the same value to each (within each slider's own range). A lane's optional `lo` and `hi` are the values at its bottom and top: changing them
+  rescales the points, so the shape stays;
+  `h` is its height and `col` its color.
+  Points are copied as time from the first one and height in the lane (0–1), so they fit any lane. A pasted section replaces that
+  time span and leaves the rest of the curve as it was; `split` adds a point to a segment without changing it.
+  A point with `w` `{id, a, b, m, k}` shows part of a sampled curve up to the next point: `m + k·wave` over samples a–b (50 a second, 0–1).
+  The samples are saved beside the lanes as `waves` (id → 16-bit base64). `straighten` turns such a segment into a line.
+- **Pause with song** (`hooks.idle`, `src/studio.ts`): while Studio is visible and the song is not playing, the frame loop
+  skips `step()` and the lens, so the last picture stays. A setting, a Studio edit, a seek, a resize or **Test view** runs it for 2 s;
+  recording keeps it running.
 - **Studio** (`src/studio.ts`): when a song loads and Studio is open, two workers get the whole file in
   10 s mono chunks. One runs the same kick detector and keeps a peak envelope for the waveform; the other
   computes, every 20 ms, the band levels, loudness, brightness and spectral flux that `feat.update` computes
-  live (same 2048-point Blackman spectrum; two real frames per complex FFT). A music lane maps a feature
+  live (same 2048-point Blackman spectrum; two real frames per complex FFT). A lane's **Options** smooth or flip it, or sample a feature or another
+  lane, over the song or a section. A feature or a smoothed lane becomes a sampled curve; an unsmoothed copy keeps the points. A saved lane with a live music source maps a feature
   through zero-phase smoothing and the song's 5th–95th percentiles to [Low, High] and adds its points as an
   offset. The beat grid is estimated from the kick track (autocorrelation with a prior around 128 BPM, a
   phase-coherence search, then a least-squares fit of kicks near a beat).
@@ -232,7 +255,7 @@ when **Stir the sand** is on.
   flagged and ignored. A touch ends 0.5 s after the last move with no pointer held, on a stop or on a seek
   (song time moving unlike the clock), and replaces the lane between its first and last sample. Two hooks in
   `state.ts` connect it to the frame: `hooks.kicks()` (called from `feat.update`) returns the track's kicks
-  between the last and the current song time, and replaces the live detector while **Use these kicks** is on;
+  between the last and the current song time, and replaces the live detector while the kick lane is switched on;
   `hooks.step(dt)` (called at the start of `step`) writes each lane's value at the song time into its slider
   and fires the slider's `input` event, as MIDI does. A slider whose value no longer matches what its lane
   last wrote was moved by hand, MIDI or a preset, and its lane waits until **Back to lane**. Kicks are shown
@@ -285,7 +308,7 @@ keeps working while recording.
 `src/render.ts` (the **Render HD…** dialog in the Rec menu, or `__viz.render.run(options)`) re-simulates the loaded song in offline mode and encodes every
 frame, so the file has an exact frame rate and any size, whatever the GPU manages in real time.
 
-- **Base settings** are the page's. A Studio file of v7 carries them (`settings`: every panel input and select
+- **Base settings** are the page's. A Studio file from v7 on carries them (`settings`: every panel input and select
   by id except the grid choices, the look and shape recipes, files and the MIDI, preset and readout sections;
   plus `prm.man`, `prm.kapM` and music/manual), and importing it applies them. The render captures them at
   the start and applies them again at the end.
@@ -322,6 +345,7 @@ Everything is stored in `localStorage`:
 | Key            | Contents                                   |
 |----------------|--------------------------------------------|
 | `stp.panel.v2` | which panel sections are open              |
+| `stp.map` | whether the (F, L) map is shown              |
 | `stp.presets.v1` | the 16 preset slots                      |
 | `stp.midi.v1`  | MIDI bindings and roles                    |
 | `stp.vj.v1`    | VJ mode on/off and the pads option         |
@@ -329,8 +353,10 @@ Everything is stored in `localStorage`:
 | `stp.img.v1`   | the loaded image's mask (grayscale PNG), its name and Invert |
 | `stp.grid.v1`, `stp.flowGrid.v1` | chemistry and flow grid choices (outside presets) |
 | `stp.smoothView.v1` | "Smooth fine grids" |
-| `stp.studio.v1` | Studio lanes (with music sources), kick bank, edited kicks with optional slot numbers, "Use these kicks" and a hand-set grid, per song (name and length) |
+| `stp.studio.v1` | Studio lanes (with music sources), kick bank, edited kicks with optional slot numbers, the kick lane switch and a hand-set grid, per song (name and length) |
 | `stp.studioSnap.v1` | Studio's Snap setting |
+| `stp.studioSize.v1` | Heights of Studio (with and without the kick editor) and of the song and kick rows; whether a selected point shows its value |
+| `stp.studioIdle.v1` | Studio's Pause with song setting (on by default) |
 | `stp.render.v1` | Render HD dialog choices, and the range per song |
 
 The defaults live in `P0` in `src/state.ts`. They must match the `value` / `checked` attributes in the

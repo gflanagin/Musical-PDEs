@@ -4,10 +4,10 @@ import { FFT2D } from './fluid.ts';
 import { RD, RDRef } from './rd.ts';
 import { MFG, MFGRef, mfgDepths, mfgStab } from './mfg.ts';
 import { CLA } from './chladni.ts';
-import { MAP, NFL, NGS, NW, ema } from './config.ts';
+import { $, MAP, NFL, NGS, NW, ema } from './config.ts';
 import { StirGPU } from './stirgpu.ts';
 import { audio, feat, offline } from './audio.ts';
-import { WAVE, fluid, guard, prm, renderState, sim, trial, velData } from './state.ts';
+import { WAVE, fluid, guard, hooks, prm, renderState, sim, trial, velData } from './state.ts';
 import { KP, P, renderReady, canvas, chem, claF, gl, imgMask, imgUpload, imgS, measure, mfg, parts, pass, plate, pourSand, rdParams, reseed, state, uploadVel, wave, wgx } from './gpu.ts';
 import { COVER, reseedAll, setMode, step } from './sim.ts';
 import { imgRestore, loadDemo, setImage, setKin, start, ui } from './ui.ts';
@@ -22,16 +22,18 @@ export function loop(now) {
   if (offline.on) { dt = 1 / 60; offline.t += dt; if (offline.t > offline.buf.duration) offline.on = false; }
   if (dt > 0) fpsS = ema(fpsS, 1 / dt, dt, 0.5);
   const t0 = performance.now();
+  let idle = false;   // Studio, with the song paused: keep the last picture
   try {
     if (renderReady()) {
       if (trial) trial.advance(audio.time,now);
-      else { step(dt); lens.apply(dt); }
+      else if (!(idle = !!hooks.idle?.(dt))) { step(dt); lens.apply(dt); }
     }
   } catch (e) { if (trial) trial.error=e; else console.error(e); }   // src/lens.ts: view-only last pass
   if (wgx.on) wgx.st.flush();   // WebGPU: submit anything a frame recorded without drawing
   rec.frame();   // src/rec.ts: one video frame of the picture while recording
   cpuMs = ema(cpuMs, performance.now() - t0, 0.1, 1);
   ui.update(fpsS);
+  if (idle) $('fps').textContent = 'paused';
   requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);

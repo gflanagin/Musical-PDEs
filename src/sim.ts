@@ -66,7 +66,7 @@ export function response(id: Target, base: number, fallback = base) {
 // ---- kick pulse envelope: jumps to 1 on a kick, then decays with time constant sim.ptau ----
 // natural length clamp(1.5 τ10, 0.08, 0.6) s follows how fast the kick dies; "auto" also caps it at a third of
 // the kick spacing Δ (median of the last 8 intervals in 0.12–1.5 s), so it falls to e^{-3} ≈ 5% before the
-// next kick and fast kicks stay separate pulses. "Fixed pulse length" (prm.pfix) uses prm.ptau instead.
+// next kick and fast kicks stay separate pulses.
 export function kickPulse(kick, dt) {
   sim.kclock += dt;
   if (kick) {
@@ -77,7 +77,7 @@ export function kickPulse(kick, dt) {
   const so = [...sim.kIoi].sort((a, b) => a - b), n = so.length;
   sim.ioi = n >= 2 ? (n % 2 ? so[n >> 1] : 0.5 * (so[n / 2 - 1] + so[n / 2])) : 0;
   const tNat = clamp(1.5 * feat.kickTau, 0.08, 0.6);
-  sim.ptau = prm.pfix ? prm.ptau : sim.ioi ? Math.min(tNat, sim.ioi / 3) : tNat;
+  sim.ptau = sim.ioi ? Math.min(tNat, sim.ioi / 3) : tNat;
   if (kick) sim.pulse = 1;
   sim.pulse = ema(sim.pulse, 0, dt, sim.ptau);
 }
@@ -95,7 +95,7 @@ export function waveStep(dt, live, on, alphaMax, wspeed, K) {
   sim.gam = clamp(0.25 / feat.kickTau, 0.5, 4);           // short clicks fade fast, long boomy kicks travel far
   // ...but a ring is down to ~20% amplitude (e^{-γΔ/2} = 1/5) when the next kick fires; with a fixed pulse
   // length the spacing it implies is Δ = 3·τ
-  const spacing = prm.pfix ? 3 * prm.ptau : sim.ioi;
+  const spacing = sim.ioi;
   if (spacing > 0) sim.gam = Math.min(30, Math.max(sim.gam, 2 * Math.log(5) / spacing));
   if (on || sim.waveOn) {
     sim.waveOn = on;
@@ -230,19 +230,18 @@ export function setMode(m) {
   host.appendChild($('bandControls'));
   // Move the original controls so Studio, MIDI and both modes see the same values.
   const flowRows = ['eddyScale','stir','flow'].map(id => $(id).closest('.row'));
-  const pulse = $('flowPulse').closest('.sec'), length = $('ptau').closest('.row');
+  const pulse = $('flowPulse').closest('.sec');
   if (m === 'cla') {
-    $('cFlowControls').append(...flowRows, pulse, length);
+    $('cFlowControls').append(...flowRows, pulse);
   } else {
     const reaction = $('rLo').closest('.row');
     reaction.before(...flowRows);
     reaction.after(pulse);
-    $('waves').closest('.sec').after(length);
   }
   $(m === 'cla' ? 'cMeters' : 'gsMeters').after($('eddyMap'));
-  $(m === 'cla' ? 'cN' : 'ptau').closest('.row').after($('flowGate'));
-  $('gainLabel').textContent = m === 'cla' ? 'Resonance and flow gain · shared across modes'
-    : m === 'mfg' ? 'Gain before clustering · shared across modes' : 'Forcing gain per band · shared across modes';
+  (m === 'cla' ? $('cN').closest('.row') : $('waves').closest('.sec')).after($('flowGate'));
+  $('gainLabel').textContent = m === 'cla' ? 'Strength per band (resonance and flow) · shared across modes'
+    : m === 'mfg' ? 'Strength per band (clustering) · shared across modes' : 'Strength per band (stirring) · shared across modes';
   refreshBandLabels();
   if (m === 'mfg' && !mfg) $('sub').textContent = 'Aggregation–diffusion could not start on this GPU (details in the browser console).';
   wgSync();

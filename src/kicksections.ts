@@ -1,5 +1,5 @@
 import { $, clamp } from './config.ts';
-import { newRegion, overlay, regionAt, slots, slotOf } from './kickmod.ts';
+import { gainOf, newRegion, overlay, regionAt, regionRoutes, route, slots, slotOf } from './kickmod.ts';
 import type { Bank, Region, Route } from './kickmod.ts';
 import { kickPresets, presetGroups } from './kickpresets.ts';
 import { targets, isGate } from './kicktargets.ts';
@@ -7,15 +7,17 @@ import type { kickBank } from './kickbank.ts';
 
 type Hit = [number,number,number?,Route[]?];
 export function kickSections(get:()=>Bank, types:ReturnType<typeof kickBank>, edit:()=>void, save:()=>void,
-  refresh:()=>void, duration:()=>number, time:()=>number, timeline) {
-  const cv=$('ksTrack'), scope=$('ksScope'), preset=$('ksPreset'), undo=$('ksUndo'), del=$('ksDelete');
+  refresh:()=>void, duration:()=>number, time:()=>number, timeline, say:(s:string)=>void) {
+  const cv=$('ksTrack'), list=$('ksList'), preset=$('ksPreset');
   const regions=()=>get().regions, key=()=>slots[types.editing];
   const single=():Hit => types.selected.size===1 ? types.selected.values().next().value : null;
-  let region:Region=null, hit:Hit=null, drag=null, confirm=false, previous=null;
-  function reset() { region=null; hit=null; previous=null; drag=null; confirm=false; }
+  let region:Region=null, hit:Hit=null, drag=null;
+  function reset() { region=null; hit=null; drag=null; }
+  const rest=()=>!!region && !hit && !!region.overrides[key()]?.some(r=>r.id==='restGate' && r.on);
   function parent() {
-    const base=types.current().routes;
-    return hit ? overlay(base,regionAt(get(),hit[0])?.overrides[key()]) : region ? base : [];
+    const s=hit && regionAt(get(),hit[0]);   // what this scope builds on
+    if (hit) return s ? regionRoutes(get(),s,key()) : types.current().routes;
+    return rest() ? types.current().routes : [];
   }
   function local(write=false):Route[] {
     if (hit) {
@@ -38,37 +40,40 @@ export function kickSections(get:()=>Bank, types:ReturnType<typeof kickBank>, ed
   function render() {
     if (hit && (hit!==single() || slotOf(get(),hit)!==types.editing)) hit=null;
     timeline.fillOptions(region);
-    $('ksRow').hidden=!duration() || ($('ke').hidden && !regions().length);
+    $('ksRow').hidden=!duration();
     if ($('ke').hidden) return;
-    const one=single();
-    scope.replaceChildren(new Option('Whole song','song'));
-    regions().forEach((s,i)=>scope.add(new Option(s.name+' · '+s.start.toFixed(2)+' s',String(i))));
-    const option=new Option(one ? 'Only kick at '+one[0].toFixed(3)+' s' : 'Select one kick first','hit');
-    option.disabled=!one; scope.add(option);
-    scope.value=hit?'hit':region?String(regions().indexOf(region)):'song';
-    $('ksFields').hidden=!region;
-    if (region) {
-      $('ksColor').value=region.color; $('ksName').value=region.name;
-      $('ksStart').value=+region.start.toFixed(3); $('ksEnd').value=+region.end.toFixed(3);
-      $('ksGain').value=Math.round(region.intensity*100);
-      del.textContent=confirm?'Confirm deletion':'Delete section';
-    }
-    $('ksReset').hidden=!(hit||region) || !local().length;
-    $('ksStatus').textContent=hit||region ? '• marks local overrides' : 'Draw sections below the song waveform.';
-    undo.hidden=!previous || previous.list!==local() || previous.after!==JSON.stringify(local());
+    const one=single(), focused=list.contains(document.activeElement);
+    list.replaceChildren();
+    const item=(label:string,on:boolean,pick:()=>void,color='',title='')=>{
+      const b=document.createElement('button'),dot=document.createElement('i');
+      dot.style.background=color || 'transparent';
+      b.append(dot,label); b.title=title; b.setAttribute('aria-pressed',String(on)); b.onclick=pick;
+      list.append(b); return b;
+    };
+    item('Default',!region&&!hit,()=>choose(),'','Used by the kicks that are in no section');
+    for (const s of regions()) item(s.name,s===region&&!hit,()=>{choose(s);if (types.twice(s)) renameIn(s);},s.color,s.start.toFixed(2)+'–'+s.end.toFixed(2)+' s · double-click to rename · right-click for more')
+      .oncontextmenu=ev=>menu(ev,s);
+    if (one) item('Only the kick at '+one[0].toFixed(3)+' s',!!hit,pickHit,'#fff','The kick selected in the kick lane');
+    if (focused) list.querySelector('[aria-pressed=true]')?.focus();
+    const mine=local(), kept=rest() ? 1 : 0;
+    $('ksGain').value=Math.round(gainOf(effective())*100);
+    $('ksRestRow').hidden=!region || !!hit; $('ksRest').checked=rest();
+    $('ksReset').disabled=mine.length<=kept;
+    $('ksStatus').textContent=(hit || kept) && mine.length>kept ? '• set here' : '';
   }
-  function choose(s:Region=null) {
-    region=s; hit=null; confirm=false;
-    if ($('ke').hidden) $('stEditKick').click();
-    refresh();
+  function choose(s:Region=null) { region=s; hit=null; refresh(); }
+  const renameIn=(s:Region)=>{ const b=list.children[regions().indexOf(s)+1]; if (b) types.rename(b,s.name,v=>{s.name=v;save();}); };
+  function pickHit() {
+    if (!single()) return;
+    edit(); region=null; hit=single(); types.choose(slotOf(get(),hit));
   }
-  scope.onchange=()=>{
-    const value=scope.value;
-    if (value==='hit' && single()) {
-      edit(); region=null; hit=single(); confirm=false;
-      types.choose(slotOf(get(),hit));
-    } else choose(regions()[+value] || null);
-  };
+  function remove(s:Region) {
+    const i=regions().indexOf(s); if (i<0) return;
+    regions().splice(i,1); choose(region===s?null:region); save();
+  }
+  const show=()=>{ if ($('ke').hidden) $('stEditKick').click(); };
+  const menu=(ev,s:Region)=>types.open(ev,[['Edit kicks in this section',()=>{choose(s);show();}],
+    ['Rename',()=>{choose(s);show();renameIn(s);}],['Color…',()=>types.paint(ev,s.color,v=>{s.color=v;save();refresh();})],['Delete section',()=>remove(s)]]);
   preset.add(new Option('Kick presets…',''));
   for (const [label,entries] of Object.entries(presetGroups)) {
     const group=document.createElement('optgroup');
@@ -83,40 +88,26 @@ export function kickSections(get:()=>Bank, types:ReturnType<typeof kickBank>, ed
   preset.onchange=()=>{
     const chosen=kickPresets[preset.value]; preset.value='';
     if (!chosen) return;
-    const list=local(true), before=list.slice();
-    // Replace this scope's routes. Parent settings still follow the usual inheritance rules.
-    list.splice(0,list.length,...before.filter(r=>isGate(r.id)),...structuredClone(chosen));
-    previous={list,before,after:JSON.stringify(list)};
+    const list=local(true);
+    // Replace this scope's routes. A single kick still builds on its section or type.
+    list.splice(0,list.length,...list.filter(r=>isGate(r.id)),...structuredClone(chosen));
     save(); refresh();
   };
-  undo.onclick=()=>{
-    if (previous?.list!==local()) return;
-    previous.list.splice(0,previous.list.length,...previous.before);
-    previous=null; save(); refresh();
+  $('ksReset').onclick=()=>{ const list=local(true); list.splice(0,list.length,...list.filter(r=>r.id==='restGate')); save(); refresh(); };
+  function set(id:'gain'|'restGate',amount:number,keep:boolean) {
+    const list=local(true), i=list.findIndex(r=>r.id===id); if (i>=0) list.splice(i,1);
+    if (keep) list.push({...route(id),amount});
+    save(); refresh();
+  }
+  $('ksGain').onchange=e=>{
+    const v=e.target.value==='' ? 1 : clamp(+e.target.value/100,0,2);
+    set('gain',v,v!==gainOf(parent()));
   };
-  $('ksReset').onclick=()=>{ if (hit||region) { local().length=0; save(); refresh(); } };
+  $('ksRest').onchange=e=>set('restGate',1,e.target.checked);
   function limits(s:Region) {
     const i=regions().indexOf(s);
     return [regions()[i-1]?.end??0, regions()[i+1]?.start??duration()];
   }
-  for (const id of ['ksName','ksColor','ksStart','ksEnd','ksGain']) {
-    $(id).onchange=e=>{
-      if (!region) return;
-      const v=e.target.value, [lo,hi]=limits(region), gap=Math.min(.01,region.end-region.start);
-      if (id==='ksName') region.name=v.trim() || region.name;
-      if (id==='ksColor') region.color=v;
-      if (v && id==='ksStart') region.start=clamp(+v,lo,region.end-gap);
-      if (v && id==='ksEnd') region.end=clamp(+v,region.start+gap,hi);
-      if (v && id==='ksGain') region.intensity=clamp(+v/100,0,2);
-      confirm=false; save(); render();
-    };
-  }
-  $('ksName').onkeydown=e=>{if(e.key==='Enter') e.target.blur();};
-  del.onclick=()=>{
-    if (!region) return;
-    if (!confirm) { confirm=true; render(); return; }
-    regions().splice(regions().indexOf(region),1); choose(); save();
-  };
   const {X,T,px,snapT,fit,ticks,playhead,wheel}=timeline;
   function insert(a:number,b:number) {
     if (b-a<.01) return;
@@ -175,6 +166,8 @@ export function kickSections(get:()=>Bank, types:ReturnType<typeof kickBank>, ed
     else if (d.moved) insert(Math.min(d.start,d.end),Math.max(d.start,d.end));
     else choose();
   };
+  cv.oncontextmenu=ev=>{ ev.preventDefault(); const s=regionAt(get(),at(ev)); if (s) menu(ev,s); };
+  cv.ondblclick=ev=>{ if (regionAt(get(),at(ev))) show(); };
   cv.addEventListener('wheel',wheel,{passive:false});
   function draw() {
     if ($('ksRow').hidden) return;
@@ -187,14 +180,54 @@ export function kickSections(get:()=>Bank, types:ReturnType<typeof kickBank>, ed
       g.fillStyle=s.color;g.fillRect(x,1,2,h-2);g.fillRect(r-2,1,2,h-2);
       if (s===region) g.fillRect(x,1,r-x,2);
       const width=Math.min(w,r)-Math.max(0,x);
-      if (width>30) g.fillText(s.name+' · '+Math.round(s.intensity*100)+'%',Math.max(0,x)+6,h/2+4,width-12);
+      if (width>30) g.fillText(s.name,Math.max(0,x)+6,h/2+4,width-12);
     }
     if (drag && !drag.s) {
       g.fillStyle='#7fe0ff66';g.fillRect(X(drag.start,w),0,X(drag.end,w)-X(drag.start,w),h);
     }
     playhead(g,w,h);
   }
-  return {render,draw,reset,local,effective,writable,
-    get scoped(){return !!(region||hit);}, get dragging(){return !!drag;},
-    matches:k=>hit?k.kick===hit:!region||k.region===region};
+  // ---- copy this kick to other types and sections ----
+  const push=$('kpBox');
+  const tick=(host,label:string,value:string,on:boolean)=>{
+    const l=document.createElement('label'),x=document.createElement('input');
+    x.type='checkbox'; x.value=value; x.checked=on; x.onchange=pushUI; l.className='sf-chk'; l.append(x,label); host.append(l);
+  };
+  function goals() {   // the chosen (type, section) pairs, without the one being edited
+    const picked=id=>[...$(id).querySelectorAll('input:checked')].map(x=>x.value), out:{key:string,s:Region}[]=[];
+    for (const r of picked('kpSections')) for (const k of picked('kpTypes')) {
+      const s=r==='' ? null : regions()[+r];
+      if (hit || k!==key() || s!==region) out.push({key:k,s});
+    }
+    return out;
+  }
+  function pushUI() {
+    const n=goals().length;
+    $('kpApply').disabled=!n; $('kpApply').textContent=n>1 ? 'Copy to '+n+' places' : 'Copy';
+    $('kpInfo').textContent=n ? 'Replaces every parameter there.' : 'Tick another type or section.';
+  }
+  function pushOpen() {
+    $('kpFrom').textContent=types.current().name+' · '+(hit ? 'the selected kick' : region ? region.name : 'Default');
+    $('kpTypes').replaceChildren(); $('kpSections').replaceChildren();
+    slots.forEach((k,i)=>{ const t=get().types[k]; if (t) tick($('kpTypes'),(i+1)+' · '+t.name,k,k===key()); });
+    tick($('kpSections'),'Default','',!region);
+    regions().forEach((s,i)=>tick($('kpSections'),s.name,String(i),s===region));
+    pushUI();
+  }
+  $('kpApply').onclick=()=>{
+    const from=structuredClone(effective().filter(r=>r.id!=='restGate')), to=goals(); if (!to.length) return;
+    for (const {key:k,s} of to) {
+      const routes=structuredClone(from);
+      if (!s) get().types[k].routes=routes;
+      else if (routes.length) s.overrides[k]=routes; else delete s.overrides[k];
+    }
+    push.hidePopover(); save(); refresh();
+    say('Copied the kick to '+to.length+(to.length>1?' places.':' place.'));
+  };
+  return {render,draw,reset,local,effective,writable,pushOpen,
+    pick:(i:number)=>{region=regions()[i] || null;}, get index(){return region?regions().indexOf(region):-1;},
+    menu:types.open, say,
+    get scoped(){return !!hit || rest();}, get parentName(){return hit ? 'what this kick would use otherwise' : 'Default';},
+    get scopeKey(){return types.editing+'/'+(hit ? hit[0] : region ? regions().indexOf(region) : '');}, get dragging(){return !!drag;},
+    matches:k=>hit?k.kick===hit:(k.region||null)===region};
 }

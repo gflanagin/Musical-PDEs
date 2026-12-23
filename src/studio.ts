@@ -3,19 +3,20 @@ import './lab.ts';   // load order: the previous module first (see src/main.ts)
 // Studio: a timeline editor under the picture for the loaded song.
 // - Kick track: the song's kicks, found by the same detector as live playback (src/kick.ts) run over the decoded
 //   buffer in a worker after the song loads. Kicks can be added, moved (time and strength) and deleted. While
-//   "Use these kicks" is on and the track is ready, it replaces the live detector (hooks.kicks, src/audio.ts).
+//   the kick lane is switched on and the track is ready, it replaces the live detector (hooks.kicks, src/audio.ts).
 // - Automation lanes: breakpoint curves over song time for any preset slider. A lane writes its slider's value
 //   before each step (hooks.step, src/sim.ts), the way MIDI does (set the value, fire 'input'). If anything
 //   else moves the slider (hand, MIDI, a preset), the lane pauses until "Back to lanes", as in a DAW.
-// - Music lanes: a lane can follow a feature of the song (band levels, loudness, brightness, onsets, kicks),
-//   computed over the whole file by the same worker and scaled to the song's own 5th–95th percentiles. Its
-//   points then hold an offset added on top; "Bake" turns the result into ordinary points.
-// - "Copy" puts a lane on another slider, mapped affinely from one slider's range onto the other's.
+// - A lane's Options smooth or flip it, or draw it from a feature of the song (band levels, loudness, brightness, onsets, kicks),
+//   computed over the whole file by the same worker and scaled to the song's own 5th–95th percentiles, or from
+//   another lane. An audio curve is kept as samples between two points (waves, below), so it can be split, moved and
+//   stretched without changing shape. A saved lane may still follow a feature live (src); its points
+//   then hold an offset added on top.
 // - Recording (Arm): slider moves during playback are written into lanes, touch style: only while the slider
 //   moves (or the pointer holds it), then the lane takes over again.
 // - Beat grid: tempo and bar start estimated from the kick track (or typed / tapped); optional snapping.
 // Lanes, edited kicks and the grid are stored per song (name + duration) in localStorage, and export/import as JSON.
-// An exported file (v7) also carries the panel's settings (every control, the kinetics' (F, k) and ω swing), so
+// An exported file (v7 on; v8 adds the audio curves) also carries the panel's settings (every control, the kinetics' (F, k) and ω swing), so
 // a render can be reproduced from the file and the song alone; importing it applies them.
 // ---------------------------------------------------------------------------
 import { $, BAND_EDGES, clamp } from './config.ts';
@@ -23,12 +24,15 @@ import { FFT } from './fluid.ts';
 import { KickDetector, KICK, kickBiquad } from './kick.ts';
 import { audio, offline } from './audio.ts';
 import { hooks, prm, renderState } from './state.ts';
-import { fmtT, ui, waveform } from './ui.ts';
+import { fillRange, fmtT, ui, waveform } from './ui.ts';
+import { rec } from './rec.ts';
 import { midi } from './midiui.ts';
 import { saveBlob } from './desktop.ts';
 
 // The detector reports a kick ~28 ms after its onset (median over 15 songs, src/kick.ts). The track shows
 // onsets (where the kick is in the waveform) and fires each one LAT later, as live detection would.
+import { FR, curveAt, extent, join, keepWave, makeWave, mapPoint, part, segAt, simplify, slide, split, straighten, stretch, unsplit, waveAt, waves } from './curve.ts';
+import { targets } from './kicktargets.ts';
 import { kickSections } from './kicksections.ts';
 import { motionTrack, previewMotion } from './kickmotion.ts';
 import { kickBank } from './kickbank.ts';
@@ -37,7 +41,24 @@ import { kickEditor } from './kickeditor.ts';
 const LS = 'stp.studio.v1', SNAP_LS = 'stp.studioSnap.v1';
 const COLORS = ['#7fe0ff', '#ff8f6b', '#b59cff', '#8fe39a', '#ffd678', '#ff7fb8'];
 const ROW = { ruler: 54, kicks: 54, lane: 66 };
-const FR = 50;   // music-feature frames per second
+// Sliders that several modes have under one name are one lane parameter: it writes the same value to each
+// (a slider with a shorter range stops at its own end). Lane id → the other modes' sliders.
+const SHARED: Record<string, Record<string, string>> = {
+  zoom: { mfg: 'mzoom', cla: 'czoom' }, btopk: { mfg: 'mtopk' }, wpush: { mfg: 'mwpush' }, wspeed: { mfg: 'mwspeed' },
+  ...Object.fromEntries([0, 1, 2, 3, 4, 5].map((i) => ['eddyK' + i, { mfg: 'clusterK' + i }])),
+};
+const OWNER = new Map(Object.entries(SHARED).flatMap(([id, m]) => Object.values(m).map((x) => [x, id] as [string, string])));
+const owner = (id: string) => OWNER.get(id) || id;
+const PARAM = new Map();
+function param(id) {   // a lane parameter: its sliders, their joint range, and the current mode's value
+  if (PARAM.has(id)) return PARAM.get(id);
+  const e = id && $(id); if (!e) return null;
+  const els = [e, ...Object.values(SHARED[id] || {}).map((x) => $(x))];
+  const p = { els, step: e.step, get value() { return $(SHARED[id]?.[prm.mode] || id).value; },
+    get min() { return Math.min(...els.map((x) => +x.min)); }, get max() { return Math.max(...els.map((x) => +x.max)); } };
+  PARAM.set(id, p); return p;
+}
+const LANE_H: [number, number] = [44, 400];   // limits of a lane's height
 const strength = (rk) => Math.min(3, 1 + (rk - KICK.rise) / 6);   // the kick strength the simulation uses (audio.ts)
 const FEATS = [
   ['loud', 'Loudness'], ['b0', 'Sub (30–100 Hz)'], ['b1', 'Bass (100–250 Hz)'], ['b2', 'Low-mid (250–600 Hz)'],
@@ -117,21 +138,6 @@ function createScanner(FFT, KickDetector, EDGES, rate, send) {
 }
 
 // ---- pure helpers (also used by the tests through __viz.studio) ----
-// Ramer–Douglas–Peucker on a time series, vertical error ≤ tol
-function simplify(p, tol) {
-  if (p.length < 3) return p.slice();
-  const keep = new Uint8Array(p.length), st = [[0, p.length - 1]];
-  keep[0] = keep[p.length - 1] = 1;
-  while (st.length) {
-    const [i, j] = st.pop(); let md = 0, mi = -1;
-    for (let k = i + 1; k < j; k++) {
-      const u = (p[k].t - p[i].t) / Math.max(1e-9, p[j].t - p[i].t), d = Math.abs(p[i].v + (p[j].v - p[i].v) * u - p[k].v);
-      if (d > md) { md = d; mi = k; }
-    }
-    if (md > tol) { keep[mi] = 1; st.push([i, mi], [mi, j]); }
-  }
-  return p.filter((_, k) => keep[k]);
-}
 // zero-phase smoothing (exponential forward then backward: the whole song is known, so no lag)
 function smoothArr(a, tau) {
   if (!(tau > 0)) return a;
@@ -191,7 +197,7 @@ function normG(G) { const B = 4 * 60 / G.bpm; return { bpm: G.bpm, t0: ((G.t0 % 
 // own), the look and shape recipes (they only set other controls, which are stored themselves), the (F, k) and
 // swing sliders (stored per kinetics as prm.man / prm.kapM), files, and the MIDI, preset and readout sections
 // (but drive and jog swirl, which are settings).
-const SNAP_SKIP = new Set(['chemGrid', 'flowGrid', 'smoothView', 'surfaceLook', 'geoPreset', 'fF', 'fk', 'kap', 'seek']);
+const SNAP_SKIP = new Set(['chemGrid', 'flowGrid', 'smoothView', 'surfaceLook', 'geoPreset', 'fkMap', 'fF', 'fk', 'kap', 'seek']);
 function settingEls(): any[] {
   return [...document.querySelectorAll('#panel input[id], #panel select[id]')].filter((e: any) =>
     !SNAP_SKIP.has(e.id) && e.type !== 'file' && e.type !== 'button' &&
@@ -219,8 +225,8 @@ export function applySettings(s) {
   const order = (e) => e.tagName === 'SELECT' ? 0 : e.type === 'checkbox' || e.type === 'radio' ? 1 : 2;
   for (let pass = 0; pass < 2; pass++) for (const e of settingEls().sort((a, b) => order(a) - order(b))) set(e);
   if (typeof s.audioFK === 'boolean') ui.setFK(s.audioFK);
-  const now = captureSettings().controls;
-  return Object.keys(c).filter((id) => String(now[id]) !== String(c[id]));
+  const now = captureSettings().controls, retired = ['pfix', 'ptau'];   // settings older files carry
+  return Object.keys(c).filter((id) => !retired.includes(id) && String(now[id]) !== String(c[id]));
 }
 
 export const studio: any = (() => {
@@ -231,16 +237,21 @@ export const studio: any = (() => {
   let feats = null, fscan = null;           // raw music features per 20 ms frame (second worker), keyed as in FEATS; fscan: its progress
   let view = { t0: 0, t1: 1 }, open = false, follow = true;
   let prevT = null;                         // song time of the last kick-track call
-  let fillRegion = null, lastRegion = null, lastType = -1, undoFill = null;
+  let fillRegion = null, lastRegion = null, lastType = -1;
   let kver = 0;                             // bumped when the kick track changes (kick feature, tempo estimate)
   let est = null, estVer = -1;              // tempo grid estimated from the kicks
   let snap = +(localStorage.getItem(SNAP_LS) || 0);   // grid division in beats (0: off)
   const kicks = () => data.kicks || found;
-  const say = (s) => { const m = $('stMsg'); if (m) m.textContent = s; };
+  let sayT = 0;
+  const say = (s) => {   // a note above Studio, gone after a few seconds
+    const m = $('stMsg'); if (!m) return;
+    m.textContent = s; clearTimeout(sayT); sayT = window.setTimeout(() => { m.textContent = ''; }, 6000);
+  };
 
   // ---- per-song storage ----
   const all = () => { try { return JSON.parse(localStorage.getItem(LS)) || {}; } catch { return {}; } };
-  const laneOut = ({ id, on, pts, src }) => (src ? { id, on, pts, src } : { id, on, pts });
+  // lo, hi: the lane's bounds where they differ from the slider's; h: its height; col: its colour
+  const laneOut = ({ id, on, pts, src, lo, hi, h, col }) => ({ id, on, pts, col, ...(src && { src }), ...(lo != null && { lo }), ...(hi != null && { hi }), ...(h && { h }) });
   let motion:ReturnType<typeof motionTrack> = null, motionLat = LAT;
   // how long after its onset a kick fires: LAT live (as the detector would, and the 60 ms audio delay covers it),
   // 0 in an HD render (no detector to match, and the audio is written undelayed)
@@ -248,40 +259,90 @@ export const studio: any = (() => {
   function save() {
     motion = null;
     if (!key) return;
+    record(); wake(); store();
+  }
+  function usedWaves(lanes) {   // what the lanes need to be drawn again: id → samples
+    const o = {}; for (const l of lanes) for (const p of l.pts) if (p.w && waves.has(p.w.id)) o[p.w.id] = waves.get(p.w.id).text;
+    return Object.keys(o).length ? { waves: o } : {};
+  }
+  function store() {
     const a = all();
     const first = data.bank.types.default;
-    const customBank = data.bank.only || data.bank.regions.length || data.bank.enabled || first.routes.length || Object.keys(data.bank.types).length > 1 ||
+    const customBank = data.bank.only || data.bank.regions.length || first.routes.length || Object.keys(data.bank.types).length > 1 ||
       first.name !== 'Default' || first.color !== '#ffd678';
-    if (data.lanes.length || data.kicks || !data.useKicks || data.grid || customBank)
-      a[key] = { lanes: data.lanes.map(laneOut), kicks: data.kicks, useKicks: data.useKicks, grid: data.grid, bank: data.bank };
+    const lanes = data.lanes.some((l) => l.id) || ![0, LANES].includes(data.lanes.length);   // not just the default empty ones
+    if (lanes || data.kicks || !data.useKicks || data.grid || customBank)
+      a[key] = { lanes: data.lanes.map(laneOut), kicks: data.kicks, useKicks: data.useKicks, grid: data.grid, bank: data.bank, ...usedWaves(data.lanes) };
     else delete a[key];
     try { localStorage.setItem(LS, JSON.stringify(a)); } catch { say('Could not save: browser storage is full.'); }
   }
-  function adopt(d) {
-    undoFill = null; fillRegion = lastRegion = null;
-    $('stFillInfo').textContent = '';
-    data = {
+  // A lane with no id is unassigned: it waits for a parameter to be chosen.
+  const LANES = 3, emptyLane = () => {
+    const n = COLORS.map((_, i) => data.lanes.filter((l) => l.col % COLORS.length === i).length);
+    return { id: '', on: true, pts: [], held: false, w: null, src: null, lo: null, hi: null, h: null, col: n.indexOf(Math.min(...n)) };   // the least used colour
+  };
+  const num = (x) => (Number.isFinite(x) ? x : null);
+  function load(d) {
+    for (const [id, text] of Object.entries(d?.waves || {})) try { if (!waves.has(id)) keepWave(text as string); } catch {}   // unreadable: its segments become lines
+    const out = {
       bank: loadBank(d?.bank, song?.duration),
-      lanes: (d?.lanes || []).filter((l) => $(l.id)).map((l) => ({ id: l.id, on: l.on !== false, pts: l.pts || [], held: false, w: null,
+      lanes: (d?.lanes || []).map((l) => ({ ...l, id: owner(l.id || '') })).filter((l, i, a) => !l.id || ($(l.id) && a.findIndex((x) => x.id === l.id) === i)).map((l, i) => ({   // one lane per slider
+        lo: num(l.lo), hi: num(l.hi), h: num(l.h) && clamp(l.h, ...LANE_H), col: num(l.col) ?? i,
+        id: l.id, on: l.on !== false, pts: (l.pts || []).map((p) => (p.w && !waves.has(p.w.id) ? { t: p.t, v: p.v, c: 0 } : p)), held: false, w: null,
         src: l.src && FEATS.some(([f]) => f === l.src.f) ? { f: l.src.f, lo: +l.src.lo, hi: +l.src.hi, sm: +l.src.sm || 0, inv: !!l.src.inv } : null })),
       kicks: d?.kicks || null, useKicks: d?.useKicks !== false, grid: d?.grid && d.grid.bpm > 0 ? normG(d.grid) : null,
     };
-    if (data.kicks) {
-      for (const k of data.kicks) {
-        if (k.length > 2) k[2] = slotOf(data.bank,k);
+    if (out.kicks) {
+      for (const k of out.kicks) {
+        if (k.length > 2) k[2] = slotOf(out.bank,k);
         if (k.length > 3) k[3] = loadRoutes(k[3]);
       }
-      data.kicks.sort((a,b) => a[0]-b[0]);
+      out.kicks.sort((a,b) => a[0]-b[0]);
     }
+    return out;
+  }
+  function adopt(d) {
+    fillRegion = lastRegion = null;
+    data = load(d);
+    while (!data.lanes.length || (!d?.lanes?.length && data.lanes.length < LANES)) data.lanes.push(emptyLane());
+    sel = null;
     editor.resetAudio(); motion = null; preview = null; kDrag = null; sections.reset(); bank.reset(); prevT = null; kver++;
   }
+
+  // ---- undo / redo: every edit ends in save(), which keeps the state before it as JSON ----
+  const HIST = 100;
+  let undos: string[] = [], redos: string[] = [], now = '';
+  const snapshot = () => JSON.stringify({ lanes: data.lanes.map(laneOut), kicks: data.kicks, useKicks: data.useKicks, grid: data.grid, bank: data.bank });
+  function histUI() { $('stUndo').disabled = !undos.length; $('stRedo').disabled = !redos.length; }
+  function histReset() { undos = []; redos = []; now = snapshot(); histUI(); }
+  function record() {
+    const s = snapshot(); if (s === now) return;
+    undos.push(now); if (undos.length > HIST) undos.shift();
+    redos = []; now = s; histUI();
+  }
+  function travel(from: string[], to: string[]) {
+    if (!song || lDrag || kDrag || dragging || sections.dragging || editor.graph.dragging) return;
+    for (const [id, r] of [...touch]) commit(id, r);   // a slider being recorded ends here, as its own step
+    if (!from.length) return;
+    to.push(now);
+    const old = data.lanes, region = sections.index;
+    data = load(JSON.parse(from.pop()));
+    for (const l of data.lanes) { const o: any = l.id && old.find((x) => x.id === l.id); if (o) l.held = o.held; }   // the history does not hold this
+    $('stShape').hidePopover(); $('kpBox').hidePopover();
+    if (sel) { const l = data.lanes.find((x) => x.id === sel.l.id), old = sel.l.pts, at = (x) => x && l && (l.pts.length === old.length ? l.pts[old.indexOf(x)] : l.pts.find((q) => q.t === x.t)), p = at(sel.p); sel = p ? { l, p, q: at(sel.q) } : null; }
+    motion = null; preview = null; prevT = null; kver++; fillRegion = lastRegion = null;
+    sections.reset(); sections.pick(region);
+    if (data.bank.types[slots[bank.editing]]) bank.clear(); else bank.reset();
+    now = snapshot(); store(); wake(); histUI(); build();
+  }
+  const undo = () => travel(undos, redos), redo = () => travel(redos, undos);
 
   // ---- song change: load its data, scan its kicks, peaks and music features ----
   function check() {
     if (audio.buffer === song) return;
     for (const [id, r] of [...touch]) commit(id, r);
     song = audio.buffer; key = song ? `${audio.name}|${song.duration.toFixed(2)}` : '';
-    adopt(all()[key]); found = null; peaks = null; feats = null; fscan = null; prevT = null;
+    adopt(all()[key]); histReset(); found = null; peaks = null; feats = null; fscan = null; prevT = null;
     view = { t0: 0, t1: song ? song.duration : 1 };
     if (song) analyse(song);
     build();
@@ -395,10 +456,14 @@ export const studio: any = (() => {
     const x = clamp(t * FR, 0, a.length - 1), i = Math.min(a.length - 2, Math.floor(x)), f = x - i;
     return l.src.lo + (l.src.hi - l.src.lo) * (a[i] * (1 - f) + a[Math.max(0, i) + 1] * f);
   }
+  function range(l): [number, number] {   // the lane's bounds, within the slider's
+    const e = param(l.id); return [Math.max(e.min, l.lo ?? -Infinity), Math.min(e.max, l.hi ?? Infinity)];
+  }
+  const dotAt = (l, p) => (l.src ? laneAt(l, p.t) : clamp(p.v, ...range(l)));   // where a point is drawn (two can share a time)
   function laneAt(l, t) {   // the value a lane writes at song time t (null: nothing to write)
-    if (!l.src) return valueAt(l.pts, t);
-    const e = $(l.id), b = baseAt(l, t); if (!e || b === null) return null;
-    return clamp(b + (valueAt(l.pts, t) || 0), +e.min, +e.max);
+    if (!$(l.id)) return null;
+    const v = curveAt(l.pts, t), b = l.src ? baseAt(l, t) : v; if (b == null) return null;
+    return clamp(l.src ? b + (v || 0) : b, ...range(l));
   }
 
   // ---- automation lanes → sliders (hooks.step, before each step) ----
@@ -419,6 +484,9 @@ export const studio: any = (() => {
     } else if (hooks.only) fallback = base;
     return modulate(trigger.routes, trigger.age, id, base, fallback, trigger.intensity);
   };
+  // whether any kick setting differs from the built-in response
+  const shaped = () => data.bank.only || Object.values(data.bank.types).some((t) => t.routes.length) || data.kicks?.some((k) => k[3]?.length) ||
+    data.bank.regions.some((r) => Object.values(r.overrides).some((o) => o.length));
   hooks.step = () => {
     check();
     const active = open && !$('ke').hidden ? editor.current() : null;
@@ -432,7 +500,7 @@ export const studio: any = (() => {
     }
     hooks.preview = !!preview;
     hooks.only = data.bank.only;
-    hooks.custom = !!(song && data.bank.enabled && data.useKicks && kicks());
+    hooks.custom = !!(song && data.useKicks && kicks() && shaped());
     hooks.waveTrack = false;
     hooks.ripples = null;
     if (!song) { hooks.motion = preview ? previewMotion(preview.route,preview.age) : null; return; }
@@ -453,15 +521,17 @@ export const studio: any = (() => {
     if (active?.id==='spin') hooks.reading={base:0,result:hooks.motion?.spin || 0};
     recStep(t);
     for (const l of data.lanes) {
-      const e = $(l.id); if (!e) continue;
+      const e = param(l.id); if (!e) continue;
       if (!l.on) { l.w = null; continue; }
       if (l.held) continue;
-      if (touch.has(l.id)) { l.w = +e.value; continue; }            // being recorded: the hand (or MIDI) has it
+      if (touch.has(l.id)) { l.w = null; continue; }                // being recorded: the hand (or MIDI) has it
       const v = laneAt(l, t); if (v === null) { l.w = null; continue; }
-      if (l.w !== null && Math.abs(+e.value - l.w) > 1e-9) { l.held = true; if (open) build(); continue; }   // someone else moved it
-      const before = +e.value;
-      e.value = v; l.w = +e.value;                                  // the browser snaps to the slider's step
-      if (l.w !== before) { writing = true; e.dispatchEvent(new Event('input', { bubbles: true })); writing = false; }
+      if (l.w && e.els.some((x, i) => Math.abs(+x.value - l.w[i]) > 1e-9)) { l.held = true; if (open) build(); continue; }   // someone else moved it
+      l.w = e.els.map((x) => {
+        const before = +x.value; x.value = v;                       // the browser snaps to the slider's step
+        if (+x.value !== before) { writing = true; x.dispatchEvent(new Event('input', { bubbles: true })); writing = false; }
+        return +x.value;
+      });
     }
   };
 
@@ -479,18 +549,20 @@ export const studio: any = (() => {
   }
   function onInput(ev) {
     const e = ev.target;
-    if (writing || !armed || !song || !audio.playing || !e?.id || !paramIds().has(e.id)) return;
-    let r = touch.get(e.id);
+    if (writing || !armed || !song || !audio.playing || !e?.id || !paramIds().has(owner(e.id))) return;
+    const id = owner(e.id);
+    let r = touch.get(id);
     if (!r) {
-      let l = data.lanes.find((x) => x.id === e.id);
+      let l = data.lanes.find((x) => x.id === id);
       if (!l) {
-        const before = lastVal.has(e.id) ? lastVal.get(e.id) : +e.value;
-        l = { id: e.id, on: true, pts: [{ t: 0, v: before, c: 0 }], held: false, w: null, src: null };
-        data.lanes.push(l); if (open) build();
+        const before = lastVal.has(id) ? lastVal.get(id) : +e.value;
+        l = data.lanes.find((x) => !x.id);   // an empty lane first
+        if (!l) data.lanes.push(l = emptyLane());
+        Object.assign(l, { id, pts: [{ t: 0, v: before, c: 0 }] }); if (open) build();
       }
-      r = { lane: l, s: [], last: 0 }; touch.set(e.id, r);
+      r = { lane: l, s: [], last: 0, e }; touch.set(id, r);
     }
-    r.last = performance.now(); r.lane.held = false; r.lane.on = true;
+    r.e = e; r.last = performance.now(); r.lane.held = false; r.lane.on = true;
     sample(r, audio.time, +e.value);
   }
   let recPrev = null;   // song and wall-clock time of the last step: a seek is song time moving unlike the clock
@@ -500,31 +572,29 @@ export const studio: any = (() => {
     for (const [id, r] of [...touch]) {
       if (!audio.playing || jumped) { commit(id, r); continue; }   // stopped, or seeked / looped
       if (!down.has(id) && performance.now() - r.last > 500) { commit(id, r); continue; }  // let go
-      sample(r, t, +$(id).value);
+      sample(r, t, +r.e.value);
     }
   }
   function commit(id, r) {
     touch.delete(id);
-    const l = r.lane, s = r.s, e = $(id);
-    if (e) lastVal.set(id, +e.value);
+    const l = r.lane, s = r.s, e = param(id);
+    if (e) lastVal.set(id, +r.e.value);
     if (!s.length || !data.lanes.includes(l) || !song || !e) return;
     const old = l.pts.slice(), D = song.duration;
-    const oldAt = (t) => (old.length ? valueAt(old, t) : l.src ? 0 : s[0][1]);
+    const oldAt = (t) => (old.length ? curveAt(old, t) : l.src ? 0 : s[0][1]);
     const store = (t, v) => (l.src ? v - (baseAt(l, t) ?? 0) : v);
     const t0 = s[0][0], t1 = s[s.length - 1][0], a = Math.max(0, t0 - 0.02), b = Math.min(D, t1 + 0.25);
-    const rec = simplify(s.map(([t, v]) => ({ t, v: store(t, v), c: 0 })), 0.004 * (+e.max - +e.min));
-    const pts = old.filter((p) => p.t < a || p.t > b);
-    if (t0 > 0.02) pts.push({ t: a, v: oldAt(a), c: 0 });
-    pts.push(...rec);
-    if (b < D) pts.push({ t: b, v: oldAt(b), c: 0 });   // back to what was there, over 0.25 s
-    l.pts = pts.sort((p, q) => p.t - q.t); l.w = null;
+    const oldBack = oldAt(b), rec = simplify(s.map(([t, v]) => ({ t, v: store(t, v), c: 0 })), 0.004 * (+e.max - +e.min));
+    if (t0 > 0.02) rec.unshift({ t: a, v: oldAt(a), c: 0 });
+    if (b < D) rec.push({ t: b, v: oldBack, c: 0 });   // back to what was there, over 0.25 s
+    l.pts = join(old, rec, rec[0].t, rec[rec.length - 1].t, 1e-5 * (+e.max - +e.min), song.duration); l.w = null;
     save(); if (open) build();
   }
   function setArm(on) {
     if (!on) for (const [id, r] of [...touch]) commit(id, r);
     armed = on;
     $('stArm')?.setAttribute('aria-pressed', String(on));
-    if (on) { lastVal.clear(); for (const id of paramIds()) lastVal.set(id, +$(id).value); }
+    if (on) { lastVal.clear(); for (const id of paramIds()) lastVal.set(id, +param(id).value); }
     say(on ? 'Armed: slider moves while the song plays are recorded into lanes.' : '');
   }
 
@@ -562,45 +632,37 @@ export const studio: any = (() => {
     save(); build();
   }
   function fillKicks() {
-    const G = grid();
-    if (!song || scan || !G || !(G.bpm >= 40 && G.bpm <= 250) || !Number.isFinite(G.t0)) return;
-    const start = fillRegion?.start ?? 0, end = fillRegion?.end ?? song.duration;
-    const period = 60 / G.bpm * +$('stFillStep').value, slot = +$('stFillType').value;
-    if (!(period > 0)) return;
-    const replace = $('stFillMode').value === 'replace', old = kicks() || [];
-    const levels = old.map(k => k[1]).sort((a,b) => a-b);
-    const level = levels[Math.floor(levels.length/2)] ?? KICK.rise + 6;
+    const G = grid(), info = $('stFillInfo'), auto = $('stFillStep').value === 'auto';
+    if (!song || scan || (auto ? !found : !G || !(G.bpm >= 40 && G.bpm <= 250) || !Number.isFinite(G.t0))) return;
+    const start = fillRegion?.start ?? 0, end = fillRegion?.end ?? song.duration + (auto ? 1 : 0), slot = +$('stFillType').value;
+    const replace = $('stFillReplace').checked, old = kicks() || [];
     const keep = replace ? old.filter(k => k[0] < start || k[0] >= end) : old;
-    const added = [], tolerance = Math.min(.03, period * .2);
-    // Index from the bar line, using [start,end) so adjoining sections never share a hit.
-    const first = Math.ceil((start-G.t0)/period - 1e-9);
+    const added = [];
     let j = 0;
-    for (let i = first; ; i++) {
-      const t = Math.max(start, G.t0 + i*period);
-      if (t >= end - 1e-9) break;
+    const place = (t, level, tolerance) => {   // times come in order
       while (j < keep.length && keep[j][0] < t-tolerance) j++;
-      if (!replace && j < keep.length && keep[j][0] <= t+tolerance) continue;
+      if (!replace && j < keep.length && keep[j][0] <= t+tolerance) return;
       added.push([t,level,slot]);
+    };
+    if (auto) for (const [t, rk] of found) { if (t >= start && t < end) place(t, rk, .03); }
+    else {
+      const period = 60 / G.bpm * +$('stFillStep').value; if (!(period > 0)) return;
+      const levels = old.map(k => k[1]).sort((a,b) => a-b);
+      const level = levels[Math.floor(levels.length/2)] ?? KICK.rise + 6;
+      // Index from the bar line, using [start,end) so adjoining sections never share a hit.
+      for (let i = Math.ceil((start-G.t0)/period - 1e-9); ; i++) {
+        const t = Math.max(start, G.t0 + i*period);
+        if (t >= end - 1e-9) break;
+        place(t, level, Math.min(.03, period * .2));
+      }
     }
-    const info = $('stFillInfo');
-    if (!added.length) { info.textContent = 'No new grid positions in range.'; return; }
-    const next = keep.concat(added).sort((a,b) => a[0]-b[0]);
-    undoFill = {kicks:data.kicks, grid:data.grid, after:JSON.stringify(next)};
-    data.kicks = next;
-    data.grid = {...G}; // Pin the alignment even if the new pattern implies a different tempo.
-    info.textContent = added.length+' added'+(replace ? ', '+(old.length-keep.length)+' removed' : '')+'.';
+    if (!added.length) { info.textContent = auto ? 'No new kicks detected in range.' : 'No new grid positions in range.'; return; }
+    // Detection over the whole song is the untouched track again.
+    data.kicks = auto && replace && !fillRegion && !slot ? null : keep.concat(added).sort((a,b) => a[0]-b[0]);
+    if (!auto) data.grid = {...G}; // Pin the alignment even if the new pattern implies a different tempo.
     updateTrack();
-  }
-  function undoKickFill() {
-    if (!undoFill) return;
-    if (JSON.stringify(data.kicks) !== undoFill.after) {
-      $('stFillInfo').textContent = 'Kicks have changed since the fill.';
-      undoFill = null; gridUI(); return;
-    }
-    data.kicks = undoFill.kicks;
-    if (!undoFill.grid && data.grid?.t0 === est?.t0 && data.grid?.bpm === est?.bpm) data.grid = null;
-    undoFill = null; $('stFillInfo').textContent = 'Fill undone.';
-    updateTrack();
+    $('stFillBar').hidePopover();
+    say(added.length+' kicks added'+(replace ? ', '+(old.length-keep.length)+' removed' : '')+'.');
   }
   function snapT(t, ev) {
     const G = grid(); if (!snap || !G || ev?.altKey) return t;
@@ -626,18 +688,21 @@ export const studio: any = (() => {
   function params() {
     const view = new Set(Array.from(document.querySelectorAll<HTMLInputElement>(
       '#lensSec input[type=range][id], #surfaceControls input[type=range][id]'), e => e.id));
-    const zoomNames = {zoom:'Zoom · Stirred', mzoom:'Zoom · Aggregation', czoom:'Zoom · Chladni'};
-    return [...new Set([...midi.params, 'csb', 'ctrail', ...view])].filter((id) => $(id)?.type === 'range').map((id) => {
+    const list = [...new Set([...midi.params, 'csb', 'ctrail', ...view])].filter((id) => $(id)?.type === 'range' && owner(id) === id).map((id) => {
       const e = $(id), lab = document.querySelector(`label[for="${id}"]`)?.textContent || e.closest('.row')?.querySelector('label')?.textContent || id;
       const sec = e.closest('.sec')?.querySelector('.sec-t span')?.textContent || 'Other';
-      return { id, label: zoomNames[id] || lab.trim(), sec: view.has(id) ? (id.startsWith('geo') ? 'Geometry' : 'View') : sec.trim() };
+      return { id, label: /^g\d$/.test(id) ? lab.trim().replace(/\s*k=\d+$/, '') + ' strength' : /^(eddy|cluster)K\d$/.test(id) ? lab.trim() + ' wavenumber' : lab.trim(), sec: view.has(id) ? (id.startsWith('geo') ? 'Geometry' : 'View') : sec.trim() };
     });
+    // different settings can still share a name (Aggregation's and Geometry's "Speed"): say which is which
+    const count = new Map(); for (const p of list) count.set(p.label, (count.get(p.label) || 0) + 1);
+    for (const p of list) if (count.get(p.label) > 1) p.label += p.id.startsWith('geo') ? ' · Geometry' : /^(m|cluster)/.test(p.id) ? ' · Aggregation' : ' · Stirred';
+    return list;
   }
   const nameOf = (id) => { const p = params().find((x) => x.id === id); return p ? p.label : id; };
 
   // ---- DOM ----
   const box = $('studio'), rows = $('stRows');
-  const bank = box ? kickBank(() => data.bank, kicks, editKicks, save, () => editor.refresh()) : null;
+  const bank = box ? kickBank(() => data.bank, kicks, editKicks, save, () => editor.refresh(), say) : null;
 
   const capture = (el, ev) => { try { el.setPointerCapture(ev.pointerId); } catch (e) {} };
   // pointer position in the canvas's own CSS pixels (from client coordinates, scaled in case the page is zoomed by CSS)
@@ -646,127 +711,313 @@ export const studio: any = (() => {
   const X = (t, w) => (t - view.t0) / (view.t1 - view.t0) * w;
   const T = (x, w) => view.t0 + x / w * (view.t1 - view.t0);
   const sections = box ? kickSections(() => data.bank, bank, editKicks, save, () => editor.refresh(),
-    () => song?.duration || 0, () => audio.time, {X,T,px,snapT,fit,ticks,playhead,wheel,fillOptions}) : null;
+    () => song?.duration || 0, () => audio.time, {X,T,px,snapT,fit,ticks,playhead,wheel,fillOptions}, say) : null;
   function referenceKick() {
     if (!song || bank.selected.size!==1) return null;
     const k=bank.selected.values().next().value, track=kicks(), i=track?.indexOf(k);
     if (!(i>=0)) return null;
     return {buf:song,start:k[0],end:track[i+1]?.[0] ?? song.duration};
   }
-  const editor = box ? kickEditor(() => data.bank, bank.current, save, sections, referenceKick, simplify) : null;
+  const editor = box ? kickEditor(() => data.bank, bank.current, save, sections, referenceKick, simplify, placeEditor, () => { lastUsed = 'kick'; if (sel) { sel = null; draw(); } }, () => size.values !== false) : null;
   const decimals = (e) => Math.max(0, Math.min(4, -Math.floor(Math.log10(+e.step || 1))));
-  // "Copy to…" menu of a lane: every other slider, grouped by section; ones that have a lane say so
-  function copyMenu(l, ps) {
-    const sel = document.createElement('select'); sel.className = 'st-copy';
-    sel.setAttribute('aria-label', 'Copy this lane to another slider');
-    sel.title = "Copy this lane's curve to another slider, scaled to that slider's range";
-    sel.innerHTML = '<option value="" hidden>Copy ▾</option>';   // the closed menu's label, not a choice
-    const used = new Set(data.lanes.map((x) => x.id)), groups = new Map();
-    for (const p of ps) if (p.id !== l.id) { if (!groups.has(p.sec)) groups.set(p.sec, []); groups.get(p.sec).push(p); }
-    for (const [sec, list] of groups) {
-      const g = document.createElement('optgroup'); g.label = sec;
-      for (const p of list) {
-        const o = document.createElement('option'); o.value = p.id;
-        o.textContent = p.label + (used.has(p.id) ? ' (replace)' : ''); g.appendChild(o);
-      }
-      sel.appendChild(g);
-    }
-    sel.addEventListener('change', () => { const id = sel.value; sel.value = ''; if (id) copyLane(l, id); });
-    return sel;
-  }
-  // A copy keeps the curve's shape: values map affinely from the source slider's range onto the target's
-  // (a music lane's points are offsets, so they only scale). It goes right below the source lane, or
-  // replaces the target's lane in place.
-  function copyLane(l, id) {
-    const a = $(l.id), b = $(id); if (!a || !b || !song) return;
-    const lo = +a.min, k = (+b.max - +b.min) / ((+a.max - lo) || 1);
-    const map = (v) => clamp(+b.min + (v - lo) * k, +b.min, +b.max);
-    const j = data.lanes.findIndex((x) => x.id === id);
-    if (j >= 0 && !confirm(`Replace the lane of ${nameOf(id)} with a copy of ${nameOf(l.id)}?`)) return;
-    switchOn(id);
-    const c = { id, on: true, held: false, w: null,
-      pts: l.pts.map((p) => ({ t: p.t, v: l.src ? p.v * k : map(p.v), c: p.c || 0 })),
-      src: l.src ? { ...l.src, lo: map(l.src.lo), hi: map(l.src.hi) } : null };
-    if (j >= 0) { data.lanes[j] = c; touch.delete(id); } else data.lanes.splice(data.lanes.indexOf(l) + 1, 0, c);
-    save(); build();
-    rows.querySelector(`[data-lane="${data.lanes.indexOf(c)}"]`)?.scrollIntoView({ block: 'nearest' });
-    say(`Copied ${nameOf(l.id)} to ${nameOf(id)}, scaled to its range.`);
+  // The curve moved from the lane's bounds onto [lo, hi]: same shape, new values (a music lane's points are offsets, so they only scale).
+  function rescale(l, lo, hi) {
+    const [a, b] = range(l), k = (hi - lo) / ((b - a) || 1), map = (v) => lo + (v - a) * k;
+    l.pts = l.pts.map((p) => mapPoint(p, k, l.src ? 0 : lo - a * k));
+    if (l.src) l.src = { ...l.src, lo: map(l.src.lo), hi: map(l.src.hi) };
   }
   // a lens slider's lane is no use with the lens off: switch it on
   function switchOn(id) {
     const sw = $(id === 'lnN' ? 'lnMirOn' : id + 'On');
     if (id.startsWith('ln') && sw && !sw.checked) sw.click();
   }
+  // the lane's parameter: every slider, grouped by section; sliders another lane drives are greyed out
+  function paramMenu(l, ps) {
+    const sel = document.createElement('select'); sel.className = 'st-param'; sel.disabled = !song;
+    sel.setAttribute('aria-label', 'Lane parameter'); sel.title = 'The slider this lane controls';
+    if (!l.id) sel.add(new Option('Choose…', ''));
+    const used = new Set(data.lanes.map((x) => x.id)), groups = new Map();
+    for (const p of ps) { if (!groups.has(p.sec)) groups.set(p.sec, []); groups.get(p.sec).push(p); }
+    for (const [sec, list] of groups) {
+      const g = document.createElement('optgroup'); g.label = sec;
+      for (const p of list) { const o = new Option(p.label, p.id); o.disabled = p.id !== l.id && used.has(p.id); g.appendChild(o); }
+      sel.appendChild(g);
+    }
+    sel.value = l.id;
+    sel.addEventListener('change', () => assign(l, sel.value));
+    return sel;
+  }
+  // An empty lane, or one still flat, starts at the slider's value; a drawn one keeps its shape, scaled to the new range.
+  function assign(l, id) {
+    const a = param(l.id), b = param(id); if (!b || !song) return;
+    if (data.lanes.some((x) => x !== l && x.id === id)) { say(`${nameOf(id)} already has a lane.`); build(); return; }
+    if (touch.has(l.id)) commit(l.id, touch.get(l.id));
+    switchOn(id);
+    if (!a) {
+      const t = audio.time; l.pts = [{ t: 0, v: +b.value, c: 0 }];
+      if (t > 0.5) l.pts.push({ t, v: +b.value, c: 0 });
+    } else if (!l.src && l.pts.every((p) => p.v === l.pts[0].v && !p.w)) l.pts = l.pts.map((p) => ({ ...p, v: +b.value }));
+    else rescale(l, b.min, b.max);
+    l.lo = l.hi = null;
+    l.id = id; l.held = false; l.w = null;
+    save(); build();
+  }
   function laneRow(l, i, ps) {
-    const e = $(l.id), col = COLORS[i % COLORS.length];
-    const r = document.createElement('div'); r.className = 'st-row'; r.dataset.lane = String(i);
-    r.innerHTML = `<div class="st-head"><label class="st-on"><input type="checkbox" ${l.on ? 'checked' : ''}><span class="st-sw" style="background:${col}"></span></label>
-      <div class="st-name"><b></b><span class="st-val"></span>
-      <div class="st-btns"><button class="st-src" data-active="${!!l.src}" aria-expanded="${!!l.ui}" aria-label="Lane audio source" title="Choose an audio band, loudness, onsets or kicks"></button></div>
+    const e = param(l.id), r = document.createElement('div'); r.className = 'st-row'; r.dataset.lane = String(i);
+    r.innerHTML = `<div class="st-head"><div class="st-side"><input type="checkbox" aria-label="Lane on" title="Lane on / off" ${l.on ? 'checked' : ''}><button class="st-x" aria-label="Remove lane" title="Remove lane">×</button>
+        <span class="st-grip" title="Drag to reorder"><svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true"><circle cx="2" cy="2" r="1.6"/><circle cx="8" cy="2" r="1.6"/><circle cx="2" cy="8" r="1.6"/><circle cx="8" cy="8" r="1.6"/></svg></span>${i ? '' : '<button class="st-i" data-info="stLaneInfo" aria-label="Lane controls" aria-describedby="stLaneInfo">i</button>'}</div>
+      <div class="st-name"><div class="st-bounds"><input type="number" step="any" aria-label="Lower bound" title="Lower bound: the bottom of the lane"><span>to</span><input type="number" step="any" aria-label="Upper bound" title="Upper bound: the top of the lane"></div>
+      <div class="st-btns"><button class="st-src" popovertarget="stShape" title="Smooth or flip this lane, or draw it from the music or another lane">Options ▾</button></div>
       <button class="st-back" ${l.held ? '' : 'hidden'} title="This slider was moved by hand. Follow the lane again.">Back to lane</button></div>
-      <button class="st-x" aria-label="Remove lane" title="Remove lane">×</button></div><canvas height="${ROW.lane}"></canvas>`;
-    r.querySelector('b').textContent = nameOf(l.id);
-    const source = FEATS.find(([f]) => f === l.src?.f)?.[1].split(' (')[0];
-    r.querySelector('.st-src').textContent = (source || 'Audio') + (l.ui ? ' ▴' : ' ▾');
-    r.querySelector('.st-btns').appendChild(copyMenu(l, ps));
-    (r.querySelector('.st-val') as HTMLElement).dataset.id = l.id;
+      </div><div class="st-cv"><canvas></canvas><input type="number" step="any" class="st-pt" hidden aria-label="Value of the selected point" title="Value at this point"><div class="st-hs" title="Drag to resize · double-click to reset"></div></div>`;
+    laneHeight(l, r);
+    r.querySelector('.st-grip').addEventListener('pointerdown', (ev) => reorder(ev, l));
+    resizer(r.querySelector('.st-hs'), () => l.h || ROW.lane, (h) => { l.h = h && clamp(h, ...LANE_H); laneHeight(l); }, save);
+    r.querySelector('.st-name').prepend(paramMenu(l, ps));
     r.querySelector('input').addEventListener('change', (ev: any) => { l.on = ev.target.checked; l.w = null; l.held = false; save(); build(); });
     r.querySelector('.st-back').addEventListener('click', () => { l.held = false; l.w = null; build(); });
-    r.querySelector('.st-src').addEventListener('click', () => { l.ui = !l.ui; build(); if (l.ui) revealSettings(l); });
+    r.querySelector('.st-src').addEventListener('click', (ev) => { shapeLane = l; shapeBtn = ev.currentTarget; });   // before the popover opens
     r.querySelector('.st-x').addEventListener('click', () => { data.lanes.splice(i, 1); touch.delete(l.id); save(); build(); });
-    const cv = r.querySelector('canvas'); laneInput(cv, l, e);
-    if (l.ui) r.appendChild(laneSettings(l, e));
+    const cv = r.querySelector('canvas');
+    if (e) laneInput(cv, l, e);
+    else { cv.addEventListener('wheel', wheel, { passive: false }); cv.style.cursor = 'default'; r.querySelector('.st-btns').remove(); r.querySelector('.st-bounds').remove(); return r; }
+    boundsInput(r, l, e); pointInput(r.querySelector('.st-pt'), l);
     return r;
   }
-  function revealSettings(l) {
-    rows.querySelector('[data-lane="'+data.lanes.indexOf(l)+'"] .st-set')?.scrollIntoView({block:'nearest'});
+  function laneHeight(l, r = rows.querySelector(`[data-lane="${data.lanes.indexOf(l)}"]`)) {
+    if (!r) return;
+    const h = l.h || ROW.lane; r.querySelector('canvas').setAttribute('height', h);
+    Object.assign(r.querySelector('.st-head').style, h < ROW.lane ? { maxHeight: h + 'px', overflow: 'hidden' } : { maxHeight: '', overflow: '' });
   }
-  function laneSettings(l, e) {
-    const s = document.createElement('div'); s.className = 'st-set';
-    const opts = FEATS.map(([f, name]) => `<option value="${f}" ${l.src?.f === f ? 'selected' : ''}>${name}</option>`).join('');
-    const rng = (cls, v) => `<input type="range" class="${cls}" min="${e.min}" max="${e.max}" step="${e.step || 'any'}" value="${v}">`;
-    s.innerHTML = `<label>Source <select class="ss-f"><option value="">Drawn</option>${opts}</select></label>` + (l.src
-      ? `<label>Low ${rng('ss-lo', l.src.lo)}<output class="o-lo"></output></label><label>High ${rng('ss-hi', l.src.hi)}<output class="o-hi"></output></label>
-         <label>Smooth <input type="range" class="ss-sm" min="0" max="4" step="0.05" value="${l.src.sm}"><output class="o-sm"></output></label>
-         <label class="st-chk"><input type="checkbox" class="ss-inv" ${l.src.inv ? 'checked' : ''}> Invert</label>
-         <button class="ss-bake" title="Turn this lane into ordinary points you can drag (it stops following the music)">Bake to points</button>
-         <span class="st-dim">Points on this lane add to the music curve.</span>`
-      : '<span class="st-dim">Pick a feature of the song for this lane to follow.</span>');
-    const q = (c) => s.querySelector(c) as any;
-    const outs = () => {
-      if (!l.src) return;
-      q('.o-lo').textContent = (+l.src.lo).toFixed(decimals(e)); q('.o-hi').textContent = (+l.src.hi).toFixed(decimals(e));
-      q('.o-sm').textContent = `${(+l.src.sm).toFixed(2)} s`;
+  function boundsInput(r, l, e) {   // the values at the bottom and top of the lane: the shape stays, its values move; empty: the slider's own
+    const [a, b] = r.querySelectorAll('.st-bounds input'), show = () => [a.value, b.value] = range(l).map((v) => String(+v.toFixed(6)));
+    show();
+    const set = () => {
+      const lo = a.value === '' ? +e.min : clamp(+a.value, +e.min, +e.max), hi = b.value === '' ? +e.max : clamp(+b.value, +e.min, +e.max);
+      if (!(lo < hi)) { say('The lower bound must be below the upper bound.'); show(); return; }
+      const [lo0, hi0] = range(l); if (lo === lo0 && hi === hi0) { show(); return; }
+      if (touch.has(l.id)) commit(l.id, touch.get(l.id));
+      rescale(l, lo, hi); if (sel?.l === l) sel = null;
+      l.lo = lo > +e.min ? lo : null; l.hi = hi < +e.max ? hi : null; l.w = null;
+      show(); save(); draw();
     };
-    outs();
-    q('.ss-f').addEventListener('change', (ev: any) => {
-      const f = ev.target.value;
-      if (f && !l.src) {
-        const cur = +e.value, lo0 = +e.min, hi0 = +e.max, h = 0.25 * (hi0 - lo0);
-        const st = +e.step || 0, q = (v) => (st ? +(Math.round(v / st) * st).toFixed(6) : v);
-        const lo = q(clamp(cur - h, lo0, hi0 - 2 * h)), hi = q(Math.min(hi0, lo + 2 * h));
-        l.drawn = l.pts; l.pts = []; l.src = { f, lo, hi, sm: 0.05, inv: false };
-      } else if (f) l.src.f = f;
-      else { l.pts = l.drawn || [{ t: 0, v: +e.value, c: 0 }]; l.src = null; }
-      l.mc = null; l.w = null; l.held = false; save(); build(); revealSettings(l);
-    });
-    if (!l.src) return s;
-    for (const [c, k] of [['.ss-lo', 'lo'], ['.ss-hi', 'hi'], ['.ss-sm', 'sm']]) {
-      q(c).addEventListener('input', (ev: any) => { l.src[k] = +ev.target.value; l.w = null; outs(); draw(); });
-      q(c).addEventListener('change', save);
-    }
-    q('.ss-inv').addEventListener('change', (ev: any) => { l.src.inv = ev.target.checked; l.w = null; save(); draw(); });
-    q('.ss-bake').addEventListener('click', () => bake(l));
-    return s;
+    for (const x of [a, b]) { x.addEventListener('change', set); x.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') x.blur(); }); }
   }
-  function bake(l) {
-    const e = $(l.id); if (!e || !musicCurve(l)) { say('The song analysis is not ready yet.'); return; }
-    const D = song.duration, pts = [];
-    for (let i = 0; i <= Math.floor(D * FR); i++) { const t = Math.min(D, i / FR); pts.push({ t, v: laneAt(l, t), c: 0 }); }
-    let tol = 0.01 * (+e.max - +e.min), out = simplify(pts, tol);
-    while (out.length > 1500) { tol *= 1.6; out = simplify(pts, tol); }
-    l.src = null; l.pts = out; l.mc = null; l.drawn = null; l.w = null;
-    save(); build(); say(`Baked into ${out.length} points.`);
+  // ---- the selected point: its value sits beside it and can be typed ----
+  let sel = null;   // { l, p, q }: q is the other end of a range (Ctrl+click)
+  function group(l) {   // the points of the selected range, in order; null: no range
+    if (!sel?.q || sel.l !== l) return null;
+    const i = l.pts.indexOf(sel.p), j = l.pts.indexOf(sel.q);
+    return i < 0 || j < 0 || i === j ? null : l.pts.slice(Math.min(i, j), Math.max(i, j) + 1);
+  }
+  function pointInput(x, l) {
+    x.addEventListener('change', () => {
+      if (sel?.l !== l || !l.pts.includes(sel.p) || x.value === '') return;
+      const v = clamp(+x.value, ...range(l));
+      sel.p.v = l.src ? v - (baseAt(l, sel.p.t) ?? 0) : v; l.w = null;
+      straighten(sel.p); straighten(l.pts[l.pts.indexOf(sel.p) - 1]); save(); draw();
+    });
+    x.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') x.blur(); else if (ev.key === 'Escape') { x.value = ''; x.blur(); sel = null; draw(); } });
+  }
+  function placePoint(r, l, w, h, Y) {
+    const x = r.querySelector('.st-pt'), at = size.values !== false && sel?.l === l && !sel.q && l.pts.includes(sel.p) ? X(sel.p.t, w) : -1, v = at >= 0 && at <= w ? dotAt(l, sel.p) : null;
+    if (x.hidden !== (v === null)) x.hidden = v === null;
+    if (v === null) return;
+    // above or below the point, clear of the curve beside it; in a low lane, to its side
+    const y = Y(v), tall = h >= ROW.lane, text = v.toFixed(decimals($(l.id)));
+    const left = Math.round(tall ? clamp(at - 30, 0, w - 60) : at + 72 > w ? at - 70 : at + 10) + 'px', top = Math.round(tall ? (y < h / 2 ? y + 10 : y - 30) : clamp(y - 10, 0, h - 20)) + 'px';
+    if (x.style.left !== left) x.style.left = left;
+    if (x.style.top !== top) x.style.top = top;
+    if (document.activeElement !== x && x.value !== text) x.value = text;
+  }
+  // ---- dragging edges and rows ----
+  let dragging = false;
+  function drag(ev, move, end) {
+    ev.preventDefault(); capture(ev.currentTarget, ev); dragging = true;
+    const stop = (e) => {
+      removeEventListener('pointermove', move); removeEventListener('pointerup', stop); removeEventListener('pointercancel', stop);
+      dragging = false; end(e.type === 'pointerup');
+    };
+    addEventListener('pointermove', move); addEventListener('pointerup', stop); addEventListener('pointercancel', stop);
+  }
+  function resizer(el, get, set, done, dir = 1) {   // a draggable edge; double-click: the default height
+    el.addEventListener('pointerdown', (ev) => {
+      if (ev.button !== 0) return;
+      const y0 = ev.clientY, h0 = get(); let moved = false;
+      drag(ev, (e) => { if (e.clientY !== y0) moved = true; if (moved) { set(Math.round(h0 + dir * (e.clientY - y0))); draw(); } }, () => { if (moved) done(); });
+    });
+    el.addEventListener('dblclick', () => { set(null); done(); draw(); });
+  }
+  let order = null;   // the lane being moved: { l, y, to }
+  function reorder(ev, l) {
+    if (ev.button !== 0) return;
+    order = { l, y: ev.clientY, y0: ev.clientY, to: data.lanes.indexOf(l) };
+    drag(ev, (e) => { if (order) { order.y = e.clientY; order.on ||= Math.abs(e.clientY - order.y0) > 3; markOrder(); } }, (ok) => {
+      const o = order, from = data.lanes.indexOf(l); order = null;
+      if (ok && o.on && from >= 0) { data.lanes.splice(from, 1); data.lanes.splice(o.to > from ? o.to - 1 : o.to, 0, l); save(); }
+      build();
+    });
+  }
+  function markOrder() {   // where it would land, as a line between rows
+    if (!order?.on) return;
+    const rs = [...rows.querySelectorAll('.st-row[data-lane]')], i = data.lanes.indexOf(order.l);
+    order.to = rs.filter((r) => { const b = r.getBoundingClientRect(); return b.top + b.height / 2 < order.y; }).length;
+    const still = order.to === i || order.to === i + 1;
+    rs.forEach((r, j) => {
+      r.classList.toggle('st-moving', j === i);
+      r.classList.toggle('st-dropb', !still && j === order.to);
+      r.classList.toggle('st-dropa', !still && j === rs.length - 1 && order.to === rs.length);
+    });
+  }
+  // The place of the kick editor's window, and the heights of Studio and of the song and kick rows: the same for every song
+  const SIZE_LS = 'stp.studioSize.v1';
+  let size: any = {}; try { size = JSON.parse(localStorage.getItem(SIZE_LS)) || {}; } catch {}
+  const saveSize = () => { try { localStorage.setItem(SIZE_LS, JSON.stringify(size)); } catch {} };
+  function applySize() {
+    for (const [k, v] of [['studio', '--studio-base']]) {
+      if (num(size[k])) document.documentElement.style.setProperty(v, `min(${size[k]}px, calc(100vh - 160px))`); else document.documentElement.style.removeProperty(v);
+    }
+    $('stRuler').setAttribute('height', num(size.song) ? clamp(size.song, 34, 300) : ROW.ruler);
+    $('stKicks').setAttribute('height', num(size.kicks) ? clamp(size.kicks, 30, 300) : ROW.kicks);
+  }
+  // ---- the kick editor's window: dragged by its title bar, resized by its edges, always inside the page ----
+  const KE_MIN = [420, 300];
+  function placeEditor() {
+    const m = $('ke'); if (m.hidden) return;
+    const { clientWidth: W, clientHeight: H } = document.documentElement, s = size.ke || {}, G = 6;   // by default over the panel, above the lanes
+    const w = clamp(num(s.w) ?? (document.body.classList.contains('cols') ? Math.max(560, $('pc2').getBoundingClientRect().right - 14) : 860), Math.min(KE_MIN[0], W - 2 * G), W - 2 * G), h = clamp(num(s.h) ?? Math.min(560, box.offsetTop - 2 * G), Math.min(KE_MIN[1], H - 2 * G), H - 2 * G);
+    Object.assign(m.style, { width: w + 'px', height: h + 'px', left: clamp(num(s.x) ?? 14, G, W - G - w) + 'px', top: clamp(num(s.y) ?? G, G, H - G - h) + 'px' });
+  }
+  function editorWindow() {
+    const m = $('ke'), move = (ev, x, y) => {   // x, y: the edge that moves (-1, 0, 1); 0, 0 moves the window
+      const r = { x: m.offsetLeft, y: m.offsetTop, w: m.offsetWidth, h: m.offsetHeight }, x0 = ev.clientX, y0 = ev.clientY, { clientWidth: W, clientHeight: H } = document.documentElement, G = 6;
+      drag(ev, (e) => {
+        const dx = e.clientX - x0, dy = e.clientY - y0, s = { ...r };
+        if (!x && !y) { s.x = clamp(r.x + dx, G, Math.max(G, W - G - r.w)); s.y = clamp(r.y + dy, G, Math.max(G, H - G - r.h)); }
+        if (x > 0) s.w = clamp(r.w + dx, KE_MIN[0], W - G - r.x);
+        if (y > 0) s.h = clamp(r.h + dy, KE_MIN[1], H - G - r.y);
+        if (x < 0) { s.w = clamp(r.w - dx, KE_MIN[0], r.x + r.w - G); s.x = r.x + r.w - s.w; }
+        if (y < 0) { s.h = clamp(r.h - dy, KE_MIN[1], r.y + r.h - G); s.y = r.y + r.h - s.h; }
+        size.ke = s; placeEditor();
+      }, saveSize);
+    };
+    $('keTitle').addEventListener('pointerdown', (ev: any) => { if (ev.button === 0 && !ev.target.closest('button')) move(ev, 0, 0); });
+    $('keTitle').addEventListener('dblclick', (ev: any) => { if (!ev.target.closest('button')) { delete size.ke; saveSize(); placeEditor(); } });
+    for (const [x, y] of [[0, -1], [0, 1], [-1, 0], [1, 0], [-1, -1], [1, 1], [1, -1], [-1, 1]]) {
+      const e = document.createElement('div'); e.className = 'ke-edge';
+      e.style.cssText = `cursor:${x && y ? (x === y ? 'nwse' : 'nesw') : x ? 'ew' : 'ns'}-resize;` + (x ? `${x < 0 ? 'left' : 'right'}:-5px;width:${y ? 14 : 8}px;` : 'left:9px;right:9px;') + (y ? `${y < 0 ? 'top' : 'bottom'}:-5px;height:${x ? 14 : 8}px` : 'top:9px;bottom:9px');
+      e.addEventListener('pointerdown', (ev) => { if (ev.button === 0) move(ev, x, y); }); m.append(e);
+    }
+    $('keClose').onclick = () => $('stEditKick').click();
+    addEventListener('resize', placeEditor);
+  }
+  // ---- lane options: smooth or flip a lane, or take its curve from the music or another lane, over the song or a section ----
+  let shapeLane = null, shapeBtn = null;
+  const secs = (t) => String(+t.toFixed(2));
+  function shapeOpen() {
+    const l = shapeLane, src = $('shSrc'), sec = $('shSec'); if (!l?.id) return;
+    src.replaceChildren(new Option('This lane', 'self')); $('shSm').value = 0; $('shInv').checked = false;
+    const group = (label, opts) => { if (!opts.length) return; const g = document.createElement('optgroup'); g.label = label; g.append(...opts); src.add(g); };
+    group('Music', FEATS.map(([f, name]) => new Option(name, f)));
+    group('Lanes', data.lanes.flatMap((x, i) => (x.id && x !== l ? [new Option(`Lane ${i + 1} · ${nameOf(x.id)}`, 'lane' + i)] : [])));
+    sec.replaceChildren(new Option('Whole song', 'song'), new Option(`In view (${fmtT(view.t0)}–${fmtT(view.t1)})`, 'view'));
+    data.bank.regions.forEach((r, i) => sec.add(new Option(`${r.name} (${fmtT(r.start)}–${fmtT(r.end)})`, String(i))));
+    sec.add(new Option('From … to …', 'custom'));
+    const [lo, hi] = range(l); $('shLo').value = String(+lo.toFixed(6)); $('shHi').value = String(+hi.toFixed(6));
+    fillRange($('shSm')); shapeSection(); shapeUI();
+  }
+  function shapeSection() {   // the From / To boxes follow the chosen section
+    const v = $('shSec').value, r = v === 'song' ? { start: 0, end: song.duration } : v === 'view' ? { start: view.t0, end: view.t1 } : data.bank.regions[+v];
+    if (r) { $('shFrom').value = secs(r.start); $('shTo').value = secs(Math.min(song.duration, r.end)); }
+  }
+  function shapeUI(info = '') {
+    $('shTimes').hidden = $('shSec').value !== 'custom';
+    $('shFit').hidden = $('shSrc').value === 'self';   // this lane keeps its values
+    $('shSmv').textContent = (+$('shSm').value).toFixed(2) + ' s';
+    $('shInfo').textContent = info;
+  }
+  function put(l, pts, a, b) {
+    const [lo, hi] = range(l); l.pts = join(l.pts, pts, a, b, 1e-5 * (hi - lo), song.duration);
+    l.src = null; l.mc = null; l.w = null; l.held = false;
+  }
+  // ---- copy and paste: points as time from the first one and height in the lane (0–1), so they fit any lane ----
+  let clip = null;
+  function copyPoints() {
+    if (!sel || !data.lanes.includes(sel.l) || !sel.l.pts.includes(sel.p)) return false;
+    const l = sel.l, [lo, hi] = range(l), g = group(l) || [sel.p], k = 1 / ((hi - lo) || 1);
+    clip = g.map((p) => ({ ...mapPoint(l.src ? { ...p, v: laneAt(l, p.t) } : p, k, -lo * k), t: p.t - g[0].t }));
+    delete clip[clip.length - 1].w; lastClip = 'points';
+    say(g.length > 1 ? `Copied ${g.length} points. Select a point and press Ctrl+V to paste there.` : 'Copied 1 point.');
+    return true;
+  }
+  function pastePoints(l, t) {
+    if (!clip || !song || !data.lanes.includes(l) || !l.id) return;
+    if (touch.has(l.id)) commit(l.id, touch.get(l.id));
+    if (l.src && !bake(l)) { say('The song is still being analysed.'); return; }
+    const D = song.duration, [lo, hi] = range(l);
+    let pts = clip.map((p) => ({ ...mapPoint(p, hi - lo, lo), t: t + p.t })), b = pts[pts.length - 1].t;
+    if (b > D) { split(pts, D); pts = pts.filter((p) => p.t <= D); b = D; }
+    if (pts.length > 1 && b > t) { put(l, pts, t, b); sel = { l, p: pts[0], q: pts[pts.length - 1] }; }
+    else { const p = split(l.pts, t); straighten(p); straighten(l.pts[l.pts.indexOf(p) - 1]); p.v = pts[0].v; l.w = null; l.held = false; sel = { l, p }; }
+    save(); build();
+  }
+  const pasteTime = () => (group(sel.l)?.[0] || sel.p).t;   // the selected point, or the start of the range
+  let menuAt = null;   // where the right-click menu pastes: { l, t }
+  function laneMenu(ev, l, t) {
+    const m = $('stMenu'), { clientWidth: W, clientHeight: H } = document.documentElement; menuAt = { l, t };
+    $('stCopy').disabled = !sel; $('stPaste').disabled = !clip;
+    if (!m.matches(':popover-open')) m.showPopover();
+    m.style.left = Math.min(ev.clientX, W - m.offsetWidth - 6) + 'px'; m.style.top = Math.min(ev.clientY, H - m.offsetHeight - 6) + 'px';
+  }
+  // the info bubbles: shown while the pointer or the focus is on an (i). The top lane carries the one for every lane.
+  function infoBubble(b) {
+    for (const m of box.querySelectorAll('.st-info')) if (m.id !== b?.dataset.info && m.matches(':popover-open')) m.hidePopover();
+    if (!b) return;
+    const m = $(b.dataset.info), r = b.getBoundingClientRect(), { clientWidth: W, clientHeight: H } = document.documentElement;
+    if (!m.matches(':popover-open')) m.showPopover();
+    m.style.left = Math.max(6, Math.min(r.right + 8, W - m.offsetWidth - 6)) + 'px'; m.style.top = Math.max(6, Math.min(r.top - 12, H - m.offsetHeight - 6)) + 'px';
+  }
+  function applyShape() {
+    const l = shapeLane; if (!song || !data.lanes.includes(l) || !l.id) { $('stShape').hidePopover(); return; }
+    const D = song.duration, whole = $('shSec').value === 'song', a = whole ? 0 : clamp(+$('shFrom').value, 0, D), b = whole ? D : clamp(+$('shTo').value, 0, D);
+    if (!(b - a >= 0.05)) { shapeUI('The section must end after it starts.'); return; }
+    const f = $('shSrc').value, self = f === 'self', sm = +$('shSm').value, inv = $('shInv').checked, from = self ? l : f.startsWith('lane') ? data.lanes[+f.slice(4)] : null;
+    if (self && !sm && !inv) { shapeUI('Set Smooth or Flip, or pick another source.'); return; }
+    const [lo0, hi0] = range(l), lo = self || $('shLo').value === '' ? lo0 : clamp(+$('shLo').value, lo0, hi0), hi = self || $('shHi').value === '' ? hi0 : clamp(+$('shHi').value, lo0, hi0);
+    if (!(lo < hi)) { shapeUI('The first value must be below the second, within the lane\'s bounds.'); return; }
+    if (touch.has(l.id)) commit(l.id, touch.get(l.id));
+    let pts;   // the shape, 0–1
+    if (from && !from.src && !from.pts.length) { shapeUI(self ? 'This lane has no points yet.' : 'That lane has no points yet.'); return; }
+    if (from && from.src && !musicCurve(from)) { shapeUI('The song is still being analysed.'); return; }
+    if (from && !from.src && !sm) {
+      const [p, q] = range(from), k = 1 / ((q - p) || 1); pts = (whole ? from.pts : part(from.pts, a, b)).map((x) => mapPoint(x, k, -p * k));
+    } else {
+      let arr;
+      if (from) {
+        const [p, q] = range(from), raw = Float32Array.from({ length: Math.floor(D * FR) + 1 }, (_, i) => (laneAt(from, i / FR) - p) / ((q - p) || 1)), flat = smoothArr(raw, sm);
+        // smoothing part of this lane: ease in from the ends of the section, so it still joins the rest
+        const ease = clamp(sm, 0.1, (b - a) / 4), w = (t) => (self ? clamp(Math.min(a > 0 ? (t - a) / ease : 1, b < D ? (b - t) / ease : 1), 0, 1) : 1);
+        arr = raw.map((v, i) => v + (flat[i] - v) * w(i / FR));
+      } else arr = musicCurve({ src: { f, sm, inv: false } });
+      if (!arr) { shapeUI('The song is still being analysed.'); return; }
+      pts = wavePoints(arr, a, b);
+      if (from) for (const t of new Set<number>(from.pts.map((x) => x.t))) if (t > a && t < b) split(pts, t);   // the lane's points stay, on the new curve
+    }
+    if (!whole && l.src && !bake(l)) { shapeUI('The song is still being analysed.'); return; }
+    pts = pts.map((x) => mapPoint(x, inv ? lo - hi : hi - lo, inv ? hi : lo));
+    if (whole) { l.pts = pts; l.src = null; l.mc = null; l.w = null; l.held = false; } else put(l, pts, a, b);
+    sel = null;
+    $('stShape').hidePopover(); save(); build();
+  }
+  function wavePoints(arr, a, b) {   // a sampled curve as one segment with a point at each end
+    const w = { ...makeWave(arr, a, b), m: 0, k: 1 };
+    return [{ t: a, v: waveAt(w, w.a), c: 0, w }, { t: b, v: waveAt(w, w.b), c: 0 }];
+  }
+  function bake(l) {   // a lane that follows the music becomes ordinary points
+    if (!param(l.id) || !musicCurve(l)) return false;
+    const [lo, hi] = range(l), k = (hi - lo) || 1, arr = Float32Array.from({ length: Math.floor(song.duration * FR) + 1 }, (_, i) => (laneAt(l, i / FR) - lo) / k);
+    l.pts = wavePoints(arr, 0, song.duration).map((p) => mapPoint(p, k, lo)); l.src = null; l.mc = null; l.w = null;
+    return true;
   }
   function gridUI() {
     const G = grid(), b = $('stBpm');
@@ -774,42 +1025,32 @@ export const studio: any = (() => {
     b.placeholder = scan ? '…' : '—';
     for (const id of ['stBpm', 'stTap', 'stNudgeL', 'stNudgeR']) $(id).disabled = !song;
     $('stFillToggle').disabled = !song;
-    $('stFill').disabled = !song || !!scan || !G;
+    $('stFill').disabled = !song || !!scan || ($('stFillStep').value === 'auto' ? !found : !G);
     $('stOffset').disabled = $('stOffsetMs').disabled = !G;
     $('stOffset').max = G ? Math.ceil(240000 / G.bpm) - 1 : 2000;
     $('stOffset').value = G ? Math.round(G.t0 * 1000) : 0;
     $('stOffsetMs').value = G ? Math.round(G.t0 * 1000) : '';
-    $('stFillUndo').hidden = !undoFill;
     $('stGridAuto').hidden = !data.grid;
     $('stBpm').title = data.grid ? 'Tempo (set by hand)' : 'Tempo (estimated from the kicks; type to change)';
     $('stSnap').value = String(snap);
   }
   function build() {
     if (!box) return;
-    $('stSong').textContent = song ? audio.name : 'No song loaded';
-    const ks = kicks();
-    $('stKickInfo').textContent = !song ? '' : scan ? `Analysing… ${Math.round(100 * scan.done)}%` : `${ks ? ks.length : 0} kicks${data.kicks ? ' (edited)' : ''}`;
+    $('stKickInfo').textContent = scan ? `Analysing… ${Math.round(100 * scan.done)}%` : '';
     $('stUseKicks').checked = data.useKicks;
     $('stEditKick').disabled = !song;
     if (!song && !$('ke').hidden) $('stEditKick').click();
     bank.render(); editor.refresh();
-    $('stKickReset').hidden = !data.kicks;
     const held = data.lanes.filter((l) => l.held).length;
     $('stBackAll').hidden = !held; $('stBackAll').textContent = held > 1 ? `Back to lanes (${held})` : 'Back to lanes';
     gridUI();
-    // lane picker: sliders without a lane, grouped by section
-    const used = new Set(data.lanes.map((l) => l.id)), groups = new Map(), ps = params();
-    for (const p of ps) if (!used.has(p.id)) { if (!groups.has(p.sec)) groups.set(p.sec, []); groups.get(p.sec).push(p); }
-    const sel = $('stAdd'); sel.innerHTML = '<option value="">+ Lane…</option>';
-    for (const [sec, list] of groups) {
-      const g = document.createElement('optgroup'); g.label = sec;
-      for (const p of list) { const o = document.createElement('option'); o.value = p.id; o.textContent = p.label; g.appendChild(o); }
-      sel.appendChild(g);
-    }
-    sel.disabled = !song;
+    const ps = params(), add = $('stAdd'); add.disabled = !song;
+    const top = rows.scrollTop;   // the list is short for a moment, which would scroll it up
     rows.querySelectorAll('.st-row[data-lane]').forEach((r) => r.remove());
-    data.lanes.forEach((l, i) => rows.appendChild(laneRow(l, i, ps)));
-    $('stEmpty').hidden = !!data.lanes.length || !song;
+    data.lanes.forEach((l, i) => rows.insertBefore(laneRow(l, i, ps), add));
+    rows.scrollTop = top;
+    $('stEmpty').hidden = !song || data.lanes.some((l) => l.id);
+    histUI();
     draw();
   }
 
@@ -915,8 +1156,13 @@ export const studio: any = (() => {
   }
   function drawLane(r) {
     const l = data.lanes[+r.dataset.lane], e = l && $(l.id), cv = r.querySelector('canvas');
-    if (!e) return;
-    const { g, w, h } = fit(cv), lo = +e.min, hi = +e.max, P = 6, col = COLORS[+r.dataset.lane % COLORS.length];
+    if (!l) return;
+    if (!e) {
+      const { g, w, h } = fit(cv); ticks(g, w, h, false);
+      g.fillStyle = 'rgba(255,255,255,.35)'; g.font = '11px system-ui,sans-serif'; g.fillText('Choose a parameter for this lane', 8, h / 2 + 4);
+      playhead(g, w, h); return;
+    }
+    const { g, w, h } = fit(cv), [lo, hi] = range(l), P = 6, col = COLORS[l.col % COLORS.length];
     const Y = (v) => P + (1 - (v - lo) / ((hi - lo) || 1)) * (h - 2 * P);
     const alpha = l.on && !l.held ? 1 : 0.4;
     ticks(g, w, h, false);
@@ -934,19 +1180,29 @@ export const studio: any = (() => {
         g.setLineDash([3, 3]); g.strokeStyle = col; g.lineWidth = 1; g.globalAlpha = alpha * 0.5; g.stroke(); g.setLineDash([]); g.globalAlpha = alpha;
       }
       g.beginPath();
-      for (let x = 0; x <= w; x += 2) { const y = Y(laneAt(l, T(x, w))); x ? g.lineTo(x, y) : g.moveTo(x, y); }
+      if (l.src) for (let x = 0; x <= w; x += 2) { const y = Y(laneAt(l, T(x, w))); x ? g.lineTo(x, y) : g.moveTo(x, y); }
+      else for (let x = 0; x <= w; x++) {   // where a pixel holds more than its ends show, its lowest and highest value too
+        const t = T(x, w), u = T(x + 1, w), v = curveAt(l.pts, t), y = Y(clamp(v, lo, hi)); x ? g.lineTo(x, y) : g.moveTo(x, y);
+        const [p, q] = extent(l.pts, t, u); if (q - p > Math.abs(curveAt(l.pts, u) - v) + 1e-9) { g.lineTo(x + 0.5, Y(clamp(p, lo, hi))); g.lineTo(x + 0.5, Y(clamp(q, lo, hi))); }
+      }
       g.strokeStyle = col; g.lineWidth = 2; g.stroke();
       g.lineTo(w, h); g.lineTo(0, h); g.closePath(); g.globalAlpha = alpha * 0.15; g.fillStyle = col; g.fill(); g.globalAlpha = alpha;
+      const picked = group(l), on = new Set(picked || (sel?.l === l ? [sel.p] : []));
+      const b = picked && rangeBox(l, w, h);
+      if (b) {
+        g.fillStyle = 'rgba(255,255,255,.1)'; g.fillRect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0);
+        g.strokeStyle = 'rgba(255,255,255,.55)'; g.lineWidth = 1; g.strokeRect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0);
+      }
       const vis = l.pts.filter((p) => { const x = X(p.t, w); return x >= -6 && x <= w + 6; });
-      for (const p of vis.length <= 300 ? vis : []) {
-        g.beginPath(); g.arc(X(p.t, w), Y(l.src ? laneAt(l, p.t) : p.v), lDrag && lDrag.p === p ? 6 : 4.5, 0, 7);
-        g.fillStyle = '#10141c'; g.fill(); g.lineWidth = 2; g.strokeStyle = col; g.stroke();
+      for (const p of vis.length <= 300 ? [...vis.filter((q) => !on.has(q)), ...vis.filter((q) => on.has(q))] : []) {   // selected ones on top
+        g.beginPath(); g.arc(X(p.t, w), Y(dotAt(l, p)), on.has(p) ? 6 : 4.5, 0, 7);
+        g.fillStyle = on.has(p) ? '#fff' : '#10141c'; g.fill(); g.lineWidth = 2; g.strokeStyle = col; g.stroke();
       }
     } else { g.fillStyle = 'rgba(255,255,255,.45)'; g.font = '11px system-ui,sans-serif'; g.fillText('Click to add points', 8, h / 2 + 4); }
     g.globalAlpha = 1;
     if (touch.has(l.id)) { g.fillStyle = '#e74c3c'; g.beginPath(); g.arc(w - 10, 10, 5, 0, 7); g.fill(); }   // recording
     playhead(g, w, h);
-    r.querySelector('.st-val').textContent = (+e.value).toFixed(decimals(e));
+    placePoint(r, l, w, h, Y);
   }
   function draw() {
     // H and VJ hide Studio via CSS, leaving it open with zero-width canvases.
@@ -961,12 +1217,11 @@ export const studio: any = (() => {
       if (route) {
         const meter = $('keValue'), reading = hooks.monitor === route.id && hooks.reading;
         const unit = ['spin','geoSpeed'].includes(route.id) ? '°/s' : ['twist','rotate','hue','geoRoll','geoTravel','geoFov','geoTilt'].includes(route.id) ? '°' : '';
-        const fmt = n => (+n.toFixed(unit ? 1 : 5)) + unit;
-        let status = preview ? 'Test' : !playing ? 'Idle' : !applied ? 'Bypassed' : hit.age < route.ms ? 'Active' : 'Ready';
-        if (reading && route.mode === 'multiply' && !reading.base) status = 'Zero base · use Target';
-        else if (playing && applied && hit.intensity === 0 && !preview) status = 'Intensity 0%';
-        else if (!preview && hooks.motion?.[route.id] && (route.mode==='accumulate'||route.id==='spin')) status='Stacked';
-        const value = reading ? status+'  '+fmt(reading.base)+' → '+fmt(reading.result) : playing ? 'Inactive' : status;
+        const fmt = n => (unit ? n.toFixed(1) : String(+n.toPrecision(4))) + unit;
+        // what the parameter is now, where its slider is, and why this curve may not be what moves it
+        const why = preview ? 'testing' : reading && route.mode === 'multiply' && !reading.base ? 'the slider is at 0, so Multiply does nothing: use Target'
+          : playing && !route.on ? '' : playing && !matching ? 'set by another kick type or section' : playing && hit.intensity === 0 ? 'intensity is 0%' : '';
+        const value = !preview && !playing ? '' : [targets[route.id].name + ': ' + (reading ? 'now ' + fmt(reading.result) + (route.id === 'spin' ? '' : ' (slider at ' + fmt(reading.base) + ')') : 'not used in this mode'), why].filter(Boolean).join(' · ');
         if (meter.textContent !== value) meter.textContent = value;
       }
       const label = $('kbPlaying'), type = data.bank.types[slots[hit.slot]];
@@ -984,18 +1239,25 @@ export const studio: any = (() => {
       if (t > view.t1 - 0.02 * s || t < view.t0) { view.t0 = clamp(t - 0.05 * s, 0, Math.max(0, song.duration - s)); view.t1 = view.t0 + s; }
     }
     if (scan && $('stKickInfo')) $('stKickInfo').textContent = `Analysing… ${Math.round(100 * scan.done)}%`;
+    if (order?.on) {   // near an edge: scroll the lanes along
+      const b = rows.getBoundingClientRect();
+      rows.scrollTop += order.y < b.top + 24 ? -8 : order.y > b.bottom - 24 ? 8 : 0; markOrder();
+    }
     draw();
     requestAnimationFrame(frame);
   }
 
-  // ---- view: wheel zooms around the pointer, Shift+wheel or a horizontal swipe pans ----
+  // ---- view: Ctrl/Cmd+wheel (a trackpad pinch arrives as one) zooms around the pointer, Shift+wheel or a
+  // horizontal swipe pans, and a plain wheel is left to the browser, which scrolls the lanes ----
   function wheel(ev) {
-    if (!song) return;
+    const zooming = ev.ctrlKey || ev.metaKey;
+    if (!zooming && !ev.shiftKey && Math.abs(ev.deltaX) <= Math.abs(ev.deltaY)) return;
     ev.preventDefault();
+    if (!song) return;
     const w = ev.currentTarget.clientWidth, x = px(ev), D = song.duration, s = view.t1 - view.t0;
-    const pan = ev.shiftKey ? ev.deltaY : ev.deltaX;
-    if (Math.abs(pan) > Math.abs(ev.shiftKey ? 0 : ev.deltaY)) {
-      const d = pan / w * s; view.t0 = clamp(view.t0 + d, 0, D - s); view.t1 = view.t0 + s;
+    if (!zooming) {
+      const d = (ev.deltaX || ev.deltaY) / w * s;   // some browsers already turn Shift+wheel into deltaX
+      view.t0 = clamp(view.t0 + d, 0, D - s); view.t1 = view.t0 + s;
     } else {
       const tc = T(x, w), f = Math.exp(ev.deltaY * 0.0015), ns = clamp(s * f, 0.5, D);
       view.t0 = clamp(tc - (tc - view.t0) * ns / s, 0, D - ns); view.t1 = view.t0 + ns;
@@ -1023,6 +1285,25 @@ export const studio: any = (() => {
     }
     return data.kicks;
   }
+  // copy and paste: times from the first copied kick, with strength, type and own settings
+  let kclip = null, lastClip = '', lastUsed = 'lane';   // where the pointer was used last (a lane, the kicks or one kick's envelope), so Ctrl+C means its selection
+  function copyKicks() {
+    const ks = (kicks() || []).filter((k) => bank.selected.has(k)); if (!ks.length) return false;
+    kclip = ks.map((k) => ({ t: k[0] - ks[0][0], rk: k[1], slot: slotOf(data.bank, k), own: k[3]?.length ? structuredClone(k[3]) : null })); lastClip = 'kicks';
+    say(`Copied ${ks.length} kick${ks.length > 1 ? 's' : ''}. Move the playhead and press Ctrl+V, or right-click the kick lane.`);
+    return true;
+  }
+  function pasteKicks(t) {   // replaces the kicks over the time it covers, so the spacing is the copied one
+    if (!kclip || !song || scan) return;
+    const add = kclip.filter((q) => t + q.t < song.duration).map((q) => [t + q.t, q.rk, q.slot, ...(q.own ? [structuredClone(q.own)] : [])]); if (!add.length) return;
+    for (const k of add) k[2] = slotOf(data.bank, k);   // a type that is gone: the first one
+    const G = grid(); if (G) data.grid = { ...G };   // as in Fill kicks: the new pattern does not move the grid
+    const old = editKicks(), end = add[add.length - 1][0], keep = old.filter((k) => k[0] < t - 0.03 || k[0] > end + 0.03);
+    data.kicks = keep.concat(add).sort((a, b) => a[0] - b[0]);
+    bank.pick(add); lastUsed = 'kicks'; kver++; prevT = null; save(); build();
+    const gone = old.length - keep.length, cut = kclip.length - add.length;
+    say(`Pasted ${add.length} kick${add.length > 1 ? 's' : ''}${gone ? `, replacing ${gone}` : ''}.${cut ? ` ${cut} would be past the end of the song.` : ''}`);
+  }
   function kickAt(cv, x) {
     const ks = kicks(); if (!ks) return null;
     let best = null, bd = 6;
@@ -1033,7 +1314,7 @@ export const studio: any = (() => {
   function kickInput(cv) {
     cv.addEventListener('pointerdown', (ev) => {
       if (!song || scan || ev.button !== 0) return;
-      capture(cv, ev);
+      capture(cv, ev); lastUsed = 'kicks';
       const w = cv.clientWidth, h = +cv.getAttribute('height');
       let k = kickAt(cv, px(ev));
       const added = !k;
@@ -1070,7 +1351,8 @@ export const studio: any = (() => {
     cv.addEventListener('contextmenu', ev => {
       ev.preventDefault();
       if (!song || scan) return;
-      const k = kickAt(cv,px(ev)); if (k) bank.context(k,ev);
+      const k = kickAt(cv, px(ev)), t = k ? k[0] : snapT(clamp(T(px(ev), cv.clientWidth), 0, song.duration), ev); lastUsed = 'kicks';
+      bank.context(k, ev, [['Copy', copyKicks, !k && !bank.selected.size, 'Ctrl+C'], ['Paste here', () => pasteKicks(t), !kclip, 'Ctrl+V']]);
     });
     cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
     cv.addEventListener('dblclick', (ev) => {
@@ -1086,43 +1368,130 @@ export const studio: any = (() => {
   // ---- lane editing: click adds, drag moves, double-click deletes, Alt/Shift-drag a segment curves it.
   // On a music lane the points hold an offset: a click puts a handle on the curve, dragging pushes it. ----
   let lDrag = null;
+  // The box around a selected range, and the part of it under the pointer: x, y = -1, 0, 1 (0, 0: inside). Its edges stretch the range.
+  function rangeBox(l, w, h) {
+    const g = group(l); if (!g) return null;
+    const [lo, hi] = range(l), ys = (l.src ? g.map((p) => laneAt(l, p.t)) : extent(g, g[0].t, g[g.length - 1].t).map((v) => clamp(v, lo, hi))).map((v) => 6 + (1 - (v - lo) / ((hi - lo) || 1)) * (h - 12)), a = X(g[0].t, w), b = X(g[g.length - 1].t, w), top = Math.min(...ys), low = Math.max(...ys);
+    return { x0: a < -1 ? a - 7 : Math.max(1, a - 7), x1: b > w + 1 ? b + 7 : Math.min(w - 1, b + 7), y0: Math.max(1, top - 7), y1: Math.min(h - 1, low + 7), wide: b > a, tall: !l.src && low - top > 0.5 };
+  }
+  function boxPart(l, x, y, w, h) {
+    const b = rangeBox(l, w, h), n = 4;
+    if (!b || x < b.x0 - n || x > b.x1 + n || y < b.y0 - n || y > b.y1 + n) return null;
+    return { x: !b.wide ? 0 : x <= b.x0 + n ? -1 : x >= b.x1 - n ? 1 : 0, y: !b.tall ? 0 : y <= b.y0 + n ? 1 : y >= b.y1 - n ? -1 : 0 };
+  }
   function laneInput(cv, l, e) {
     const P = 6;
-    const val = (y, h) => clamp(+e.min + (1 - (y - P) / (h - 2 * P)) * (+e.max - +e.min), +e.min, +e.max);
-    const disp = (p) => (l.src ? laneAt(l, p.t) : p.v);
-    const hit = (x, y, w, h) => l.pts.find((p) => Math.hypot(X(p.t, w) - x, P + (1 - (disp(p) - +e.min) / ((+e.max - +e.min) || 1)) * (h - 2 * P) - y) < 8);
+    const val = (y, h) => { const [lo, hi] = range(l); return clamp(lo + (1 - (y - P) / (h - 2 * P)) * (hi - lo), lo, hi); };
+    const hit = (x, y, w, h) => {   // where two points sit on top of each other, a selected one wins
+      const [lo, hi] = range(l), near = l.pts.filter((p) => Math.hypot(X(p.t, w) - x, P + (1 - (dotAt(l, p) - lo) / ((hi - lo) || 1)) * (h - 2 * P) - y) < 8), g = group(l);
+      return near.find((p) => g ? g.includes(p) : p === sel?.p) || near[0];
+    };
     cv.addEventListener('pointerdown', (ev) => {
       if (!song || ev.button !== 0 || (l.src && !musicCurve(l))) return;
+      lastUsed = 'lane'; editor.graph.clear();
       capture(cv, ev);
       const w = cv.clientWidth, h = +cv.getAttribute('height'), x = px(ev), y = py(ev);
-      let p = hit(x, y, w, h);
-      if (!p && (ev.altKey || ev.shiftKey)) {
-        const t = T(x, w), i = l.pts.findIndex((a, j) => j < l.pts.length - 1 && t >= a.t && t <= l.pts[j + 1].t);
-        if (i >= 0) lDrag = { seg: l.pts[i], y0: y, c0: l.pts[i].c || 0, up: l.pts[i + 1].v > l.pts[i].v };
-        return;
+      const pick = ev.ctrlKey || ev.metaKey, bend = !pick && (ev.shiftKey || ev.altKey), z = !pick && !ev.altKey && boxPart(l, x, y, w, h), edge = z && (z.x || z.y);
+      let p = edge ? null : hit(x, y, w, h), fresh = false;
+      if (!p && bend && !z) {   // drag to bend the segment; an audio one turns into a line first
+        const t = T(x, w), i = l.pts.findIndex((a, j) => j < l.pts.length - 1 && t >= a.t && t <= l.pts[j + 1].t), a = l.pts[i];
+        if (!a) return;
+        straighten(a); l.w = null; lDrag = { seg: a, x0: x, y0: y, c0: a.c || 0, up: l.pts[i + 1].v > a.v }; draw(); return;
       }
-      if (!p) {
-        const t = snapT(clamp(T(x, w), 0, song.duration), ev);
-        p = { t, v: l.src ? valueAt(l.pts, t) || 0 : val(y, h), c: 0 };
-        l.pts.push(p); l.pts.sort((a, b) => a.t - b.t);
+      if (!p && !z) {   // a new point goes on the curve, whose shape stays
+        const t = snapT(clamp(T(x, w), 0, song.duration), ev), n = l.pts.length;
+        if (n || l.src) p = split(l.pts, t); else l.pts.push(p = { t, v: val(y, h), c: 0 });
+        fresh = l.pts.length > n;
       }
-      lDrag = { p }; l.held = false; l.w = null;
+      const anchor = pick && sel?.l === l && l.pts.includes(sel.p) ? sel.p : null;
+      if (p && anchor && anchor !== p) sel = { l, p: anchor, q: p };   // everything between the two
+      const g = group(l);
+      if (g && (p ? g.includes(p) && !fresh || pick : z)) {
+        const i = l.pts.indexOf(g[0]), j = l.pts.indexOf(g[g.length - 1]), same = (a, b) => (a && Math.abs(a.t - b.t) < 1e-3 ? a : null);
+        const L = same(l.pts[i - 1], g[0]), R = same(l.pts[j + 1], g[g.length - 1]);   // the other side of a jump goes along
+        const A = l.pts[i - (L ? 2 : 1)], B = l.pts[j + (R ? 2 : 1)];
+        lDrag = { g: g.map((q) => ({ q, t: q.t, v: q.v, w: q.w })), z: edge ? z : null, L, R, A, B, Aw: A?.w, Rw: R?.w, ext: l.src ? null : extent(g, g[0].t, g[g.length - 1].t),
+          p, x0: x, y0: y, keep: pick || edge || bend && !p, flat: bend && !p && !edge ? T(x, w) : null, pts: l.pts, base: l.pts.map((q) => ({ ...q })), t0: A?.t ?? 0, t1: B?.t ?? song.duration };
+        l.held = false; l.w = null; draw(); return;
+      }
+      lDrag = { p, base: l.pts.map((q) => ({ ...q })), n: l.pts.indexOf(p), t0: p.t, v0: p.v, x0: x, y0: y, off: !fresh && sel?.p === p && !sel.q }; sel = { l, p }; l.held = false; l.w = null;
       draw();
     });
     cv.addEventListener('pointermove', (ev) => {
-      if (!lDrag) return;
       const w = cv.clientWidth, h = +cv.getAttribute('height');
-      if (lDrag.seg) { lDrag.seg.c = clamp(lDrag.c0 + (py(ev) - lDrag.y0) / 60 * (lDrag.up ? 1 : -1), -0.95, 0.95); draw(); return; }
-      const i = l.pts.indexOf(lDrag.p), lo = i > 0 ? l.pts[i - 1].t : 0, hi = i < l.pts.length - 1 ? l.pts[i + 1].t : song.duration;
-      const t = clamp(snapT(T(px(ev), w), ev), lo, hi);
-      lDrag.p.t = t; lDrag.p.v = l.src ? val(py(ev), h) - (baseAt(l, t) ?? 0) : val(py(ev), h);
+      if (!lDrag) {
+        const x = px(ev), y = py(ev), z = !ev.altKey && !ev.ctrlKey && !ev.metaKey && boxPart(l, x, y, w, h);
+        cv.style.cursor = !z ? (ev.shiftKey && hit(x, y, w, h) ? 'ew-resize' : '') : z.x && z.y ? (z.x === z.y ? 'nesw-resize' : 'nwse-resize') : z.x ? 'ew-resize' : z.y ? 'ns-resize' : ev.shiftKey ? 'copy' : 'move'; return;
+      }
+      // a click only selects; sideways moves keep the value until the pointer also leaves its height
+      const dx = px(ev) - lDrag.x0, dy = py(ev) - lDrag.y0;
+      if (!lDrag.moved && Math.hypot(dx, dy) < 3) return;
+      lDrag.moved = true;
+      if (lDrag.seg) { lDrag.seg.c = clamp(lDrag.c0 + dy / 60 * (lDrag.up ? 1 : -1), -0.95, 0.95); draw(); return; }
+      lDrag.up ||= Math.abs(dy) > 4;
+      if (lDrag.g) {   // a range moves or stretches as one, between the points beside it and within the lane's bounds
+        // worked out from the points at the start each time, so Shift can be pressed or released midway
+        const { g, z, L, R, A, B, Aw, Rw, base } = lDrag, over = ev.shiftKey, t0 = over ? 0 : lDrag.t0, t1 = over ? song.duration : lDrag.t1, a = g[0], b = g[g.length - 1], [lo, hi] = range(l), [v0, v1] = lDrag.ext || [0, 0];
+        const dT = dx / w * (view.t1 - view.t0), dV = -dy / (h - 2 * P) * (hi - lo);
+        let ft = (t) => t, fv = (v) => v;
+        if (z) {
+          const [tf, te] = z.x > 0 ? [a.t, b.t] : [b.t, a.t], [vf, ve] = z.y > 0 ? [v0, v1] : [v1, v0];
+          if (z.x) ft = stretch(tf, te, snapT(te + dT, ev), t0, t1, 0.02);
+          if (z.y) fv = stretch(vf, ve, ve + dV, Math.min(lo, v0), Math.max(hi, v1), 2 / (h - 2 * P) * (hi - lo));
+        } else {
+          lDrag.side ||= Math.abs(dx) > 4;
+          const at = lDrag.p ? g.find((o) => o.q === lDrag.p).t : a.t;
+          const dt = lDrag.side ? clamp(snapT(at + dT, ev) - at, t0 - a.t, t1 - b.t) : 0;
+          const dv = !lDrag.up ? 0 : l.src ? dV : clamp(dV, Math.min(0, lo - v0), Math.max(0, hi - v1));
+          ft = (t) => t + dt; fv = (v) => v + dv;
+        }
+        const m = fv(0), k = fv(1) - m;
+        if (over) {   // with Shift: as if copied and pasted there, so the curve outside the section stays
+          const pts = g.map((o) => ({ ...mapPoint(base[lDrag.pts.indexOf(o.q)], k, m), t: clamp(ft(o.t), t0, t1) })), q = pts[pts.length - 1];
+          l.pts = join(base, pts, pts[0].t, q.t, 1e-5 * (hi - lo), song.duration); sel = { l, p: pts[0], q }; l.w = null; draw(); return;
+        }
+        l.pts = lDrag.pts; l.pts.forEach((q, i) => { delete q.w; Object.assign(q, base[i]); }); sel = { l, p: a.q, q: b.q };
+        for (const o of g) { o.q.t = clamp(ft(o.t), t0, t1); o.q.v = fv(o.v); if (o !== b && o.w) o.q.w = mapPoint(o, k, m).w; }
+        // the audio beside a jump stays where it is, cut shorter or longer; beside an ordinary end it becomes a line
+        if (L) {
+          L.t = a.q.t;
+          if (Aw && a.t > A.t) { A.w = { ...Aw, b: Aw.b + (a.q.t - a.t) * (Aw.b - Aw.a) / (a.t - A.t) }; L.v = waveAt(A.w, A.w.b); }
+        } else straighten(A);
+        if (R) {
+          R.t = b.q.t;
+          if (Rw && B && B.t > b.t) { R.w = { ...Rw, a: Rw.a + (b.q.t - b.t) * (Rw.b - Rw.a) / (B.t - b.t) }; R.v = waveAt(R.w, R.w.a); }
+        } else straighten(b.q);
+        draw(); return;
+      }
+      // one point, from where the drag began: with Shift it slides along the curve, whose shape stays
+      const i = lDrag.n, to = snapT(lDrag.t0 + dx / w * (view.t1 - view.t0), ev);
+      if (ev.shiftKey) { const o = slide(lDrag.base, i, to, song.duration); l.pts = o.q; sel = { l, p: o.p }; l.w = null; draw(); return; }
+      l.pts = lDrag.base.map((q) => ({ ...q })); lDrag.p = l.pts[i]; sel = { l, p: lDrag.p };
+      const lo = i > 0 ? l.pts[i - 1].t : 0, hi = i < l.pts.length - 1 ? l.pts[i + 1].t : song.duration;
+      straighten(lDrag.p); straighten(l.pts[i - 1]);   // audio beside a moved point becomes a line
+      const [v0, v1] = range(l), dv = -dy / (h - 2 * P) * (v1 - v0);
+      lDrag.p.t = clamp(to, lo, hi);
+      if (lDrag.up) lDrag.p.v = l.src ? lDrag.v0 + dv : clamp(lDrag.v0 + dv, v0, v1);
       draw();
     });
-    const end = () => { if (!lDrag) return; lDrag = null; save(); draw(); };
+    const end = () => {
+      if (!lDrag) return;
+      const d = lDrag; lDrag = null;
+      if (!d.moved && d.flat != null) { straighten(l.pts[segAt(l.pts, d.flat)]); l.w = null; }   // Shift+click on audio inside the box
+      if (!d.moved && (d.off || d.g && !d.keep)) sel = d.g && d.p ? { l, p: d.p } : null;   // a click on the selected point or range
+      save(); draw();
+    };
     cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
+    cv.addEventListener('contextmenu', (ev) => {
+      ev.preventDefault(); if (!song || lDrag) return;
+      const w = cv.clientWidth, h = +cv.getAttribute('height'), x = px(ev), y = py(ev), p = hit(x, y, w, h), g = group(l);
+      if (g && (p ? g.includes(p) : boxPart(l, x, y, w, h))) laneMenu(ev, l, g[0].t);
+      else if (p) { sel = { l, p }; draw(); laneMenu(ev, l, p.t); }
+      else laneMenu(ev, l, snapT(clamp(T(x, w), 0, song.duration), ev));
+    });
     cv.addEventListener('dblclick', (ev) => {
       const p = hit(px(ev), py(ev), cv.clientWidth, +cv.getAttribute('height'));
-      if (p) { l.pts.splice(l.pts.indexOf(p), 1); save(); draw(); }
+      if (p) { unsplit(l.pts, p); sel = null; l.w = null; save(); draw(); }
     });
     cv.addEventListener('wheel', wheel, { passive: false });
   }
@@ -1130,8 +1499,8 @@ export const studio: any = (() => {
   // ---- export / import ----
   async function exportJSON() {
     if (!song) return;
-    const out = { app: 'Musical PDEs studio', v: 7, song: audio.name, duration: +song.duration.toFixed(3),
-      lanes: data.lanes.map(laneOut), kicks: data.kicks, useKicks: data.useKicks, grid: data.grid, bank: data.bank, settings: captureSettings() };
+    const out = { app: 'Musical PDEs studio', v: 8, song: audio.name, duration: +song.duration.toFixed(3),
+      lanes: data.lanes.filter((l) => l.id).map(laneOut), kicks: data.kicks, useKicks: data.useKicks, grid: data.grid, bank: data.bank, ...usedWaves(data.lanes), settings: captureSettings() };
     const name = (audio.name.replace(/\.[^.]+$/, '') || 'song').replace(/[\\/:*?"<>|]+/g, '_') + ' – studio.json';
     await saveBlob(new Blob([JSON.stringify(out, null, 1)], { type: 'application/json' }), name);
   }
@@ -1148,6 +1517,43 @@ export const studio: any = (() => {
     } catch (e) { say('Could not read that file.'); }
   }
 
+  // While Studio is on screen, show the whole picture scaled into the space beside the panel and above Studio.
+  // CSS only: the canvas keeps its full size. H and VJ mode hide Studio, which gives the picture the window back.
+  let framed = false;
+  function placePicture() {
+    const { clientWidth: W, clientHeight: H } = document.documentElement, gap = 14, panel = $('panel'); framed = box.offsetHeight > 0;
+    let css = { left: '', top: '', width: '', height: '' };
+    const cols = framed && W >= 1100;   // room for the panel's three columns, at least 250 px each
+    if (cols !== document.body.classList.contains('cols')) {
+      document.body.classList.toggle('cols', cols);
+      cols ? $('pc1').append($('pcEnd')) : panel.append($('pcEnd'));
+    }
+    if (!cols) panel.style.width = panel.style.height = '';
+    let left = null;
+    if (framed && W && H) {
+      const p = panel.getBoundingClientRect(), side = cols || p.right < W * 0.6;   // on a phone the panel is at the bottom
+      const x = cols ? 3 * gap + 750 : side ? p.right + gap : gap, w = Math.max(1, W - gap - x);
+      const h = Math.max(1, Math.min(box.offsetTop, side ? H : p.top) - 2 * gap), s = Math.min(w / W, h / H);
+      const col = (W - 4 * gap - s * W) / 3;   // one column: two go left of the picture, the view right of it
+      if (cols) left = 2 * gap + 2 * col;
+      css = { left: (left ?? W - gap - s * W) + 'px', top: gap + 'px', width: s * W + 'px', height: s * H + 'px' };
+      if (cols) { panel.style.width = W - 2 * gap + 'px'; panel.style.height = h + 'px'; panel.style.setProperty('--pic', s * W + 2 * gap + 'px'); }
+    }
+    for (const id of ['view', 'viewgpu']) { Object.assign($(id).style, css); $(id).classList.toggle('framed', framed); }
+    placeEditor();
+  }
+
+  // "Pause with song": while Studio is on screen and the song is not playing, the frame loop skips the simulation.
+  // Anything that can change the picture (a setting, a seek, a resized canvas, a view test) runs it for WAKE seconds.
+  const IDLE_LS = 'stp.studioIdle.v1', WAKE = 2;
+  let idleOn = localStorage.getItem(IDLE_LS) !== '0', awake = WAKE, idleT = 0;
+  const wake = () => { if (!writing) awake = WAKE; };
+  hooks.idle = (dt) => {
+    const t = audio.time, moved = t !== idleT; idleT = t;
+    if (!idleOn || !framed || audio.playing || offline.on || rec.on || preview || moved) { awake = WAKE; return false; }
+    return (awake -= dt) <= 0;
+  };
+
   // ---- wiring ----
   function show(on = !open) {
     open = on; box.hidden = !on; document.body.classList.toggle('studio', on);
@@ -1161,17 +1567,13 @@ export const studio: any = (() => {
       if (route && !offline.on) preview = {route:{...route,on:true},start:null,age:0};
     };
     $('stClose').addEventListener('click', () => show(false));
-    $('stAdd').addEventListener('change', (ev: any) => {
-      const id = ev.target.value; ev.target.value = ''; if (!id || !song) return;
-      switchOn(id);
-      const e = $(id), t = audio.time;
-      data.lanes.push({ id, on: true, pts: [{ t: 0, v: +e.value, c: 0 }], held: false, w: null, src: null });   // starts flat at the current value
-      if (t > 0.5) data.lanes[data.lanes.length - 1].pts.push({ t, v: +e.value, c: 0 });
-      save(); build();
-      rows.lastElementChild?.scrollIntoView({block:'nearest'});
+    $('stAdd').addEventListener('click', () => {
+      if (!song) return;
+      data.lanes.push(emptyLane()); save(); build();
+      $('stAdd').scrollIntoView({block:'nearest'});
     });
+    $('stUndo').addEventListener('click', undo); $('stRedo').addEventListener('click', redo);
     $('stUseKicks').addEventListener('change', (ev: any) => { data.useKicks = ev.target.checked; prevT = null; save(); build(); });
-    $('stKickReset').addEventListener('click', () => { data.kicks = null; bank.clear(); kver++; save(); build(); });
     $('stBackAll').addEventListener('click', () => { for (const l of data.lanes) { l.held = false; l.w = null; } build(); });
     $('stZoomIn').addEventListener('click', () => zoom(0.5));
     $('stZoomOut').addEventListener('click', () => zoom(2));
@@ -1188,15 +1590,31 @@ export const studio: any = (() => {
     $('stOffset').oninput = e => moveGrid(+e.target.value / 1000, false);
     $('stOffset').onchange = save;
     $('stOffsetMs').onchange = e => moveGrid(+e.target.value / 1000);
-    $('stFillToggle').onclick = () => {
-      const bar = $('stFillBar');
-      bar.hidden = !bar.hidden;
-      $('stFillToggle').setAttribute('aria-expanded', String(!bar.hidden));
-      if (!bar.hidden && !grid()) say('Set BPM or tap to create a grid.');
-    };
+    const popover = (pop, btn, opened) => pop.addEventListener('beforetoggle', (ev: any) => {   // a small window just above its button
+      if (ev.newState !== 'open') return;
+      const r = btn().getBoundingClientRect(), H = document.documentElement.clientHeight, bottom = clamp(H - r.top + 6, 10, Math.max(10, H - 420));
+      Object.assign(pop.style, { left: r.left + 'px', bottom: bottom + 'px', maxHeight: H - bottom - 14 + 'px' });
+      opened();
+    });
+    popover($('stFillBar'), () => $('stFillToggle'), () => fillHint());
+    popover($('stShape'), () => shapeBtn, shapeOpen);
+    $('shSec').onchange = () => { shapeSection(); shapeUI(); };
+    $('shSrc').onchange = $('shSm').oninput = () => shapeUI();
+    $('shApply').onclick = applyShape;
+    // right-click menu of the lanes: closes on a press outside, Escape or a scroll
+    if (/Mac/.test(navigator.platform)) for (const k of box.querySelectorAll('.st-info kbd')) k.textContent = k.textContent.replace('Ctrl', 'Cmd');
+    for (const type of ['pointerover', 'focusin', 'click']) box.addEventListener(type, (ev: any) => infoBubble(ev.target.closest?.('.st-i')));
+    for (const type of ['pointerleave', 'focusout', 'wheel']) box.addEventListener(type, () => infoBubble(null), { passive: true });
+    const closeMenu = () => { if ($('stMenu').matches(':popover-open')) $('stMenu').hidePopover(); };
+    $('stCopy').onclick = () => { closeMenu(); copyPoints(); };
+    $('stPaste').onclick = () => { closeMenu(); if (menuAt) pastePoints(menuAt.l, menuAt.t); };
+    addEventListener('pointerdown', (ev: any) => { if (!$('stMenu').contains(ev.target)) closeMenu(); }, true);
+    addEventListener('keydown', (ev) => { if (ev.key === 'Escape') closeMenu(); }, true);
+    for (const type of ['wheel', 'resize', 'blur']) addEventListener(type, closeMenu, { passive: true });
+    const fillHint = () => { gridUI(); $('stFillInfo').textContent = $('stFillStep').value !== 'auto' && !grid() ? 'Set the BPM first, or use auto detect.' : ''; };
+    $('stFillStep').onchange = fillHint;
     $('stFillScope').onchange = e => { fillRegion = data.bank.regions[+e.target.value] || null; };
     $('stFill').onclick = fillKicks;
-    $('stFillUndo').onclick = undoKickFill;
     $('stTap').addEventListener('click', tap);
     const nudge = (dir) => (ev) => {
       const G = grid(); if (!G) return;
@@ -1209,9 +1627,10 @@ export const studio: any = (() => {
     // recording listens to every slider move (capture phase, before the panel's own handlers)
     document.addEventListener('input', onInput, true);
     document.addEventListener('pointerdown', (ev: any) => {
-      const e = ev.target; if (!e?.id || e.type !== 'range' || !paramIds().has(e.id)) return;
-      if (!touch.has(e.id)) lastVal.set(e.id, +e.value);
-      down.add(e.id);
+      const e = ev.target; if (!e?.id || e.type !== 'range' || !paramIds().has(owner(e.id))) return;
+      const id = owner(e.id);
+      if (!touch.has(id)) lastVal.set(id, +e.value);
+      down.add(id);
     }, true);
     const up = () => { for (const id of down) { const r = touch.get(id); if (r) r.last = performance.now(); } down.clear(); };
     document.addEventListener('pointerup', up, true); document.addEventListener('pointercancel', up, true);
@@ -1238,14 +1657,52 @@ export const studio: any = (() => {
     kickInput($('stKicks'));
     addEventListener('keydown', (ev: any) => {
       if (ev.target.tagName === 'INPUT' && ev.target.type !== 'range' && ev.target.type !== 'checkbox') return;
-      if (ev.target.tagName === 'SELECT' && ev.target.id !== 'kbSelect' && ev.target.id !== 'kbEdit') return;
+      if (open && framed && (ev.ctrlKey || ev.metaKey) && !ev.altKey && /^[zy]$/i.test(ev.key)) {
+        ev.preventDefault(); if (/y/i.test(ev.key) || ev.shiftKey) redo(); else undo();
+        return;
+      }
+      if (open && framed && song && (ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey && !lDrag && !kDrag && !editor.graph.dragging) {   // kicks or points; copying page text still works
+        const lane = sel && data.lanes.includes(sel.l);
+        const env = lastUsed === 'kick' && !$('ke').hidden;
+        if (env && /^c$/i.test(ev.key) && !String(getSelection()) && editor.graph.copy()) { lastClip = 'kick'; ev.preventDefault(); return; }
+        if (env && /^v$/i.test(ev.key) && lastClip === 'kick') { ev.preventDefault(); if (!ev.repeat) editor.graph.paste(); return; }
+        if (/^c$/i.test(ev.key) && !env && !String(getSelection()) && ((lastUsed === 'kicks' || !lane) && copyKicks() || lane && copyPoints())) { ev.preventDefault(); return; }
+        if (/^v$/i.test(ev.key) && !env && (lastClip === 'kicks' ? kclip : clip && lane)) {
+          ev.preventDefault(); if (ev.repeat) return;
+          if (lastClip === 'kicks') pasteKicks(snapT(audio.time, null)); else pastePoints(sel.l, pasteTime());
+          return;
+        }
+      }
+      if (ev.target.tagName === 'SELECT' && ev.target.id !== 'kbSelect') return;
       if (open && song && !scan && !ev.ctrlKey && !ev.metaKey && !ev.altKey && !ev.repeat) {
         if (/^[1-9]$/.test(ev.key) && bank.selected.size) { ev.preventDefault(); bank.assign(+ev.key-1); }
-        if (ev.key === 'Escape') { bank.clear(); bank.render(); editor.refresh(); }
+        if (ev.key === 'Escape') { sel = null; editor.graph.clear(); bank.clear(); bank.render(); editor.refresh(); }
       }
       if ((ev.key === 's' || ev.key === 'S') && !ev.ctrlKey && !ev.metaKey && !ev.altKey) show();
     });
+    // Tab shows or hides the selected point's value (elsewhere it moves the focus as usual)
+    addEventListener('keydown', (ev: any) => {
+      const box = ev.target.classList?.contains('st-pt'), typing = ev.target.tagName === 'INPUT' && !['range', 'checkbox'].includes(ev.target.type);
+      if (ev.key !== 'Tab' || ev.shiftKey || ev.ctrlKey || ev.altKey || ev.metaKey || !open || !framed || !(sel && !sel.q || !$('ke').hidden && editor.graph.single) || (typing && !box) || document.querySelector(':popover-open:not(#ke)')) return;
+      ev.preventDefault(); if (ev.repeat) return;
+      if (box) ev.target.blur();   // keep what was typed
+      size.values = size.values === false; saveSize(); draw();
+    }, true);
     addEventListener('resize', draw);
+    applySize();
+    editorWindow(); popover($('kpBox'), () => $('kpOpen'), sections.pushOpen); $('kbSelect').addEventListener('change', () => { lastUsed = 'kicks'; });
+    resizer($('stSize'), () => box.offsetHeight, (h) => { size.studio = h && clamp(h, 150, Math.max(150, document.documentElement.clientHeight - 160)); applySize(); }, saveSize, -1);
+    for (const el of rows.querySelectorAll('[data-size]') as any) {
+      const k = el.dataset.size; resizer(el, () => +el.parentElement.querySelector('canvas').getAttribute('height'), (h) => { size[k] = h && clamp(h, 30, 300); applySize(); }, saveSize);
+    }
+    // Studio's height changes with its top edge, and is 0 while hidden
+    $('stIdle').checked = idleOn;
+    $('stIdle').addEventListener('change', (ev: any) => { idleOn = ev.target.checked; try { localStorage.setItem(IDLE_LS, idleOn ? '1' : '0'); } catch {} });
+    for (const type of ['input', 'click']) $('panel').addEventListener(type, wake, true);
+    for (const type of ['change', 'drop', 'keydown']) document.addEventListener(type, wake, true);
+    addEventListener('resize', wake);   // the canvas is cleared
+    const ro = new ResizeObserver(placePicture); ro.observe(box); ro.observe($('panel'));
+    addEventListener('resize', placePicture);
   }
   // src/render.ts: the song starts over (lanes write again from their first point, the kick track from 0:00)
   function rewind() {
@@ -1256,6 +1713,6 @@ export const studio: any = (() => {
   }
   return { show, rewind, captureSettings, applySettings, get song() { return song; }, get open() { return open; }, get data() { return data; }, get kicks() { return kicks(); }, get found() { return found; },
     get scanning() { return !!scan; }, get featScanning() { return !!fscan; }, get feats() { return feats; }, get view() { return view; }, get armed() { return armed; },
-    grid, valueAt, laneAt, baseAt, simplify, estimateGrid, setArm, bake };
+    grid, valueAt, curveAt, laneAt, baseAt, simplify, estimateGrid, setArm, bake };
 })();
 window.__viz.studio = studio;

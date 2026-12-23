@@ -20,8 +20,10 @@ export const isSpeed = (id: Target) => id==='spin' || id==='geoSpeed';
 type Point = { t: number, v: number, c: number };
 export type Route = { id: Target, on: boolean, mode: 'target' | 'add' | 'multiply' | 'accumulate', amount: number, ms: number, pts: Point[] };
 export type KickType = { name: string, color: string, routes: Route[] };
-export type Region = {name:string, color:string, start:number, end:number, intensity:number, overrides:Record<string,Route[]>};
-export type Bank = { enabled: boolean, only: boolean, types: Record<string, KickType>, regions:Region[] };
+export type Region = {name:string, color:string, start:number, end:number, overrides:Record<string,Route[]>};
+export type Bank = { enabled: true,   // older versions had a switch for the custom envelopes
+  own: true,       // a section takes Default's settings only with restGate; without it, a file is from when all did
+  only: boolean, types: Record<string, KickType>, regions:Region[] };
 export const slots = ['default','B','C','D','E','F','G','H','I'];
 const colors = ['#ffd678','#7fe0ff','#ff8f6b','#b59cff','#8fe39a','#ff7fb8','#57cfc2','#cdd86b','#8fafff'];
 export const newType = (i: number, routes: Route[] = []): KickType =>
@@ -64,17 +66,19 @@ export function loadBank(raw?: any, duration = Infinity): Bank {
     const region = newRegion(start,end,regions.length);
     if (typeof s.name === 'string' && s.name.trim()) region.name = s.name.trim().slice(0,32);
     if (typeof s.color === 'string' && /^#[0-9a-f]{6}$/i.test(s.color)) region.color = s.color;
-    if (Number.isFinite(s.intensity)) region.intensity = limit(s.intensity,0,2);
     for (const key of Object.keys(types)) {
       const routes = loadRoutes(s.overrides?.[key]);
+      // keeps how an older song plays: sections filled in from Default, and had one intensity for all types
+      if (raw.own !== true && types[key].routes.length) routes.push(route('restGate'));
+      if (Number.isFinite(s.intensity) && s.intensity !== 1 && !routes.some(r => r.id === 'gain')) routes.push({...route('gain'),amount:limit(s.intensity,0,2)});
       if (routes.length) region.overrides[key] = routes;
     }
     regions.push(region);
   }
-  return {enabled: raw?.enabled === true, only:raw?.only === true, types, regions};
+  return {enabled: true, own: true, only:raw?.only === true, types, regions};
 }
 export function newRegion(start:number, end:number, index:number): Region {
-  return {name:'Section '+(index+1), color:colors[(index+1)%colors.length], start,end,intensity:1,overrides:{}};
+  return {name:'Section '+(index+1), color:colors[(index+1)%colors.length], start,end,overrides:{}};
 }
 export function loadRoutes(list: any) {
   const routes: Route[] = [];
@@ -88,7 +92,7 @@ export function loadRoutes(list: any) {
     if (Number.isFinite(r.amount)) out.amount = limit(r.amount, lo, hi);
     if (Number.isFinite(r.ms)) out.ms = limit(r.ms, 10, 5000);
     if (Array.isArray(r.pts) && r.pts.length >= 2 && r.pts.every((p,i) =>
-      Number.isFinite(p?.t) && Number.isFinite(p.v) && (!i || p.t > r.pts[i-1].t)) &&
+      Number.isFinite(p?.t) && Number.isFinite(p.v) && (!i || p.t >= r.pts[i-1].t)) &&
       r.pts[0].t === 0 && r.pts.at(-1).t === 1) {
       out.pts = r.pts.map(p => ({ t:p.t, v:limit(p.v,0,1), c:Number.isFinite(p.c) ? limit(p.c,-1,1) : 0 }));
       if (out.mode !== 'accumulate') out.pts.at(-1).v = 0;
@@ -115,11 +119,17 @@ export function kickAtTime(bank: Bank, ks: [number,number,number?,Route[]?][], t
   const kick = ks[lo-1];
   return {...resolveKick(bank,kick), age:kick ? (time - (kick[0]+lat))*1000 : Infinity};
 }
+// What a section sets for a kick type, filled in from Default if it asks for that.
+export function regionRoutes(bank:Bank, region:Region, key:string) {
+  const own = region.overrides[key] || [];
+  return own.some(r => r.id === 'restGate' && r.on) ? overlay(bank.types[key].routes, own) : own;
+}
+export const gainOf = (routes:Route[]) => routes.find(r => r.id === 'gain')?.amount ?? 1;
 export function resolveKick(bank:Bank, kick:[number,number,number?,Route[]?]) {
   const slot = slotOf(bank, kick), key = slots[slot];
   const region = kick && regionAt(bank,kick[0]);
-  const routes = overlay(overlay(bank.types[key].routes, region?.overrides[key]), kick?.[3]);
-  return {slot, kick, region, intensity:region?.intensity ?? 1, routes};
+  const routes = overlay(region ? regionRoutes(bank,region,key) : bank.types[key].routes, kick?.[3]);
+  return {slot, kick, region, intensity:gainOf(routes), routes};
 }
 export function modulate(routes: Route[], age: number, id: Target, base: number, fallback: number, intensity=1) {
   const r = routes.find(x => x.on && x.id === id);

@@ -64,13 +64,12 @@ export const ui: any = {
     $('flowPulse').addEventListener('change', (e: any) => (prm.flowPulse = e.target.checked));
     bind('rLo', 'rLo', (v) => v + '/s', (s) => parseInt(s, 10)); bind('rHi', 'rHi', (v) => v + '/s', (s) => parseInt(s, 10));
     bind('beta', 'beta', (v) => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v) + '/s', (s) => parseInt(s, 10));
-    // wave → reaction = ±idle rate, keeping the slider's sign (+ when it is 0): +idle doubles the idle rate at a
-    // crest, −idle freezes the idle reaction there
-    $('betaIdle').addEventListener('click', () => { const b = $('beta'); b.value = (prm.beta < 0 ? -1 : 1) * prm.rLo; b.dispatchEvent(new Event('input')); });
+    // the reaction change adds to the idle rate at a crest, so 0 keeps the idle rate there
+    $('betaIdle').addEventListener('click', () => { const b = $('beta'); b.value = 0; b.dispatchEvent(new Event('input')); });
     bind('wfill', 'wfill', (v) => (v ? (v < 0 ? '−' : '+') + Math.abs(v) + '/s' : 'off'));   // − erases, + fills
     bind('wpush', 'wpush', (v) => (v ? v + '/s' : 'off'), (s) => parseInt(s, 10));
-    bind('ptau', 'ptau', (v) => v.toFixed(2) + 's'); bind('alphaMax', 'alphaMax', (v) => v.toFixed(2)); bind('wspeed', 'wspeed', (v) => v.toFixed(2));
-    for (const id of ['pulse', 'waves', 'showWaves', 'pfix', 'wrip']) $(id).addEventListener('change', (e: any) => (prm[id] = e.target.checked)); bind('zoom', 'zoom', zfmt, (s) => 2 ** parseFloat(s));
+    bind('alphaMax', 'alphaMax', (v) => v.toFixed(2)); bind('wspeed', 'wspeed', (v) => v.toFixed(2));
+    for (const id of ['pulse', 'waves', 'showWaves', 'wrip']) $(id).addEventListener('change', (e: any) => (prm[id] = e.target.checked)); bind('zoom', 'zoom', zfmt, (s) => 2 ** parseFloat(s));
     for (let i = 0; i < 6; i++) { const el = $('g' + i), out = $('g' + i + 'v');
       const set = () => { prm.gain[i] = parseFloat(el.value); out.textContent = prm.gain[i].toFixed(2) + '×'; };
       el.addEventListener('input', set); set(); }
@@ -180,6 +179,10 @@ export const ui: any = {
       $('persist').disabled = $('turing').disabled = !music;
       $('fkb').classList.toggle('man', !music); this.sync(); };
     this.setFK = setFK;
+    const showMap = () => { mapC.hidden = !$('fkMap').checked; };
+    try { $('fkMap').checked = localStorage.getItem('stp.map') !== 'off'; } catch {}
+    $('fkMap').addEventListener('change', () => { showMap(); try { localStorage.setItem('stp.map', mapC.hidden ? 'off' : 'on'); } catch {} });
+    showMap();
     $('fkMusic').addEventListener('click', () => setFK(true)); $('fkManual').addEventListener('click', () => setFK(false));
     setFK(prm.audioFK);
     // info dialog: the longer explanations of the controls
@@ -201,7 +204,7 @@ export const ui: any = {
     $('guard').addEventListener('change', (e: any) => (prm.guard = e.target.checked));
     // read toggles back from the DOM (browsers may restore form state on reload)
     for (const id of ['trk', 'trPush', 'cjump', 'cvib']) $(id).addEventListener('change', (e: any) => (prm[id] = e.target.checked));
-    for (const [id, key] of [['pulse', 'pulse'], ['flowPulse', 'flowPulse'], ['waves', 'waves'], ['showWaves', 'showWaves'], ['pfix', 'pfix'], ['wrip', 'wrip'], ['splats', 'splats'], ['guard', 'guard'], ['persist','persist'], ['turing','turing'], ['btop', 'btop'],
+    for (const [id, key] of [['pulse', 'pulse'], ['flowPulse', 'flowPulse'], ['waves', 'waves'], ['showWaves', 'showWaves'], ['wrip', 'wrip'], ['splats', 'splats'], ['guard', 'guard'], ['persist','persist'], ['turing','turing'], ['btop', 'btop'],
       ['trk', 'trk'], ['trPush', 'trPush'], ['img', 'img'], ['imgInv', 'imgInv'], ['cjump', 'cjump'], ['cvib', 'cvib']]) prm[key] = $(id).checked;
     $('turingNote').hidden=!prm.turing;
     prm.view = +$('view-sel').value;
@@ -532,7 +535,9 @@ export async function togglePlay() {
 export function resize() {
   if (renderState.on) return;   // src/render.ts owns the canvas size while rendering
   const dpr = Math.min(1.5, devicePixelRatio || 1);
-  canvas.width = Math.round(canvas.clientWidth * dpr); canvas.height = Math.round(canvas.clientHeight * dpr);
+  // the window's size, not the element's: Studio shows the picture smaller but it is drawn (and recorded) in full
+  const { clientWidth, clientHeight } = document.documentElement;
+  canvas.width = Math.round(clientWidth * dpr); canvas.height = Math.round(clientHeight * dpr);
   const g = $('viewgpu'); if (g) { g.width = canvas.width; g.height = canvas.height; }
 }
 addEventListener('resize', resize); resize();

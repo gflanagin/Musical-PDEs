@@ -4,12 +4,12 @@ import type { Route } from './kickmod.ts';
 
 export function captureUI(reference, simplify, current:()=>Route, scope, save, refresh) {
   const source=$('kcSource'), view=$('kcView'), band=$('kcBand'), status=$('kcStatus'), file=$('kcFile');
-  const offset=$('kcOffset'), capture=$('kcCapture'), fit=$('kcFit'), undo=$('kcUndo');
-  let sample:AudioBuffer=null, version=0, busy=false, error='', last='', cache=null, previous=null;
+  const offset=$('kcOffset'), capture=$('kcCapture'), fit=$('kcFit');
+  let sample:AudioBuffer=null, version=0, busy=false, error='', last='', cache=null;
   function reset() {
     version++; sample=null; source.value='song'; source.options[1].disabled=true;
     source.options[1].textContent='Sample'; offset.value=0; view.value='';
-    cache=previous=null; last=error=''; busy=false;
+    cache=null; last=error=''; busy=false;
   }
   function update() {
     const r=current();
@@ -21,7 +21,6 @@ export function captureUI(reference, simplify, current:()=>Route, scope, save, r
     $('kcRange').hidden=band.value!=='custom';
     $('kcSettings').hidden=!view.value;
     fit.disabled=!ref || start>=ref.end;
-    undo.hidden=!previous || previous.r!==r || previous.after!==JSON.stringify(r);
     let msg=busy?'Decoding…':error;
     if (!msg && !ref) msg='Select one kick or import a sample.';
     if (!msg && (low<0 || low>=ref.buf.sampleRate/2 || (band.value==='custom' && high<=low))) msg='Check frequency range.';
@@ -38,7 +37,7 @@ export function captureUI(reference, simplify, current:()=>Route, scope, save, r
     fit.disabled=busy || fit.disabled;
     return {ref,start};
   }
-  function show() { if(!view.value) view.value='both'; }
+  function show() { $('kcBox').open=true; if(!view.value) view.value='both'; }
   view.onchange=()=>{ error='';update(); };
   source.onchange=()=>{error='';offset.value=0;show();update();};
   for(const id of ['kcBand','kcLo','kcHi','kcOffset','kcSmooth','kcGain']) $(id).onchange=()=>{
@@ -75,21 +74,12 @@ export function captureUI(reference, simplify, current:()=>Route, scope, save, r
   };
   capture.onclick=()=>{
     show();update(); if(!cache) return;
-    const original=current(), inherited=!scope.local().includes(original);
-    const r=scope.writable(original), before=r.pts;
+    const r=scope.writable(current());
     r.pts=capturePoints(cache.env,+$('kcDetail').value,r.mode==='accumulate',simplify);
-    previous={r,before,inherited,after:JSON.stringify(r)};
     save();refresh();
   };
-  undo.onclick=()=>{
-    const r=current();
-    if(previous?.r!==r) return;
-    if(previous.inherited) scope.local().splice(scope.local().indexOf(r),1);
-    else r.pts=previous.before;
-    previous=null; save(); refresh();
-  };
   function draw(g,w,h) {
-    if(!view.value || !cache) return;
+    if(!$('kcBox').open || !view.value || !cache) return;
     const {samples,env,wavePeak}=cache;
     g.save();
     if(view.value!=='env') {

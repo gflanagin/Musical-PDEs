@@ -44,10 +44,10 @@ export const rec = (() => {
   // main window is the projected picture
   function placeMask() {
     const show = (!!mr || !menu.hidden) && !document.body.classList.contains('vj');
-    const [x, y, w, h] = crop(curAspect()), s = (wgActive() ? wgx.canvas : canvas).clientWidth / (canvas.width || 1);
+    const [x, y, w, h] = crop(curAspect()), r = (wgActive() ? wgx.canvas : canvas).getBoundingClientRect(), s = r.width / (canvas.width || 1);
     const full = w >= canvas.width - 2 && h >= canvas.height - 2;
     mask.hidden = !show || full;
-    if (!mask.hidden) Object.assign(mask.style, { left: x * s + 'px', top: y * s + 'px', width: w * s + 'px', height: h * s + 'px' });
+    if (!mask.hidden) Object.assign(mask.style, { left: r.left + x * s + 'px', top: r.top + y * s + 'px', width: w * s + 'px', height: h * s + 'px' });
   }
   function describe() {
     const t = mimeType(), [, , w, h] = crop(curAspect());
@@ -150,6 +150,7 @@ export const rec = (() => {
     else if (e.key === 'Escape' && !menu.hidden) openMenu(false);
   });
   addEventListener('resize', () => { describe(); placeMask(); });
+  new ResizeObserver(placeMask).observe(canvas);   // Studio shows the picture smaller
   setFrame(st.frame);
   if (!mimeType()) { btn.disabled = true; btn.title = 'This browser cannot record video'; }
   show();

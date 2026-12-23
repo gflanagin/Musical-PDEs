@@ -995,10 +995,9 @@ The pulse $\Pi$ jumps to $1$ on each kick and decays as $\Pi\ema{\tau_\Pi}0$. Le
 median of the last 8 kick intervals in $[0.12, 1.5]\s$ (cleared $2\s$ after the last kick; undefined with
 fewer than two). Then
 \[
-  \tau_\Pi = \begin{cases} \min\bigl(\clamp(1.5\,\tau_{10},\,0.08,\,0.6)\s,\ \Delta/3\bigr), & \text{auto (default)},\\
-  \tau_{\mathrm{fix}}\in[0.04, 0.6]\s, & \text{``Fixed pulse length'' on (default $0.15\s$)}.\end{cases}
+  \tau_\Pi = \min\bigl(\clamp(1.5\,\tau_{10},\,0.08,\,0.6)\s,\ \Delta/3\bigr)
 \]
-A short click gives a short pulse and a boomy kick a long one, but in auto mode never longer than
+(without the second bound when $\Delta$ is undefined). A short click gives a short pulse and a boomy kick a long one, but never longer than
 a third of the kick spacing, so $\Pi$ falls to $e^{-3}\approx5\%$ before the next kick. Without that cap, a boomy kick at $0.3\s$ spacing would leave $\Pi\approx0.6$ when the next one fired, so
 $R$ would swing only between about $390$ and $600\s^{-1}$ instead of $60\to600$. Then
 \[
@@ -1016,11 +1015,11 @@ $R_{\mathrm{run}} = R$), fill limiter off ($\delta_I\equiv0$), zoom $z = 0.5$, c
 
 \[
   \alpha\ema{0.3\s}\alpha_{\max}\,\mathcal D,\quad \alpha_{\max} = 1.5;\qquad
-  \gamma = \min\Bigl(30,\ \max\bigl(\clamp(0.25/\tau_{10},\ 0.5,\ 4),\ 2\ln 5/\Delta'\bigr)\Bigr)\s^{-1};\qquad m^2 = 16\s^{-2},
+  \gamma = \min\Bigl(30,\ \max\bigl(\clamp(0.25/\tau_{10},\ 0.5,\ 4),\ 2\ln 5/\Delta\bigr)\Bigr)\s^{-1};\qquad m^2 = 16\s^{-2},
 \]
-with $\Delta' = \Delta$ in auto mode, $\Delta' = 3\tau_{\mathrm{fix}}$ with a fixed pulse length (no bound when $\Delta$ is undefined).
+with no $\Delta$ bound when $\Delta$ is undefined.
 Distorted kicks refract strongly. Fast-dying kicks fade fast: when unclamped, the energy e-folding
-time is $1/\gamma = 4\tau_{10}$. The spacing bound makes a ring's amplitude $e^{-\gamma\Delta'/2}\le1/5$ when the next kick fires,
+time is $1/\gamma = 4\tau_{10}$. The spacing bound makes a ring's amplitude $e^{-\gamma\Delta/2}\le1/5$ when the next kick fires,
 so rings from fast kicks no longer pile up into a reverberant field on the torus. At $\gamma\le30$ and $\Delta t_w\le2.4\,$ms, $\gamma\Delta t_w\le0.07$. There is a single $\alpha$ for the whole field, so overlapping rings
 share the latest kick's refraction.
 
@@ -1444,7 +1443,7 @@ CGLE & $\tau=0.02$, $D=0.06$ & $\alpha\in[0.6,1.5]$, $1+\alpha\beta\in[-0.45,0.5
 $N_w$ & 256 & lattice \\
 $c_0$ & $0.8\cdot256$ cells/s & background speed \\
 $\alpha_{\max},\ \lambda$ & $1.5,\ 0.15$ & refraction by distortion; eddy weight \\
-$\gamma$ & $\clamp(0.25/\tau_{10},0.5,4)$, $\ge 2\ln5/\Delta'$, $\le30$ & damping \\
+$\gamma$ & $\clamp(0.25/\tau_{10},0.5,4)$, $\ge 2\ln5/\Delta$, $\le30$ & damping \\
 $\mu$ & $+12$/s ($-30$ to $30$) & wave erase ($<0$) / fill ($>0$); ripples off \\
 $P$ & $120$ ($0$--$600$ cells/s) & wave push (both modes) \\
 $m^2$ & 16 & Klein--Gordon mass \\

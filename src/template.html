@@ -14,11 +14,14 @@
    COLOUR night only: ink-black ground, glass panels, one cyan accent for the live point, amber for the curve
    TYPE   Inter Tight 600 for titles and numbers, Inter for labels
    LAYOUT canvas fills the screen; panel left, transport bottom; stacks under 600px */
-:root{color-scheme:dark;--bg:#05070b;--ink:#e9eef5;--dim:#9aa6b6;--glass:rgba(12,16,24,.72);--line:rgba(255,255,255,.10);--acc:#7fe0ff;--amb:#ffd678}
+:root{color-scheme:dark;--bg:#05070b;--ink:#e9eef5;--dim:#9aa6b6;--glass:rgba(12,16,24,.72);--line:rgba(255,255,255,.10);--acc:#7fe0ff;--amb:#ffd678;
+  --studio-base:min(60vh,max(46vh,438px))}
+body{--studio-h:var(--studio-base)}
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
 html,body{height:100%;margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 Inter,system-ui,sans-serif;overflow:hidden}
 #view,#viewgpu{position:fixed;inset:0;width:100%;height:100%;display:block}#viewgpu{pointer-events:none}
+#view.framed,#viewgpu.framed{outline:1px solid var(--line)}
 button,select,input{font:inherit;color:inherit}
 button{background:rgba(255,255,255,.08);border:1px solid var(--line);border-radius:10px;padding:9px 14px;min-height:40px;cursor:pointer}
 button:hover{background:rgba(255,255,255,.14)}button:disabled{opacity:.4;cursor:default}
@@ -68,8 +71,7 @@ button.pri{background:var(--acc);color:#04121a;border-color:transparent;font-wei
 #map{width:100%;height:170px;display:block;margin-top:6px}
 .row{display:grid;grid-template-columns:86px 1fr 52px;align-items:center;gap:8px;margin:6px 0}
 #flowGrid{min-width:0}
-#flowStatus{color:var(--dim);white-space:nowrap}
-#flowStatus.slow{color:#ffd678}
+.ro #flowStatus.slow{color:#ffd678}
 .opt .row{grid-template-columns:104px 1fr 44px}
 .row.sw{grid-template-columns:18px 92px 1fr 52px}.row.sw.wide{grid-template-columns:18px 128px 1fr 44px}.row.sw input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:var(--acc)}
 .row.btn{grid-template-columns:84px 1fr 44px auto}.row.btn button{min-height:28px;padding:3px 8px;font-size:11.5px;border-radius:999px;white-space:nowrap}
@@ -97,6 +99,7 @@ body:not([data-kin=gs]) .kgs,body:not([data-kin=bru]) .kbru{display:none}
 .acts2{display:flex;gap:8px;margin-top:12px}.acts2 button{flex:1 1 auto;white-space:nowrap;padding:9px 10px}
 </style>
 <aside id="panel">
+  <div id="pc1">
   <h1>Musical PDEs</h1>
   <p class="sub" id="sub">The music stirs spots and stripes into swirls.</p>
   <div class="row" style="grid-template-columns:1fr"><select id="mode-sel" aria-label="Mode"><option value="gs" selected>Stirred reaction–diffusion</option><option value="mfg">Aggregation–diffusion</option><option value="cla">Chladni plate</option></select></div>
@@ -112,6 +115,9 @@ body:not([data-kin=gs]) .kgs,body:not([data-kin=bru]) .kbru{display:none}
   <div class="row"><label for="chemGrid">Cell budget</label><select id="chemGrid" style="grid-column:span 2" disabled>
     <option value="auto">Auto</option><option value="256">256²</option><option value="512">512²</option><option value="1024">1024²</option><option value="2048">2048²</option>
   </select></div>
+  <div class="row"><label for="flowGrid">Flow grid</label><select id="flowGrid" style="grid-column:span 2" disabled title="Changing resolution restarts the flow. Larger grids require more GPU time.">
+        <option value="64">64²</option><option value="128">128²</option><option value="256">256²</option><option value="512">512² · High load</option>
+      </select></div>
   <div id="gridStatus" role="status" style="font-size:12px;opacity:.78;margin:0 0 8px">Checking graphics support…</div>
   <label class="chk" title="Average the chemistry cells under each screen pixel when the grid is finer than the screen (WebGPU)"><input type="checkbox" id="smoothView" disabled> Smooth fine grids</label>
   <div class="blk" id="fkb">
@@ -120,6 +126,7 @@ body:not([data-kin=gs]) .kgs,body:not([data-kin=bru]) .kbru{display:none}
       <button role="radio" id="fkMusic" aria-checked="true">Set by music</button><button role="radio" id="fkManual" aria-checked="false">Set manually</button>
     </div>
     <div class="fk-music">
+      <label class="chk"><input type="checkbox" id="fkMap" checked> Show map</label>
       <canvas id="map" aria-label="Gray–Scott parameter map with the saddle-node curve and the current point"></canvas>
     </div>
     <div class="fk-manual">
@@ -151,12 +158,14 @@ body:not([data-kin=gs]) .kgs,body:not([data-kin=bru]) .kbru{display:none}
     </div>
   </div>
 
+  </div>
+  </div>
+
+  <div id="pc2">
+  <div class="gsonly">
   <section class="blk sec" data-sec="flow">
     <h2 class="sec-h"><button class="sec-t" aria-expanded="true"><span>Flow and reaction</span><span class="car" aria-hidden="true">▾</span></button></h2>
     <div class="sec-body">
-      <div class="row"><label for="flowGrid">Flow grid</label><select id="flowGrid" disabled title="Changing resolution restarts the flow. Larger grids require more GPU time.">
-        <option value="64">64²</option><option value="128">128²</option><option value="256">256²</option><option value="512">512² · High load</option>
-      </select><output id="flowStatus" aria-label="Actual flow speed" aria-live="off" title="Percentage of requested flow speed">100%</output></div>
       <div class="row"><label for="eddyScale">Vortex scale</label><input type="range" id="eddyScale" min="0.5" max="2" step="0.05" value="1"><output id="eddyScalev"></output></div>
       <div class="row"><label for="stir">Stir gain</label><input type="range" id="stir" min="0" max="3" step="0.05" value="3"><output id="stirv"></output></div>
       <div class="row"><label for="flow">Flow speed</label><input type="range" id="flow" min="0" max="3" step="0.05" value="2"><output id="flowv"></output></div>
@@ -174,15 +183,13 @@ body:not([data-kin=gs]) .kgs,body:not([data-kin=bru]) .kbru{display:none}
       <div class="sec-body">
         <div class="row"><label for="wspeed">Wave speed</label><input type="range" id="wspeed" min="0.3" max="3" step="0.05" value="0.8"><output id="wspeedv"></output></div>
         <div class="row"><label for="alphaMax">Refraction α max</label><input type="range" id="alphaMax" min="0" max="4" step="0.05" value="1.5"><output id="alphaMaxv"></output></div>
-        <div class="row btn"><label for="beta">Reaction change</label><input type="range" id="beta" min="-2400" max="3600" step="30" value="600"><output id="betav"></output><button id="betaIdle" title="Set the reaction change to the idle rate, keeping its sign">Match idle</button></div>
+        <div class="row btn"><label for="beta">Reaction change</label><input type="range" id="beta" min="-2400" max="3600" step="30" value="600"><output id="betav"></output><button id="betaIdle" title="Set the reaction change to 0, so waves leave the reaction at its idle rate">Match idle</button></div>
         <div class="row"><label for="wpush">Wave push</label><input type="range" id="wpush" min="0" max="600" step="10" value="120"><output id="wpushv"></output></div>
         <div class="row"><label for="wfill">Wave erase ↔ fill</label><input type="range" id="wfill" min="-30" max="30" step="0.5" value="12"><output id="wfillv"></output></div>
         <label class="chk"><input type="checkbox" id="wrip"> Ripples (crests fill, troughs erase)</label>
         <label class="chk"><input type="checkbox" id="showWaves"> Show wavefronts</label>
-        <div class="ro"><div>kick sub+bass<b id="kS">–</b></div><div>kick distortion D<b id="kD">–</b></div><div>kick decay<b id="kT">–</b></div><div>α now<b id="kA">–</b></div></div>
       </div>
     </div>
-    <div class="row sw wide"><input type="checkbox" id="pfix" aria-label="Fixed pulse length"><label for="pfix">Fixed pulse length</label><input type="range" id="ptau" min="0.04" max="0.6" step="0.01" value="0.15" aria-label="Pulse length"><output id="ptauv"></output></div>
     <div id="flowGate" class="row sw wide"><input type="checkbox" id="btop" aria-label="Only the strongest bands"><label for="btop">Only the strongest bands</label><input type="range" id="btopk" min="1" max="5" step="1" value="2" aria-label="Bands at once"><output id="btopkv"></output></div>
     </div>
   </section>
@@ -193,14 +200,77 @@ body:not([data-kin=gs]) .kgs,body:not([data-kin=bru]) .kbru{display:none}
     <div class="sec-body">
       <div id="gsMeters"><div id="bandControls">
         <div id="meters"></div>
-        <p class="sub2" id="gainLabel">Forcing gain per band</p>
+        <p class="sub2" id="gainLabel">Strength per band</p>
         <div id="gains"></div>
-        <div class="chips"><button id="gainReset">Reset gains</button></div>
+        <div class="chips"><button id="gainReset">Reset strengths</button></div>
       </div></div>
       <div id="eddyMap"></div>
     </div>
   </section>
 
+  <div class="claonly">
+  <section class="blk sec" data-sec="plate">
+    <h2 class="sec-h"><button class="sec-t" aria-expanded="true"><span>Plate and sand</span><span class="car" aria-hidden="true">▾</span></button></h2>
+    <div class="sec-body">
+      <div class="row"><label for="cgr">Sand grains</label><select id="cgr" style="grid-column:span 2"><option value="256">65 k</option><option value="512" selected>262 k</option><option value="1024">1 M</option></select></div>
+      <div class="row"><label for="csb">Sand brightness</label><input type="range" id="csb" min="0.05" max="1" step="0.05" value="0.35"><output id="csbv"></output></div>
+      <div class="row"><label for="ctrail">Trail</label><input type="range" id="ctrail" min="0" max="0.5" step="0.02" value="0.08"><output id="ctrailv"></output></div>
+      <div class="row"><label for="cN">Shells at once</label><input type="range" id="cN" min="1" max="4" step="1" value="1"><output id="cNv"></output></div>
+      <div class="row"><label for="cfs">Pitch scale</label><input type="range" id="cfs" min="0.5" max="2" step="0.05" value="1"><output id="cfsv"></output></div>
+      <div class="row"><label for="cgam">Resonance width</label><input type="range" id="cgam" min="4" max="40" step="1" value="12"><output id="cgamv"></output></div>
+      <div class="row"><label for="ckap">Bounce</label><input type="range" id="ckap" min="0" max="3" step="0.05" value="1"><output id="ckapv"></output></div>
+      <div class="row"><label for="cchi">Settle</label><input type="range" id="cchi" min="0" max="3" step="0.05" value="1"><output id="cchiv"></output></div>
+      <div class="row"><label for="cknock">Kick knock</label><input type="range" id="cknock" min="0" max="8" step="0.25" value="4"><output id="cknockv"></output></div>
+      <div class="row"><label for="cstir">Stir the sand</label><input type="range" id="cstir" min="0" max="3" step="0.05" value="0"><output id="cstirv"></output></div>
+      <label class="chk"><input type="checkbox" id="cjump" checked> Kicks move the drive point</label>
+      <label class="chk"><input type="checkbox" id="cvib"> Show vibration</label>
+      <div class="chips"><button id="cScatter">Scatter sand</button><button id="cSandImg">Sand from image…</button></div>
+    </div>
+  </section>
+  <section class="blk sec closed" data-sec="cflow">
+    <h2 class="sec-h"><button class="sec-t" aria-expanded="false"><span>Sand flow</span><span class="car" aria-hidden="true">▾</span></button></h2>
+    <div class="sec-body">
+      <p class="sub">Raise Stir the sand or give it a kick envelope. Flow controls are shared with Stirred. Custom kick envelopes override the corresponding Flow pulse settings.</p>
+      <div id="cFlowControls"></div>
+      <div class="ro"><div>Flow speed<b id="cFlowNow">off</b></div><div>Stir gain<b id="cStirNow">off</b></div></div>
+    </div>
+  </section>
+  <section class="blk sec closed" data-sec="cbands">
+    <h2 class="sec-h"><button class="sec-t" aria-expanded="false"><span>Audio bands</span><span class="car" aria-hidden="true">▾</span></button></h2>
+    <div class="sec-body"><div id="cMeters"></div></div>
+  </section>
+  </div>
+
+  <div class="mfgonly">
+  <section class="blk sec" data-sec="crowd">
+    <h2 class="sec-h"><button class="sec-t" aria-expanded="true"><span>Aggregation</span><span class="car" aria-hidden="true">▾</span></button></h2>
+    <div class="sec-body">
+      <div class="row"><label for="clusterScale">Cluster scale</label><input type="range" id="clusterScale" min="0.5" max="2" step="0.05" value="1"><output id="clusterScalev"></output></div>
+      <div class="row"><label for="mtau">Speed</label><input type="range" id="mtau" min="1" max="12" step="0.5" value="7"><output id="mtauv"></output></div>
+      <div class="row"><label for="mon">Threshold</label><input type="range" id="mon" min="0.2" max="0.8" step="0.05" value="0.5"><output id="monv"></output></div>
+      <div class="row"><label for="meps">Pull</label><input type="range" id="meps" min="0.2" max="2" step="0.05" value="0.5"><output id="mepsv"></output></div>
+    <label class="chk"><input type="checkbox" id="mpulse" checked> Kick pulse</label>
+    <div class="sec opt closed" data-sec="mwaves">
+      <div class="sec-h"><input type="checkbox" id="mwaves" aria-label="Kick shockwaves"><button class="sec-t" aria-expanded="false"><span>Kick shockwaves</span><span class="car" aria-hidden="true">▾</span></button></div>
+      <div class="sec-body">
+        <div class="row"><label for="mwpush">Wave push</label><input type="range" id="mwpush" min="0" max="600" step="10" value="120"><output id="mwpushv"></output></div>
+        <div class="row"><label for="mwspeed">Wave speed</label><input type="range" id="mwspeed" min="0.3" max="3" step="0.05" value="0.8"><output id="mwspeedv"></output></div>
+        <label class="chk"><input type="checkbox" id="mwshow"> Show wavefronts</label>
+      </div>
+    </div>
+    <div class="row sw wide"><input type="checkbox" id="mcap" aria-label="Peak cap"><label for="mcap">Peak cap</label><input type="range" id="mlam2" min="0.001" max="0.03" step="0.001" value="0.005" aria-label="Cap strength"><output id="mlam2v"></output></div>
+    <div class="row sw wide"><input type="checkbox" id="mcomp" checked aria-label="Only the strongest bands"><label for="mcomp">Only the strongest bands</label><input type="range" id="mtopk" min="1" max="3" step="1" value="2" aria-label="Bands at once"><output id="mtopkv"></output></div>
+    </div>
+  </section>
+  <section class="blk sec closed" data-sec="mbands">
+    <h2 class="sec-h"><button class="sec-t" aria-expanded="false"><span>Audio bands</span><span class="car" aria-hidden="true">▾</span></button></h2>
+    <div class="sec-body"><div id="mMeters"></div><div id="clusterMap"></div></div>
+  </section>
+  </div>
+
+  </div>
+
+  <div id="pc3">
   <div class="gsonly">
   <section class="blk sec closed" data-sec="view">
     <h2 class="sec-h"><button class="sec-t" aria-expanded="false"><span>View</span><span class="car" aria-hidden="true">▾</span></button></h2>
@@ -289,38 +359,7 @@ body:not([data-kin=gs]) .kgs,body:not([data-kin=bru]) .kbru{display:none}
     </div>
   </section>
   </div>
-
   <div class="claonly">
-  <section class="blk sec" data-sec="plate">
-    <h2 class="sec-h"><button class="sec-t" aria-expanded="true"><span>Plate and sand</span><span class="car" aria-hidden="true">▾</span></button></h2>
-    <div class="sec-body">
-      <div class="row"><label for="cgr">Sand grains</label><select id="cgr" style="grid-column:span 2"><option value="256">65 k</option><option value="512" selected>262 k</option><option value="1024">1 M</option></select></div>
-      <div class="row"><label for="csb">Sand brightness</label><input type="range" id="csb" min="0.05" max="1" step="0.05" value="0.35"><output id="csbv"></output></div>
-      <div class="row"><label for="ctrail">Trail</label><input type="range" id="ctrail" min="0" max="0.5" step="0.02" value="0.08"><output id="ctrailv"></output></div>
-      <div class="row"><label for="cN">Shells at once</label><input type="range" id="cN" min="1" max="4" step="1" value="1"><output id="cNv"></output></div>
-      <div class="row"><label for="cfs">Pitch scale</label><input type="range" id="cfs" min="0.5" max="2" step="0.05" value="1"><output id="cfsv"></output></div>
-      <div class="row"><label for="cgam">Resonance width</label><input type="range" id="cgam" min="4" max="40" step="1" value="12"><output id="cgamv"></output></div>
-      <div class="row"><label for="ckap">Bounce</label><input type="range" id="ckap" min="0" max="3" step="0.05" value="1"><output id="ckapv"></output></div>
-      <div class="row"><label for="cchi">Settle</label><input type="range" id="cchi" min="0" max="3" step="0.05" value="1"><output id="cchiv"></output></div>
-      <div class="row"><label for="cknock">Kick knock</label><input type="range" id="cknock" min="0" max="8" step="0.25" value="4"><output id="cknockv"></output></div>
-      <div class="row"><label for="cstir">Stir the sand</label><input type="range" id="cstir" min="0" max="3" step="0.05" value="0"><output id="cstirv"></output></div>
-      <label class="chk"><input type="checkbox" id="cjump" checked> Kicks move the drive point</label>
-      <label class="chk"><input type="checkbox" id="cvib"> Show vibration</label>
-      <div class="chips"><button id="cScatter">Scatter sand</button><button id="cSandImg">Sand from image…</button></div>
-    </div>
-  </section>
-  <section class="blk sec closed" data-sec="cflow">
-    <h2 class="sec-h"><button class="sec-t" aria-expanded="false"><span>Sand flow</span><span class="car" aria-hidden="true">▾</span></button></h2>
-    <div class="sec-body">
-      <p class="sub">Raise Stir the sand or give it a kick envelope. Flow controls are shared with Stirred. Custom kick envelopes override the corresponding Flow pulse settings.</p>
-      <div id="cFlowControls"></div>
-      <div class="ro"><div>Flow speed<b id="cFlowNow">off</b></div><div>Stir gain<b id="cStirNow">off</b></div></div>
-    </div>
-  </section>
-  <section class="blk sec closed" data-sec="cbands">
-    <h2 class="sec-h"><button class="sec-t" aria-expanded="false"><span>Audio bands</span><span class="car" aria-hidden="true">▾</span></button></h2>
-    <div class="sec-body"><div id="cMeters"></div></div>
-  </section>
   <section class="blk sec closed" data-sec="cview">
     <h2 class="sec-h"><button class="sec-t" aria-expanded="false"><span>View</span><span class="car" aria-hidden="true">▾</span></button></h2>
     <div class="sec-body">
@@ -328,49 +367,35 @@ body:not([data-kin=gs]) .kgs,body:not([data-kin=bru]) .kbru{display:none}
     </div>
   </section>
   </div>
-
   <div class="mfgonly">
-  <section class="blk sec" data-sec="crowd">
-    <h2 class="sec-h"><button class="sec-t" aria-expanded="true"><span>Aggregation</span><span class="car" aria-hidden="true">▾</span></button></h2>
-    <div class="sec-body">
-      <div class="row"><label for="clusterScale">Cluster scale</label><input type="range" id="clusterScale" min="0.5" max="2" step="0.05" value="1"><output id="clusterScalev"></output></div>
-      <div class="row"><label for="mtau">Speed</label><input type="range" id="mtau" min="1" max="12" step="0.5" value="7"><output id="mtauv"></output></div>
-      <div class="row"><label for="mon">Threshold</label><input type="range" id="mon" min="0.2" max="0.8" step="0.05" value="0.5"><output id="monv"></output></div>
-      <div class="row"><label for="meps">Pull</label><input type="range" id="meps" min="0.2" max="2" step="0.05" value="0.5"><output id="mepsv"></output></div>
-    <label class="chk"><input type="checkbox" id="mpulse" checked> Kick pulse</label>
-    <div class="sec opt closed" data-sec="mwaves">
-      <div class="sec-h"><input type="checkbox" id="mwaves" aria-label="Kick shockwaves"><button class="sec-t" aria-expanded="false"><span>Kick shockwaves</span><span class="car" aria-hidden="true">▾</span></button></div>
-      <div class="sec-body">
-        <div class="row"><label for="mwpush">Wave push</label><input type="range" id="mwpush" min="0" max="600" step="10" value="120"><output id="mwpushv"></output></div>
-        <div class="row"><label for="mwspeed">Wave speed</label><input type="range" id="mwspeed" min="0.3" max="3" step="0.05" value="0.8"><output id="mwspeedv"></output></div>
-        <label class="chk"><input type="checkbox" id="mwshow"> Show wavefronts</label>
-      </div>
-    </div>
-    <div class="row sw wide"><input type="checkbox" id="mcap" aria-label="Peak cap"><label for="mcap">Peak cap</label><input type="range" id="mlam2" min="0.001" max="0.03" step="0.001" value="0.005" aria-label="Cap strength"><output id="mlam2v"></output></div>
-    <div class="row sw wide"><input type="checkbox" id="mcomp" checked aria-label="Only the strongest bands"><label for="mcomp">Only the strongest bands</label><input type="range" id="mtopk" min="1" max="3" step="1" value="2" aria-label="Bands at once"><output id="mtopkv"></output></div>
-    </div>
-  </section>
-  <section class="blk sec closed" data-sec="mbands">
-    <h2 class="sec-h"><button class="sec-t" aria-expanded="false"><span>Audio bands</span><span class="car" aria-hidden="true">▾</span></button></h2>
-    <div class="sec-body"><div id="mMeters"></div><div id="clusterMap"></div></div>
-  </section>
   <section class="blk sec closed" data-sec="dist">
-    <h2 class="sec-h"><button class="sec-t" aria-expanded="false"><span>Distance and view</span><span class="car" aria-hidden="true">▾</span></button></h2>
+    <h2 class="sec-h"><button class="sec-t" aria-expanded="false"><span>View</span><span class="car" aria-hidden="true">▾</span></button></h2>
     <div class="sec-body">
       <div class="row"><label for="mview">Show</label><select id="mview" style="grid-column:span 2"><option value="0" selected>Density</option><option value="1">Density + potential</option></select></div>
       <div class="row"><label for="mcmap-sel">Colors</label><select id="mcmap-sel" class="cmap-sel" style="grid-column:span 2"></select></div>
     </div>
   </section>
   </div>
+  </div>
 
+  <div id="pcEnd">
+  <section class="blk sec closed" data-sec="presets">
+    <h2 class="sec-h"><button class="sec-t" aria-expanded="false"><span>Presets</span><span class="car" aria-hidden="true">▾</span></button></h2>
+    <div class="sec-body">
+      <div class="chips" id="midiPresets"></div>
+      <div class="chips"><button id="presetSave">Save current settings…</button></div>
+      <p class="sub2" id="presetHint">Click a slot to recall it. Green = saved.</p>
+    </div>
+  </section>
   <section class="blk sec closed" data-sec="readout">
     <h2 class="sec-h"><button class="sec-t" aria-expanded="false"><span>Readout</span><span class="car" aria-hidden="true">▾</span></button></h2>
     <div class="sec-body">
       <div class="ro gsonly">
         <div><span id="rFl">F</span><b id="rF">–</b></div><div><span id="rkl">L</span><b id="rk">–</b></div><div><span id="rdl">L − L<sub>sn</sub>(F)</span><b id="rd">–</b></div>
-        <div>loudness<b id="rl">–</b></div><div>brightness<b id="rb">–</b></div><div>|u| rms<b id="ru">–</b></div>
+        <div>loudness<b id="rl">–</b></div><div>brightness<b id="rb">–</b></div><div>|u| rms<b id="ru">–</b></div><div>flow speed held<b id="flowStatus" title="Percentage of requested flow speed">100%</b></div>
         <div>|ω| rms<b id="rw">–</b></div><div>coverage<b id="rs">–</b></div><div>fill limiter<b id="rg">–</b></div>
         <div>kick spacing<b id="kI">–</b></div><div>pulse length now<b id="kP">–</b></div>
+        <div>kick sub+bass<b id="kS">–</b></div><div>kick distortion D<b id="kD">–</b></div><div>kick decay<b id="kT">–</b></div><div>α now<b id="kA">–</b></div>
       </div>
       <div class="ro claonly">
         <div>shells s<b id="cS">–</b></div><div>frequency<b id="cF">–</b></div><div>modes (n,m)<b id="cM" style="font-size:11px">–</b></div>
@@ -380,14 +405,6 @@ body:not([data-kin=gs]) .kgs,body:not([data-kin=bru]) .kbru{display:none}
         <div>bands on<b id="mOn">–</b></div><div>max density<b id="mMax">–</b></div><div>tone ref<b id="mRef">–</b></div>
         <div>steps/frame<b id="mN">–</b></div><div>dt<b id="mDt">–</b></div><div>speed held<b id="mSlow">–</b></div>
       </div>
-    </div>
-  </section>
-  <section class="blk sec closed" data-sec="presets">
-    <h2 class="sec-h"><button class="sec-t" aria-expanded="false"><span>Presets</span><span class="car" aria-hidden="true">▾</span></button></h2>
-    <div class="sec-body">
-      <div class="chips" id="midiPresets"></div>
-      <div class="chips"><button id="presetSave">Save current settings…</button></div>
-      <p class="sub2" id="presetHint">Click a slot to recall it. Green = saved.</p>
     </div>
   </section>
   <section class="blk sec closed" data-sec="midi">
@@ -414,6 +431,7 @@ body:not([data-kin=gs]) .kgs,body:not([data-kin=bru]) .kbru{display:none}
     </div>
   </section>
   <div class="acts2"><button id="reseed">Reseed</button><button id="hide">Hide panels</button><button id="fullBtn" title="F">Full screen</button><button id="vjBtn" title="V">VJ mode</button><button id="infoBtn" aria-haspopup="dialog">Info</button></div>
+  </div>
 </aside>
 
 <style>
@@ -501,7 +519,7 @@ body[data-theme] #rec.on{background:#b3261e;border-color:#e0453a;color:#fff}
 #renderDlg .rd-btns{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
 #renderDlg button.primary{background:#ff8f3f;color:#1a0f06;font-weight:600}
 #recMask{position:fixed;pointer-events:none;outline:1px solid rgba(255,255,255,.5);box-shadow:0 0 0 100vmax rgba(5,7,11,.6)}
-#studio{position:fixed;left:14px;right:14px;bottom:86px;max-height:46vh;display:flex;flex-direction:column;background:var(--glass);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:14px;padding:8px 12px 10px;font-size:12.5px;transition:opacity .25s}
+#studio{position:fixed;left:14px;right:14px;bottom:86px;height:var(--studio-h);display:flex;flex-direction:column;background:var(--glass);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:14px;padding:8px 12px 10px;font-size:12.5px;transition:opacity .25s}
 #studio[hidden]{display:none}
 #studio .st-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px}
 #studio .st-bar button,#studio .st-bar select{font-size:12px;padding:4px 9px;width:auto;flex:none}
@@ -509,12 +527,37 @@ body[data-theme] #rec.on{background:#b3261e;border-color:#e0453a;color:#fff}
 #studio .st-sp{flex:1}
 #studio .st-dim{color:var(--dim)}
 #studio .st-chk{display:flex;align-items:center;gap:5px;color:var(--dim)}
-#studio:has(#ke:not([hidden])){max-height: min(65vh, calc(100vh - 105px))}
-#ke:not([hidden]){display:grid;grid-template-columns:180px minmax(0,1fr);gap:10px;border-bottom:1px solid var(--line);padding:5px 0 10px;margin-bottom:8px}
-#ke .kb-head{grid-column:1/-1;margin:0}
-#ke .kb-head input[type=text]{background:#ffffff0d;border:1px solid var(--line);border-radius:6px;width:150px;padding:4px 7px}
-#kbColor{padding:0;width:30px;height:24px;background:none;border:none;cursor:pointer}
-#keList{max-height:194px;overflow:auto}
+#stSize{position:absolute;left:0;right:0;top:-6px;height:12px;cursor:ns-resize;touch-action:none;z-index:2}
+#studio .st-cv{position:relative;min-width:0}
+#studio .st-hs{position:absolute;left:-188px;right:0;bottom:-5px;height:5px;cursor:ns-resize;touch-action:none;z-index:1}
+#stSize::after,#studio .st-hs::after{content:"";position:absolute;left:0;right:0;top:50%;height:2px;margin-top:-1px;border-radius:1px;background:var(--acc);opacity:0}
+#stSize:hover::after,#stSize:active::after,#studio .st-hs:hover::after,#studio .st-hs:active::after{opacity:.7}
+#ke{position:fixed;inset:auto;margin:0;padding:0;border:1px solid var(--line);border-radius:8px;background:#1e1f22;color:inherit;box-shadow:0 14px 34px rgba(0,0,0,.55);overflow:visible;font-size:12.5px}
+#ke:popover-open{display:flex;flex-direction:column}
+#keTitle{display:flex;align-items:center;gap:10px;flex:none;padding:6px 8px 6px 12px;border-bottom:1px solid var(--line);background:#ffffff0a;cursor:move;touch-action:none;user-select:none;border-radius:8px 8px 0 0}
+#ke #keClose{min-height:22px;padding:1px 8px}
+#ke .ke-edge{position:absolute;touch-action:none;z-index:1}
+.ke-cols{display:grid;grid-template-columns:clamp(140px,26%,190px) minmax(0,1fr);flex:1;min-height:0;overflow:hidden;border-radius:0 0 8px 8px}.ke-main{container-type:inline-size}
+.ke-side{display:grid;grid-template-rows:minmax(0,1fr) minmax(0,1fr);border-right:1px solid var(--line);min-height:0}
+.ke-list{display:flex;flex-direction:column;gap:5px;min-height:0;padding:8px 10px}.ke-list+.ke-list{border-top:1px solid var(--line)}
+.ke-items{overflow-y:auto;min-height:0;display:flex;flex-direction:column;gap:2px}
+#ke .ke-items button{display:flex;align-items:center;gap:7px;flex:none;width:100%;text-align:left;border-color:transparent;background:none;line-height:1.25}
+#ke .ke-items button:hover{background:#ffffff12}
+#ke .ke-items button[aria-pressed=true]{background:#7fe0ff1f;border-color:#7fe0ff88}
+.ke-items i{flex:none;width:10px;height:10px;border-radius:3px}
+.ke-main{display:flex;flex-direction:column;min-height:0;padding:8px 12px 10px;overflow-y:auto}
+.ke-body{display:grid;grid-template-columns:180px minmax(0,1fr);gap:12px;flex:1;min-height:250px}
+.ke-graph,#keDetail{display:flex;flex-direction:column;min-height:0}#keDetail{flex:1}
+.ke-params{display:flex;flex-direction:column;gap:6px;min-height:0}.ke-params label:not(.st-chk){display:grid;grid-template-columns:80px 1fr;align-items:center;gap:6px}.ke-params #keAdd{margin:2px 0;flex:none}#keList{overflow:auto;min-height:0}#ke .ke-params #keList label{display:flex}
+@container (max-width:460px){.ke-body{grid-template-columns:142px minmax(0,1fr);gap:8px;min-height:225px}.ke-params{gap:4px}#ke .ke-params label:not(.st-chk){grid-template-columns:62px minmax(0,1fr);gap:4px}#ke .ke-params label select{padding-inline:5px}#keNote{display:none}
+  #ke .ke-main .st-bar{gap:5px}#ke .ke-main .st-bar select{width:auto;max-width:104px}#ke .ke-main .st-bar input[type=number]{width:46px;padding-inline:5px}#ke #kePreset{order:1}#ke #keDetail .st-i{order:2}#ke #keDetail .st-bar label{order:3}#ke #keMode{order:0}}
+@container (max-width:320px){.ke-body{grid-template-columns:minmax(0,1fr);flex:none}}
+.st-ctx{position:fixed;inset:auto;margin:0;padding:4px;border:1px solid var(--line);border-radius:6px;background:#1e1f22;color:inherit;box-shadow:0 10px 26px rgba(0,0,0,.5);max-width:270px}
+.st-ctx button{display:flex;justify-content:space-between;gap:24px;width:100%;min-height:28px;padding:3px 10px;font-size:12px;text-align:left;border-color:transparent;background:none}
+.st-ctx button:hover:not(:disabled){background:#ffffff14}.st-ctx kbd{font:inherit;color:var(--dim)}.st-ctx .st-dim{padding:5px 10px 2px;border-top:1px solid var(--line);margin-top:3px}
+#kpBox .st-dim{font-size:11.5px}#kpTypes,#kpSections{display:grid;gap:4px;max-height:150px;overflow:auto}
+#ke .ke-items input{flex:none;background:#ffffff0d;border:1px solid var(--acc);border-radius:4px;padding:4px 7px;color:var(--ink);font:inherit;width:100%}
+#kbColor{position:fixed;width:1px;height:1px;padding:0;border:0;opacity:0;pointer-events:none}
 #studio #kbTools{gap:5px;margin:4px 0 8px}
 #kbTypes{display:flex;flex-wrap:wrap;gap:4px}
 #studio #kbTools button,#studio #kbTools select{min-height:25px;padding:3px 7px}
@@ -522,17 +565,12 @@ body[data-theme] #rec.on{background:#b3261e;border-color:#e0453a;color:#fff}
 #kbTypes button[aria-pressed=true]{border-color:currentColor}
 #kbCount{min-width:78px}
 #studio [popover]:not(:popover-open){display:none}
-#ksBar{border-top:1px solid var(--line);padding-top:5px}
-#ksFields:not([hidden]){display:flex;align-items:center;flex-wrap:wrap;gap:6px}
-#ksFields input[type=color]{width:24px;height:23px;padding:0;border:none;background:none;cursor:pointer}
-#ke #ksName{width:115px}
 #ke #ksGain{width:57px}
-#ke #ksStatus{color:var(--dim)}
 #studio #ksRow{align-items:center}
 #ksRow button{min-height:24px;padding:2px 8px;font-size:12px}
 #keFeedback{display:flex;align-items:center;gap:8px;margin:2px 0 6px}
 #keFeedback button{flex:none;color:#7fe0ff}
-#keValue{white-space:nowrap;min-width:98px;font-variant-numeric:tabular-nums;color:#ffd678}
+#kbPlaying{white-space:nowrap}#keValue{flex:0 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums;color:#ffd678}
 #keAdd{margin:8px 0;width:100%;min-width:0}
 #keAdd optgroup,#ksPreset optgroup{background:#111824;color:#97dcf4}
 #keAdd option,#ksPreset option{color:var(--ink)}
@@ -542,8 +580,22 @@ body[data-theme] #rec.on{background:#b3261e;border-color:#e0453a;color:#fff}
 #keList label{display:flex;align-items:center;gap:5px;margin-bottom:3px}
 #keList button{flex:1;text-align:left}
 #keList button[aria-pressed=true],#stEditKick[aria-expanded=true]{color:#ffd678;background:#ffd6781c;border-color:#ffd67888}
-#keGraph{display:block;width:100%;height:145px;touch-action:none;cursor:crosshair;background:#05081085;border-radius:7px;margin-bottom:5px}
-#stRows{overflow-y:auto;min-height:0}
+.ke-cv{position:relative;flex:1 1 0;min-height:120px;margin-bottom:5px}
+#keGraph{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair;background:#05081085;border-radius:7px}
+#ke input.st-pt{min-height:0;width:60px;height:20px;padding:0 4px;background:#1e1f22;border-color:var(--acc);border-radius:3px}
+#kcBox{flex:none}#kcBox summary{cursor:pointer;color:var(--dim);padding:2px 0}#kcBox .st-bar{margin-top:4px}
+#stRows{overflow-y:auto;min-height:0;flex:1;overscroll-behavior:contain}
+#studio .st-bar{flex:none}
+#studio > .st-bar button,#studio > .st-bar select{min-height:30px}
+#stAdd{display:block;margin:2px 0 4px;width:180px;font-size:12px;min-height:28px;padding:3px 8px}
+#studio .st-khead{flex-wrap:wrap;align-content:flex-start;align-items:center;gap:2px 6px}
+#studio .st-kbtns{display:flex;gap:4px;width:100%}
+#studio .st-kbtns button{font-size:11px;padding:2px 7px}
+#studio .st-param{width:100%;font-weight:600;font-size:12px;padding:1px 4px;min-height:22px!important;text-overflow:ellipsis}
+#stUndo,#stRedo{display:inline-flex;align-items:center}
+@media(max-width:1300px){#studio > .st-bar{gap:5px}#studio > .st-bar button{padding:4px 6px}#studio > .st-bar .st-chk{gap:2px}}
+#studio .st-row .st-head button,#studio .st-row .st-head select{min-height:24px}
+#stMsg{position:absolute;right:0;bottom:calc(100% + 4px);max-width:100%;padding:4px 10px;background:rgba(30,31,34,.96);border:1px solid var(--line);border-radius:4px;color:var(--ink)}#stMsg:empty{display:none}
 #studio .st-row{display:grid;grid-template-columns:180px minmax(0,1fr);gap:8px;align-items:stretch;margin-bottom:4px}
 #studio .st-row canvas{width:100%;display:block;border-radius:6px;background:rgba(255,255,255,.035);touch-action:none;cursor:crosshair}
 #stRuler{cursor:text!important}
@@ -552,31 +604,62 @@ body[data-theme] #rec.on{background:#b3261e;border-color:#e0453a;color:#fff}
 #studio .st-name b{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #studio .st-name span{font-size:11.5px}
 #studio .st-on{display:flex;align-items:center;gap:4px;margin-top:2px}
-#studio .st-sw{display:inline-block;width:10px;height:10px;border-radius:3px}
+#studio .st-side{display:grid;grid-template-columns:20px 18px;gap:3px 2px;align-items:center;justify-items:center;flex:none;padding-top:2px}
+#studio .st-side input{margin:0}
+#studio .st-grip{cursor:grab;touch-action:none;padding:2px 4px;color:var(--dim);line-height:0}#studio .st-grip:hover{color:var(--ink)}#studio .st-grip:active{cursor:grabbing}
+#studio .st-moving{opacity:.45}
+#studio .st-dropb{box-shadow:0 -3px 0 -1px var(--acc)}#studio .st-dropa{box-shadow:0 3px 0 -1px var(--acc)}
+#studio .st-bounds{display:flex;align-items:center;gap:4px;margin-top:2px;color:var(--dim)}
+#studio .st-bounds input,#studio .st-pt{flex:1 1 0;min-width:0;height:20px;font-size:11.5px;padding:0 4px;border:1px solid var(--line);border-radius:3px;background:#ffffff0d;color:var(--ink);appearance:textfield;-moz-appearance:textfield}
+#studio .st-bounds input::-webkit-inner-spin-button,#studio .st-pt::-webkit-inner-spin-button{display:none}
+#studio .st-pt{position:absolute;width:60px;background:#1e1f22;border-color:var(--acc)}
 #studio .st-back,#studio .st-x{font-size:11px;padding:2px 6px}
+#studio .st-row .st-side .st-x{min-height:18px;width:18px;padding:0;line-height:1}
 #studio .st-back{align-self:flex-start;margin-top:3px;width:auto}
 #studio .st-back[hidden]{display:none}
 #studio .st-grp{display:flex;align-items:center;gap:4px}
 #studio .st-grp button{padding:4px 7px}
 #stBpm{width:72px;font-size:12px;padding:3px 5px}
 #stArm[aria-pressed=true]{background:#c0392b;border-color:#e74c3c;color:#fff}
-#studio .st-src{font-size:11px;padding:2px 6px;width:auto;align-self:flex-start;margin-top:3px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#studio .st-src[data-active=true]{color:#7fe0ff}
+#studio .st-row .st-btns .st-src{min-height:20px;padding:0 6px}
+#studio .st-src{font-size:11px;padding:2px 6px;width:auto;align-self:flex-start;margin-top:2px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
 #studio .st-btns{display:flex;gap:4px;min-width:0}
 #studio .st-btns .st-src{min-width:0}
-#studio .st-copy{font-size:11px;padding:2px 6px;width:52px;appearance:none;-webkit-appearance:none;cursor:pointer;margin-top:3px;flex:none}
-#stOffset{width:120px}
+
+#stOffset{width:70px}
 #stOffsetMs{width:66px;font-size:12px;padding:3px 5px}
-#studio #stFillBar{padding:5px 8px;border-radius:6px;background:#ffffff09}
-#studio #stFillToggle[aria-expanded=true]{color:#ffd678;border-color:#ffd67888}
-#studio .st-src[aria-expanded=true]{border-color:var(--accent,#ff9a3c);color:var(--accent,#ff9a3c)}
-#studio .st-set{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;padding:2px 0 6px 188px;font-size:12px}
-#studio .st-set label{display:flex;align-items:center;gap:6px}
-#studio .st-set input[type=range]{width:110px}
-#studio .st-set output{min-width:38px;color:var(--dim)}
-#studio .st-set select,#studio .st-set button{font-size:12px;padding:3px 8px;width:auto}
+:is(#stFillBar,#stShape,#kpBox){position:fixed;inset:auto;margin:0;width:250px;overflow:auto;padding:10px 12px;border:1px solid var(--line);border-radius:6px;background:#1e1f22;color:inherit;box-shadow:0 10px 26px rgba(0,0,0,.5)}
+:is(#stFillBar,#stShape,#kpBox):popover-open{display:grid;gap:8px}
+:is(#stFillBar,#stShape,#kpBox) .sf-head{display:flex;justify-content:space-between;align-items:center}
+:is(#stFillBar,#stShape,#kpBox) label{display:grid;gap:3px;color:var(--dim)}
+:is(#stFillBar,#stShape,#kpBox) .sf-chk{display:flex;align-items:center;gap:6px;color:var(--ink)}
+:is(#stFillBar,#stShape,#kpBox) select,:is(#stFillBar,#stShape,#kpBox) button{min-height:28px;padding:3px 8px;font-size:12px}
+#stFillInfo:empty,#shInfo:empty{display:none}
+#stMenu{position:fixed;inset:auto;margin:0;padding:4px;border:1px solid var(--line);border-radius:6px;background:#1e1f22;color:inherit;box-shadow:0 10px 26px rgba(0,0,0,.5)}
+#stMenu:popover-open{display:grid}
+#stMenu button{display:flex;justify-content:space-between;gap:24px;min-height:28px;padding:3px 10px;font-size:12px;border-color:transparent;background:none}
+#stMenu button:hover:not(:disabled){background:#ffffff14}#stMenu kbd{font:inherit;color:var(--dim)}
+#studio .st-row .st-head .st-i,#ke .ke-graph .st-i{width:15px;height:15px;min-height:0;padding:0;border:1px solid var(--dim);border-radius:50%;background:none;color:var(--dim);font:italic 600 10px/1 Georgia,serif;cursor:help;flex:none}
+#studio .st-i:hover,#studio .st-i:focus-visible{color:var(--ink)!important;border-color:var(--ink)!important}
+.st-info{position:fixed;inset:auto;margin:0;width:390px;max-width:calc(100vw - 12px);padding:10px 12px;border:1px solid var(--line);border-radius:6px;background:#1e1f22;color:inherit;box-shadow:0 10px 26px rgba(0,0,0,.5);pointer-events:none;font-size:12px;line-height:1.35}
+.st-info dl{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:6px 0 0}.st-info dt{color:var(--ink);white-space:nowrap}.st-info dd{margin:0;color:var(--dim)}.st-info kbd{font:inherit;font-weight:600;color:#ffd678}
+#stShape .sf-two{display:grid;grid-template-columns:1fr 1fr;gap:8px}#stShape [hidden]{display:none}#stShape .sf-to{display:grid;grid-template-columns:1fr auto 1fr;gap:8px;align-items:center}
+#stShape input[type=number]{width:100%;min-width:0;height:28px;font-size:12px;padding:3px 8px}
+#stShape .sf-row{display:grid;grid-template-columns:1fr 46px;gap:8px;align-items:center}#stShape .sf-row input{width:100%;min-width:0}
+#studio:has(#stFillBar:popover-open) #stFillToggle{color:#ffd678;border-color:#ffd67888}
+
 #stEmpty{margin:6px 0 2px 188px;line-height:1.4}
-body.studio #panel{max-height:calc(100% - 46vh - 120px)}
+body.studio #panel{max-height:calc(100% - var(--studio-h) - 120px)}
+/* wide window: the panel is two columns left of the picture and one right of it, which shows through the gap (--pic, set by placePicture in src/studio.ts) */
+body.cols[data-theme] #panel{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) var(--pic) minmax(0,1fr);padding:0;overflow:visible;max-height:none;background:none;border:0;box-shadow:none;pointer-events:none}
+body.cols #panel > div{overflow:auto;padding:12px 16px;min-height:0;pointer-events:auto;background:rgba(30,31,34,.98);border:1px solid var(--line);border-radius:4px}body.cols #panel > #pc2{border-left:0}body.cols #panel > #pc3{grid-column:4}
+body.cols #pc2 > div > .sec:first-child,body.cols #pc3 > div > .sec:first-child{margin-top:-12px}
+body.cols #pc3 > div > .sec > .sec-body{display:block}body.cols #pc3 > div > .sec > .sec-h{pointer-events:none}body.cols #pc3 > div > .sec > .sec-h .car{display:none}
+body.cols #panel .acts2{flex-wrap:wrap}body.cols #panel > div{scrollbar-width:thin}
+body.cols #panel .row{margin:3px 0;gap:6px;grid-template-columns:80px 1fr 48px}body.cols #panel .row.sw{grid-template-columns:18px 84px 1fr 48px}body.cols #panel .row.sw.wide{grid-template-columns:18px 90px 1fr 44px}
+body.cols #panel .opt .row{grid-template-columns:84px 1fr 44px}body.cols #panel .opt .row.btn{grid-template-columns:84px 1fr 44px}body.cols #panel .row.btn button{grid-column:2/-1;justify-self:end}
+body.cols #panel #geoRoutes .row{grid-template-columns:56px minmax(0,1fr) 60px}body.cols #panel select{min-height:30px;padding:4px 6px}
 body.bare #studio,body.vj #studio{display:none}
 #recEdge{display:none;position:fixed;inset:0;pointer-events:none;box-shadow:inset 0 0 0 3px #e0453a}body.rec:not(.vj) #recEdge{display:block}
 body.rec #recMask{outline-color:#e0453a}
@@ -608,94 +691,98 @@ body.rec #recMask{outline-color:#e0453a}
   <input type="file" id="imgFile" accept="image/*" hidden>
 </div>
 <section id="studio" aria-label="Studio" hidden>
+  <div id="stSize" title="Drag to resize Studio · double-click to reset"></div>
   <div class="st-bar">
-    <b>Studio</b><span id="stSong" class="st-dim"></span>
-    <select id="stAdd" aria-label="Add an automation lane"></select>
-    <label class="st-chk" title="The kicks below drive the picture instead of live detection"><input type="checkbox" id="stUseKicks" checked> Use these kicks</label>
-    <button id="stEditKick" aria-controls="ke" aria-expanded="false">Kick editor</button>
-    <button id="stKickReset" hidden title="Forget your kick edits and use the analysed kicks">Reset kicks</button>
+    <label class="st-grp">BPM <input type="number" id="stBpm" min="40" max="250" step="0.01" aria-label="Tempo in BPM"></label><span class="st-grp"><button id="stTap" title="Tap along from the first beat of a bar (while paused: put the bar line at the playhead)">Tap</button><button id="stNudgeL" aria-label="Move the grid earlier" title="Move the grid 10 ms earlier (Shift: one beat)">◂</button><button id="stNudgeR" aria-label="Move the grid later" title="Move the grid 10 ms later (Shift: one beat)">▸</button><button id="stGridAuto" hidden title="Use the tempo estimated from the kicks again">Auto</button></span>
+    <label class="st-grp" title="First bar line in milliseconds. Shift-drag the song waveform to move the grid directly.">Offset <input type="range" id="stOffset" min="0" max="2000" step="1" value="0"><input type="number" id="stOffsetMs" step="1" aria-label="Grid offset in milliseconds"> ms</label>
+    <label class="st-chk" title="Points and kicks snap to the grid (hold Alt while dragging to place freely)">Snap <select id="stSnap"><option value="0">Off</option><option value="4">Bar</option><option value="1">Beat</option><option value="0.5">1/2</option><option value="0.25">1/4</option><option value="0.125">1/8</option></select></label>
+    <button id="stArm" aria-pressed="false" title="Record slider moves (by hand or MIDI) into lanes while the song plays">● Arm</button>
     <button id="stBackAll" hidden title="Sliders moved by hand follow their lanes again"></button>
+    <span id="stMsg" role="status"></span>
     <span class="st-sp"></span>
-    <button id="stZoomOut" aria-label="Zoom out" title="Zoom out (or scroll on the timeline)">−</button><button id="stZoomIn" aria-label="Zoom in" title="Zoom in (or scroll on the timeline)">+</button><button id="stFit" title="Show the whole song">Fit</button>
+    <label class="st-chk" title="Stop computing the picture while the song is not playing. It runs for a moment when you change a setting or move the playhead."><input type="checkbox" id="stIdle"> Pause with song</label>
+    <span class="st-grp"><button id="stZoomOut" aria-label="Zoom out" title="Zoom out (or Ctrl + scroll on the timeline)">−</button><button id="stZoomIn" aria-label="Zoom in" title="Zoom in (or Ctrl + scroll on the timeline)">+</button>
+    <button id="stUndo" disabled aria-label="Undo" title="Undo (Ctrl + Z)"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button><button id="stRedo" disabled aria-label="Redo" title="Redo (Ctrl + Y)"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg></button>
+    <button id="stFit" title="Show the whole song">Fit</button>
     <button id="stExport" title="Save this song's lanes and kicks as a file">Export</button><button id="stImport" title="Load lanes and kicks from a file">Import</button>
-    <button id="stClose" aria-label="Close Studio" title="Close (S)">×</button>
+    <button id="stClose" aria-label="Close Studio" title="Close (S)">×</button></span>
     <input type="file" id="stFile" accept=".json,application/json" hidden>
   </div>
-  <div class="st-bar">
-    <span class="st-grp"><span class="st-dim">Grid</span><input type="number" id="stBpm" min="40" max="250" step="0.01" aria-label="Tempo in BPM"><span class="st-dim">BPM</span><button id="stTap" title="Tap along from the first beat of a bar (while paused: put the bar line at the playhead)">Tap</button><button id="stNudgeL" aria-label="Move the grid earlier" title="Move the grid 10 ms earlier (Shift: one beat)">◂</button><button id="stNudgeR" aria-label="Move the grid later" title="Move the grid 10 ms later (Shift: one beat)">▸</button><button id="stGridAuto" hidden title="Use the tempo estimated from the kicks again">Auto</button></span>
-    <label class="st-chk" title="Points and kicks snap to the grid (hold Alt while dragging to place freely)">Snap <select id="stSnap"><option value="0">Off</option><option value="4">Bar</option><option value="1">Beat</option><option value="0.5">1/2</option><option value="0.25">1/4</option><option value="0.125">1/8</option></select></label>
-    <label class="st-grp" title="First bar line in milliseconds. Shift-drag the song waveform to move the grid directly.">Offset <input type="range" id="stOffset" min="0" max="2000" step="1" value="0"><input type="number" id="stOffsetMs" step="1" aria-label="Grid offset in milliseconds"> ms</label>
-    <button id="stFillToggle" aria-expanded="false" aria-controls="stFillBar">Fill kicks</button>
-    <button id="stArm" aria-pressed="false" title="Record slider moves (by hand or MIDI) into lanes while the song plays">● Arm</button>
-    <span id="stMsg" class="st-dim" role="status"></span>
-  </div>
-  <div class="st-bar" id="stFillBar" hidden>
+  <div id="stFillBar" popover="auto" role="dialog" aria-label="Fill kicks">
+    <div class="sf-head"><b>Fill kicks</b><button popovertarget="stFillBar" popovertargetaction="hide" aria-label="Close">×</button></div>
     <label>Range <select id="stFillScope"></select></label>
-    <label>Type <select id="stFillType"></select></label>
-    <label>Every <select id="stFillStep">
-      <option value="8">8 beats</option><option value="4">4 beats</option><option value="2">2 beats</option>
-      <option value="1" selected>Beat</option><option value=".5">½ beat</option><option value=".3333333333333333">⅓ beat</option>
-      <option value=".25">¼ beat</option><option value=".125">⅛ beat</option>
+    <label>Kick type <select id="stFillType"></select></label>
+    <label>Place kicks <select id="stFillStep">
+      <option value="auto">Auto detect from song</option>
+      <option value="8">Every 8 beats</option><option value="4">Every 4 beats</option><option value="2">Every 2 beats</option>
+      <option value="1" selected>Every beat</option><option value=".5">Every ½ beat</option><option value=".3333333333333333">Every ⅓ beat</option>
+      <option value=".25">Every ¼ beat</option><option value=".125">Every ⅛ beat</option>
     </select></label>
-    <select id="stFillMode" aria-label="Existing kicks"><option value="add">Add missing</option><option value="replace">Replace in range</option></select>
-    <button id="stFill">Apply fill</button><button id="stFillUndo" hidden>Undo fill</button>
+    <label class="sf-chk" title="Remove the kicks already in the range first. Off: keep them and only add missing ones."><input type="checkbox" id="stFillReplace"> Replace current kicks</label>
+    <button id="stFill" class="pri">Apply</button>
     <span id="stFillInfo" class="st-dim" role="status"></span>
   </div>
-  <div id="stRows">
-    <div id="ke" hidden>
-      <div class="st-bar kb-head">
-        <b>Editing</b><select id="kbEdit" aria-label="Edit kick type"></select>
-        <input id="kbColor" type="color" aria-label="Marker color" title="Timeline marker color">
-        <input id="kbName" type="text" maxlength="32" aria-label="Kick type name">
-        <button id="kbNew">+ Type</button><button id="kbCopy">Duplicate</button>
-        <button id="kbDelete" title="Move these kicks to slot 1 and delete the type">Delete type</button>
-        <select id="ksPreset" aria-label="Load kick preset" title="Replace all envelopes for this kick type in the selected scope"></select>
-        <button id="ksUndo" hidden>Undo preset</button>
-        <span id="kbPlaying" class="st-dim"></span>
+  <div id="stShape" popover="auto" role="dialog" aria-label="Lane options">
+    <div class="sf-head"><b>Lane options</b><button popovertarget="stShape" popovertargetaction="hide" aria-label="Close">×</button></div>
+    <label>Take the shape from <select id="shSrc"></select></label>
+    <label>Section of the song <select id="shSec"></select></label>
+    <div class="sf-two" id="shTimes" hidden><label>From (s) <input type="number" id="shFrom" min="0" step="any"></label><label>To (s) <input type="number" id="shTo" min="0" step="any"></label></div>
+    <label id="shFit" title="Quiet music, or the bottom of the other lane, gives the first value. Loud music, or the top of the other lane, gives the second.">Scale it to go from <span class="sf-to"><input type="number" id="shLo" step="any" aria-label="Value at the bottom of the shape"> to <input type="number" id="shHi" step="any" aria-label="Value at the top of the shape"></span></label>
+    <label>Smooth <span class="sf-row"><input type="range" id="shSm" min="0" max="4" step="0.05" value="0"><output id="shSmv"></output></span></label>
+    <label class="sf-chk"><input type="checkbox" id="shInv"> Flip upside down</label>
+    <button id="shApply" class="pri">Apply</button>
+    <span id="shInfo" class="st-dim" role="status"></span>
+  </div>
+  <div id="stMenu" popover="manual" role="menu" aria-label="Points">
+    <button id="stCopy" role="menuitem">Copy <kbd>Ctrl+C</kbd></button><button id="stPaste" role="menuitem">Paste here <kbd>Ctrl+V</kbd></button>
+  </div>
+  <div id="ke" popover="manual" role="dialog" aria-labelledby="keName" hidden>
+    <div id="keTitle" title="Drag to move · double-click to reset"><b id="keName">Kick editor</b><span id="kbPlaying" class="st-dim"></span><output id="keValue" hidden></output><span class="st-sp"></span><button id="keClose" aria-label="Close the kick editor">×</button></div>
+    <div class="ke-cols">
+      <div class="ke-side">
+        <div class="ke-list"><b>Kick types</b><div id="kbList" class="ke-items"></div><button id="kbNew">+ Add type</button></div>
+        <div class="ke-list"><b>Sections</b><div id="ksList" class="ke-items"></div></div><input id="kbColor" type="color" tabindex="-1" aria-hidden="true">
       </div>
-      <div id="ksBar" class="st-bar kb-head">
-        <b>Apply to</b><select id="ksScope" aria-label="Envelope scope"></select>
-        <span id="ksFields" hidden>
-          <input type="color" id="ksColor" aria-label="Section color">
-          <input type="text" id="ksName" aria-label="Section name" maxlength="32">
-          <label>Start <input type="number" id="ksStart" step="0.001"> s</label>
-          <label>End <input type="number" id="ksEnd" step="0.001"> s</label>
-          <label>Intensity <input type="number" id="ksGain" min="0" max="200" step="5"> %</label>
-          <button id="ksDelete">Delete section</button>
-        </span>
-        <button id="ksReset" hidden>Clear overrides</button><span id="ksStatus"></span>
-      </div>
-      <div>
-        <label class="st-chk"><input id="keOn" type="checkbox"> Custom envelopes</label>
-        <label class="st-chk" title="Mute built-in kick pulses, low-band boosts and jumps. Audio bands and Studio lanes keep running."><input id="keOnly" type="checkbox"> Custom kicks only</label>
-        <label title="Use Apply to for a single kick or section. On emits even with panel shockwaves off. Off lets earlier waves fade. Stirred and Aggregation only.">Shockwaves
+      <div class="ke-main">
+        <div class="st-bar kb-head">
+          <select id="ksPreset" aria-label="Load kick preset" title="Replace the envelopes of this kick type in the chosen section"></select>
+          <button id="kpOpen" popovertarget="kpBox" title="Copy this whole kick to other types and sections">Copy kick to…</button>
+          <button id="ksReset" title="Take out everything set for this kick type in the chosen section">Clear</button>
+          <label title="Scales everything this kick does, for this type in the chosen section">Intensity <input type="number" id="ksGain" min="0" max="200" step="5"> %</label>
+          <label class="st-chk" id="ksRestRow" title="On: whatever this section does not set for this kick type comes from Default. Off: only what is set here."><input type="checkbox" id="ksRest"> Use Default for the rest</label>
+          <span id="ksStatus" class="st-dim"></span>
+        </div>
+        <div class="ke-body">
+      <div class="ke-params">
+        <label class="st-chk" title="On: a kick does only what you draw here. Off: whatever you have not added still reacts to kicks as set in the left panel (flow, reaction and Aggregation pulses, shockwaves, the Chladni jump and knock, the lens bulge), and kicks boost the bass flow. The music's bands and the lanes run either way."><input id="keOnly" type="checkbox"> Mute built-in kick effects</label>
+        <label title="Pick a section or a single kick on the left to change only that. On emits even with panel shockwaves off. Off lets earlier waves fade. Stirred and Aggregation only.">Shockwaves
           <select id="keWaves" aria-label="Kick shockwaves"><option value="">Panel</option><option value="on">On</option><option value="off">Off</option></select>
         </label>
-        <label title="Ripples: crests fill and troughs erase, as the panel's Ripples switch. Holds until the next kick. Use Apply to for a single kick or section. Stirred only; needs a nonzero Wave erase / fill.">Ripples
+        <label title="Ripples: crests fill and troughs erase, as the panel's Ripples switch. Holds until the next kick. Pick a section or a single kick on the left to change only that. Stirred only; needs a nonzero Wave erase / fill.">Ripples
           <select id="keRipples" aria-label="Kick ripples"><option value="">Panel</option><option value="on">On</option><option value="off">Off</option></select>
         </label>
         <select id="keAdd" aria-label="Add kick parameter"></select>
         <div id="keList"></div>
       </div>
-      <div>
+      <div class="ke-graph">
         <div id="keFeedback"><button id="keTest" hidden title="Preview just this view envelope once, even while paused">Test view</button>
-          <output id="keValue" hidden></output><span id="keNote" class="st-dim"></span></div>
+          <span id="keNote" class="st-dim"></span></div>
         <div id="keDetail" hidden>
           <div class="st-bar">
             <select id="keMode" aria-label="Modulation mode"><option value="target">Target</option><option value="add">Add</option><option value="multiply">Multiply</option><option value="accumulate">Accumulate</option></select>
             <label><span id="keLabel">Peak</span> <input type="number" step="any" id="keAmount"></label>
             <label>Length <input type="number" min="10" max="5000" id="keMs"> ms</label>
             <select id="kePreset" aria-label="Apply envelope shape"></select>
-            <button id="keCopy">Copy shape</button><button id="kePaste">Paste</button>
-            <span class="st-sp"></span><button id="keRemove">Remove</button>
+            <button class="st-i" data-info="keHelp" aria-label="Envelope controls" aria-describedby="keHelp">i</button>
           </div>
+          <div class="ke-cv"><canvas id="keGraph" aria-label="Kick envelope over time"></canvas><input type="number" step="any" min="0" max="100" class="st-pt" id="kePoint" hidden aria-label="Value of the selected point, in percent" title="Percent of the peak at this point"></div>
+          <details id="kcBox"><summary title="Show a kick or a sample behind the curve, and copy its shape">Advanced: match a sound</summary>
           <div class="st-bar" id="kcBar">
-            <select id="kcView" aria-label="Waveform overlay"><option value="">Audio overlay off</option><option value="both">Wave + envelope</option><option value="wave">Waveform</option><option value="env">Envelope</option></select>
+            <select id="kcView" aria-label="Waveform overlay"><option value="">Overlay off</option><option value="both">Wave + envelope</option><option value="wave">Waveform</option><option value="env">Envelope</option></select>
             <select id="kcSource" aria-label="Reference audio"><option value="song">Selected kick</option><option value="sample" disabled>Sample</option></select>
             <button id="kcImport">Import sample</button><input type="file" id="kcFile" accept="audio/*,.wav,.flac,.mp3" hidden>
             <button id="kcFit" title="Set length to the sample or distance to the next hit">Fit length</button>
-            <button id="kcCapture" title="Replace this curve with the reference amplitude envelope">Capture</button>
-            <button id="kcUndo" hidden>Undo capture</button>
+            <button id="kcCapture" title="Replace this curve with the reference amplitude envelope">Trace the sound</button>
             <span id="kcStatus" class="st-dim" role="status"></span>
           </div>
           <div class="st-bar" id="kcSettings" hidden>
@@ -706,17 +793,32 @@ body.rec #recMask{outline-color:#e0453a}
             <label>Gain <input id="kcGain" type="number" min="0.1" max="5" step="0.1" value="1"> ×</label>
             <select id="kcDetail" aria-label="Capture detail"><option value=".06">Few points</option><option value=".025" selected>Balanced</option><option value=".01">Detailed</option></select>
           </div>
-          <canvas id="keGraph" aria-label="Kick envelope over time"></canvas>
-          <span class="st-dim">Click to add · Drag to move · Double-click to delete · Shift/Alt-drag between points to bend · <span id="keEnd">End returns to base</span></span>
+          </details>
+        </div>
+      </div>
         </div>
       </div>
     </div>
-    <div class="st-row"><div class="st-head"><div class="st-name"><b>Song</b><span class="st-dim">Click to seek · Shift-drag to slide grid · scroll to zoom</span></div></div><canvas id="stRuler" height="54"></canvas></div>
+  </div>
+  <div id="kpBox" popover aria-label="Copy kick">
+    <div class="sf-head"><b>Copy kick</b><button popovertarget="kpBox" popovertargetaction="hide" aria-label="Close">×</button></div>
+    <div><span class="st-dim">From</span> <span id="kpFrom"></span></div>
+    <div class="st-dim">To these types</div><div id="kpTypes"></div>
+    <div class="st-dim">In these sections</div><div id="kpSections"></div>
+    <span id="kpInfo" class="st-dim"></span>
+    <button id="kpApply" class="pri">Copy</button>
+  </div>
+  <div id="stKickHelp" class="st-info" popover="manual" role="tooltip"><b>Kick lane</b><dl><dt>Click</dt><dd>Add a kick</dd><dt>Drag</dt><dd>Move it; up or down sets its strength</dd><dt>Double-click</dt><dd>Delete it</dd><dt>Right-click</dt><dd>Copy, paste here or set the kick type</dd><dt><kbd>Shift</kbd> + click</dt><dd>Select a range of kicks</dd><dt><kbd>Ctrl</kbd> + click</dt><dd>Add a kick to the selection or take it out</dd><dt><kbd>1</kbd>–<kbd>9</kbd></dt><dd>Give the selected kicks that kick type</dd><dt><kbd>Ctrl</kbd> + <kbd>C</kbd> / <kbd>V</kbd></dt><dd>Copy the selected kicks; paste at the playhead</dd><dt><kbd>Alt</kbd> + drag</dt><dd>Ignore Snap</dd><dt><kbd>Ctrl</kbd> + <kbd>Z</kbd> / <kbd>Y</kbd></dt><dd>Undo, redo</dd></dl></div>
+  <div id="keHelp" class="st-info" popover="manual" role="tooltip"><b>Envelope</b><dl><dt>Click</dt><dd>Add a point on the curve; its shape stays</dd><dt>Drag a point</dt><dd>Move it</dd><dt>Click a point</dt><dd>Select it, or deselect it</dd><dt>Double-click a point</dt><dd>Delete it</dd><dt><kbd>Tab</kbd></dt><dd>Show or hide the selected point's value</dd><dt><kbd>Shift</kbd> + drag a point</dt><dd>Slide it along the curve</dd><dt><kbd>Shift</kbd> + drag the line</dt><dd>Bend it between two points</dd><dt><kbd>Ctrl</kbd> + click</dt><dd>Select from the selected point to here</dd><dt>Drag the box</dt><dd>Move the selection; its edges and corners stretch it</dd><dt><kbd>Shift</kbd> + drag the box</dt><dd>Place a copy; the rest of the curve stays</dd><dt><kbd>Ctrl</kbd> + <kbd>C</kbd></dt><dd>Copy the selection, or the whole curve</dd><dt><kbd>Ctrl</kbd> + <kbd>V</kbd></dt><dd>Paste at the selected point, or from the start</dd><dt>Right-click</dt><dd>Copy or paste here</dd><dt><kbd>Esc</kbd></dt><dd>Clear the selection</dd><dt><kbd>Ctrl</kbd> + <kbd>Z</kbd> / <kbd>Y</kbd></dt><dd>Undo, redo</dd></dl></div>
+  <div id="stLaneInfo" class="st-info" popover="manual" role="tooltip"><b>Every parameter lane</b><dl><dt>Click</dt><dd>Add a point on the curve; its shape stays</dd><dt>Drag a point</dt><dd>Move it</dd><dt>Click a point</dt><dd>Select it, or deselect it</dd><dt>Double-click a point</dt><dd>Delete it</dd><dt><kbd>Tab</kbd></dt><dd>Show or hide the selected point's value</dd><dt><kbd>Shift</kbd> + drag a point</dt><dd>Slide it along the curve</dd><dt><kbd>Shift</kbd> + drag the line</dt><dd>Bend it between two points</dd><dt><kbd>Shift</kbd> + click an audio curve</dt><dd>Turn it into a straight line</dd><dt><kbd>Ctrl</kbd> + click</dt><dd>Select from the selected point to here</dd><dt>Drag the box</dt><dd>Move the selection; its edges and corners stretch it</dd><dt><kbd>Shift</kbd> + drag the box</dt><dd>Place a copy; the rest of the curve stays</dd><dt><kbd>Ctrl</kbd> + <kbd>C</kbd> / <kbd>V</kbd></dt><dd>Copy; paste at the selected point</dd><dt>Right-click</dt><dd>Copy or paste here</dd><dt><kbd>Esc</kbd></dt><dd>Clear the selection</dd><dt><kbd>Alt</kbd> + drag</dt><dd>Ignore Snap</dd><dt><kbd>Ctrl</kbd> + <kbd>Z</kbd> / <kbd>Y</kbd></dt><dd>Undo, redo</dd><dt>Scroll</dt><dd>Move through the lanes</dd><dt><kbd>Ctrl</kbd> + scroll, or pinch</dt><dd>Zoom the timeline</dd><dt><kbd>Shift</kbd> + scroll</dt><dd>Move along the timeline</dd></dl></div>
+  <div id="stRows">
+    <div class="st-row"><div class="st-head"><div class="st-name"><b>Song</b><span class="st-dim">Click to seek · Shift-drag to slide grid · Ctrl + scroll to zoom</span></div></div><div class="st-cv"><canvas id="stRuler" height="54"></canvas><div class="st-hs" data-size="song" title="Drag to resize · double-click to reset"></div></div></div>
     <div class="st-row" id="ksRow" hidden>
       <div class="st-head"><div class="st-name"><b>Sections</b><span class="st-dim">Drag to draw or resize</span></div><button id="ksAdd" title="Add a section at the playhead">+ Add</button></div>
-      <canvas id="ksTrack" height="34" title="Drag empty space to create a section. Drag a section to move it or an edge to resize. Hold Alt to ignore snapping."></canvas>
+      <canvas id="ksTrack" height="34" title="Drag empty space to create a section. Drag a section to move it or an edge to resize it. Double-click to edit its kicks, right-click to delete it. Hold Alt to ignore snapping."></canvas>
     </div>
-    <div class="st-row"><div class="st-head"><div class="st-name"><b>Kicks</b><span id="stKickInfo" class="st-dim"></span></div></div><canvas id="stKicks" height="54" title="Click to add a kick · drag to move it (up/down: strength) · double-click to delete"></canvas></div>
+    <div class="st-row"><div class="st-head st-khead"><label class="st-on" title="On: these kicks drive the picture. Off: kicks are detected live."><input type="checkbox" id="stUseKicks" aria-label="Use the kick lane" checked></label><b>Kicks</b><button class="st-i" data-info="stKickHelp" aria-label="Kick lane controls" aria-describedby="stKickHelp">i</button><span id="stKickInfo" class="st-dim"></span>
+      <div class="st-kbtns"><button id="stEditKick" aria-controls="ke" aria-expanded="false">Kick editor</button><button id="stFillToggle" popovertarget="stFillBar">Fill kicks</button></div></div><div class="st-cv"><canvas id="stKicks" height="54" title="Click to add a kick · drag to move it (up/down: strength) · double-click to delete"></canvas><div class="st-hs" data-size="kicks" title="Drag to resize · double-click to reset"></div></div></div>
     <div class="st-bar" id="kbTools" hidden>
       <span id="kbCount"></span>
       <select id="kbSelect" aria-label="Select kicks">
@@ -726,7 +828,8 @@ body.rec #recMask{outline-color:#e0453a}
       <span class="st-dim">Assign</span><span id="kbTypes"></span>
       <span class="st-dim">Shift for range · Ctrl to toggle · 1–9 to assign</span>
     </div>
-    <p id="stEmpty" class="st-dim">Add a lane with “+ Lane…” to automate a slider over the song. Click to add points, drag them, double-click to delete, Alt- or Shift-drag between two points to curve that segment. Choose Audio on a lane to follow a band; ● Arm records your slider moves.</p>
+    <button id="stAdd" title="Add another lane">+ Add lane</button>
+    <p id="stEmpty" class="st-dim">Choose a parameter on a lane to automate its slider over the song. Click to add a point on the curve, drag points, double-click to delete, click one to select it and type its value (Tab shows or hides the box). Ctrl+click elsewhere on the lane selects everything between, which you can drag, stretch by its box, copy and paste. Shift-drag between two points curves that segment; Shift-drag a point slides it along the curve, and Shift-drag a selection places a copy of it. <b>Options</b> smooths or flips the lane, or draws it from the music or another lane.</p>
   </div>
 </section>
 <div id="recMenu" role="dialog" aria-label="Recording options" hidden>
