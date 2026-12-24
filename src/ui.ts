@@ -10,6 +10,7 @@ import { P0, fluid, guard, prm, renderState, sim, spatialMaps } from './state.ts
 import { KP, P, canvas, renderReady, imgMask, imgS, imgSeed, imgUpload, mfg, parts, plate, pourSand, reseed, state, trail, wave } from './gpu.ts';
 import { analyzedSong, bassReturns, chooseFK, reseedAll, retuneBands, setMode, step, forgetCrossings } from './sim.ts';
 import { isDesktop, fullscreen as desktopFullscreen } from './desktop.ts';
+import { offsetSlot, slot } from './modsource.ts';
 
 // ---------------------------------------------------------------------------
 // UI
@@ -38,6 +39,7 @@ export const ui: any = {
     const zfmt = (v) => (v < 0.1 ? v.toFixed(3) : v.toFixed(2)) + '×';
     const bind = (id, key, fmt, parse = parseFloat) => {
       const el = $(id), out = $(id + 'v');
+      slot(id, () => [prm, key], parse);   // src/modulation.ts
       const set = () => { prm[key] = parse(el.value); if (out) out.textContent = fmt(prm[key]); };
       el.addEventListener('input', set); set();
     };
@@ -88,7 +90,7 @@ export const ui: any = {
     bind('wpush', 'wpush', (v) => (v ? v + '/s' : 'off'), (s) => parseInt(s, 10));
     bind('alphaMax', 'alphaMax', (v) => v.toFixed(2)); bind('wspeed', 'wspeed', (v) => v.toFixed(2));
     for (const id of ['pulse', 'waves', 'showWaves', 'wrip']) $(id).addEventListener('change', (e: any) => (prm[id] = e.target.checked)); bind('zoom', 'zoom', zfmt, (s) => 2 ** parseFloat(s));
-    for (let i = 0; i < 6; i++) { const el = $('g' + i), out = $('g' + i + 'v');
+    for (let i = 0; i < 6; i++) { const el = $('g' + i), out = $('g' + i + 'v'); slot('g' + i, () => [prm.gain, i]);
       const set = () => { prm.gain[i] = parseFloat(el.value); out.textContent = prm.gain[i].toFixed(2) + '×'; };
       el.addEventListener('input', set); set(); }
     $('gainReset').addEventListener('click', () => { for (let i = 0; i < 6; i++) { $('g' + i).value = P0.gain[i]; $('g' + i).dispatchEvent(new Event('input')); } });
@@ -98,6 +100,7 @@ export const ui: any = {
     const fmtP = (v) => v.toFixed(RD[prm.kin].fmt);
     for (const [id, j] of [['fF', 0], ['fk', 1]] as [string, number][]) $(id).addEventListener('input', () => { if (prm.audioFK && audio.playing) return;
       prm.man[prm.kin][j] = parseFloat($(id).value); $(id + 'v').textContent = fmtP(prm.man[prm.kin][j]); });
+    offsetSlot('fF'); offsetSlot('fk'); slot('kap', () => [prm.kapM, prm.kin]);
     $('kap').addEventListener('input', () => { prm.kapM[prm.kin] = parseFloat($('kap').value); $('kapv').textContent = prm.kapM[prm.kin].toFixed(RD[prm.kin].fmt + 1); });
     $('kin-sel').innerHTML = RD_IDS.map((id) => `<option value="${id}">${RD[id].name}</option>`).join('');
     bind('mtau', 'mtau', (v) => v.toFixed(1) + '/s'); bind('meps', 'meps', (v) => v.toFixed(2)); bind('mon', 'mon', (v) => v.toFixed(2));
@@ -332,7 +335,7 @@ export const ui: any = {
     $('rl').textContent = feat.loudMed.toFixed(2); $('rb').textContent = feat.brightSlow.toFixed(2);
     $('fps').textContent = fps.toFixed(0) + ' fps';
     $('dot').style.opacity = feat.flash > 0.05 ? 1 : 0.25;
-    if (prm.audioFK && audio.playing) { $('fF').value = sim.F; $('fk').value = sim.k; fillRange($('fF')); fillRange($('fk')); $('fFv').textContent = sim.F.toFixed(M.fmt); $('fkv').textContent = sim.k.toFixed(M.fmt); }
+    if (prm.audioFK && audio.playing) { [$('fF').value, $('fk').value] = sim.base; fillRange($('fF')); fillRange($('fk')); $('fFv').textContent = sim.F.toFixed(M.fmt); $('fkv').textContent = sim.k.toFixed(M.fmt); }
     drawMap();
   },
 };

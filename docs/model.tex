@@ -1405,6 +1405,13 @@ $x\mapsto-|x|$, $y\mapsto|y|$, both, or, for a kaleidoscope of $N$ slices, the p
 $\phi\mapsto\bigl|\,(\phi \bmod 2\pi/N) - \pi/N\,\bigr| - \pi/(2N)$ at fixed radius (dihedral symmetry $D_N$).
 Each effect has its own switch; switched off, its parameter is $0$ ($S$ the identity). Points off the screen are read mirrored.
 
+\paragraph{Feedback trails (optional, all modes).} After the lens, a history picture $H$ follows the picture $I$ on the screen by
+\[
+  H_{n+1}(\mathbf p) = \max\bigl(I_{n+1}(\mathbf p),\; 10^{-\Delta t/T}\,H_n(e^{-g\Delta t}R(\omega\Delta t)\,\mathbf p)\bigr),
+\]
+per color channel, and $\max(I, aH)$ is shown: $a\in[0,1]$ is the amount, $T$ the time in which a trail falls to a tenth,
+$\omega$ the turn and $g$ the growth rate. The maximum leaves a picture that stands still unchanged for any $T$.
+
 %===============================================================================================
 \section{Constants}
 %===============================================================================================

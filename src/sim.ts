@@ -361,8 +361,9 @@ export function step(dt) {
   const live = audio.playing || offline.on || !!trial?.rendering;
   feat.update(dt, live);
   if (trial) trial.tick(trial.time);
+  else hooks.mod?.apply(dt, live);   // modulated sliders (src/modulation.ts), until the end of lens.apply
   // a kick from the music, or one triggered by hand (MIDI pad, src/midiui.ts; strength sim.padKick)
-  updateBands(!!(!trial && live && hooks.custom && !hooks.preview));
+  updateBands(!!(!trial && ((live && hooks.custom && !hooks.preview) || hooks.mod?.bands)));
   const isolated = !trial && (hooks.preview || (live && hooks.custom && hooks.only));
   const kick = isolated ? 0 : live && feat.kick ? feat.kick : sim.padKick;
   sim.padKick = 0;
@@ -372,7 +373,8 @@ export function step(dt) {
 
   // ---- choose (p, q) = (F, k) for Gray–Scott ----
   const M = RD[prm.kin], K = KP();
-  let [F, k] = chooseFK(live);
+  let [F, k] = sim.base = chooseFK(live);   // base: before modulation (the sliders show it)
+  if (!trial && hooks.mod) { const [a, b] = M.range; F = clamp(F + hooks.mod.offset('fF'), a[0], a[1]); k = clamp(k + hooks.mod.offset('fk'), b[0], b[1]); }
   F = response((prm.kin+'P') as Target,F);
   k = response((prm.kin+'Q') as Target,k);
   const sustain = live && prm.audioFK && prm.kin==='gs' && (prm.persist || trial?.persist);

@@ -183,7 +183,8 @@ fn uvAt(s: f32, t: f32) -> vec2f {
   let inside = u.exterior == 0;
   let z = select(6.0*s-3.0,64.0*s*s,inside);
   var uv = vec2f(2.0*s,2.0*t);
-  if (u.shape==1) { uv.x = z/4.0+select(0.0,u.phase*2.0,inside); }
+  // Whole periods around the tube and square tiles along it. The phase wraps at 4, which is 5 periods here.
+  if (u.shape==1) { uv = vec2f(z/tau+select(0.0,u.phase*1.25,inside),t)*u.copies; }
   if (u.shape==2) { uv = vec2f((s+u.phase)*u.tiles,t*u.across)*u.copies; }
   if (u.shape==3) { uv = vec2f((s+u.phase)*2.0,1.0-t); }
   if (u.shape==6) { uv = vec2f(s*u.tiles,t*u.across)*u.copies; }
@@ -365,5 +366,6 @@ fn place(s: f32, t: f32, relief: f32, thick: f32, face: f32, needN: bool) -> Pla
     let r = mix(0.5*length(u.res)/min(u.res.x,u.res.y)+0.15,0.45,u.focus);
     col *= 1.0-0.60*smoothstep(r-0.15,r+0.15,d);
   }
-  return vec4f(pow(max(col,vec3f(0.0)),vec3f(0.9)),1);
+  // Premultiplied: alpha 0 is where the background shows (src/backdrop.ts).
+  return vec4f(pow(max(col,vec3f(0.0)),vec3f(0.9)),pow(max(v.fade,0.0),0.9));
 }`;

@@ -15,6 +15,7 @@ import { mfg, state, trail } from './gpu.ts';
 // ---------------------------------------------------------------------------
 // Studio (src/studio.ts) hooks: step(dt) applies the automation lanes before each simulation step; kicks()
 // returns the kick track's kicks due since the last call (array) or null to use the live detector.
+// mod: slider modulation (src/modulation.ts): apply() once per step, restore() at the end of the frame.
 export const hooks: any = { step: null, kicks: null, idle: null };   // idle(dt): true when this frame can be skipped
 export let trial = null;
 export function setTrial(t) { trial = t; }   // src/lab.ts
@@ -46,5 +47,5 @@ for (const {id} of spatialMaps) {
 }
 export const prm = { ...P0, gain: P0.gain.slice(), man: freshMan(), kapM: freshKap() };
 // sim.F, sim.k: the live (p, q) of the current kinetics (Gray–Scott: F, k)
-export const sim: any = { cm: cmapData(0), bGate: [1, 1, 1, 1, 1, 1], F: prm.man.gs[0], k: prm.man.gs[1], trail: [], kickEnv: 0, quiet: 0, splats: [], bMean: 0, bStd: 0.1, cover: 0.2, frame: 0, lastScramble: -1, tokens: 4, rdAcc: 0, t: 0, pulse: 0, srcPhase: 0, src: [0.5, 0.5], alpha: 0, gam: 3, sg: 0.2, mD: [0, 0, 0, 0, 0, 0], padKick: 0, kclock: 0, kLast: -9, kIoi: [], ioi: 0, ptau: 0.27, swirl: [0, 0], jogV: [0, 0], jogPk: [150, 150] };
+export const sim: any = { cm: cmapData(0), bGate: [1, 1, 1, 1, 1, 1], F: prm.man.gs[0], k: prm.man.gs[1], base: prm.man.gs.slice(), trail: [], kickEnv: 0, quiet: 0, splats: [], bMean: 0, bStd: 0.1, cover: 0.2, frame: 0, lastScramble: -1, tokens: 4, rdAcc: 0, t: 0, pulse: 0, srcPhase: 0, src: [0.5, 0.5], alpha: 0, gam: 3, sg: 0.2, mD: [0, 0, 0, 0, 0, 0], padKick: 0, kclock: 0, kLast: -9, kIoi: [], ioi: 0, ptau: 0.27, swirl: [0, 0], jogV: [0, 0], jogPk: [150, 150] };
 

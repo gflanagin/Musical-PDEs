@@ -1,4 +1,4 @@
-import './midiui.ts';   // load order: the previous module first (see src/main.ts)
+import './daw.ts';   // load order: the previous module first (see src/main.ts)
 import { RD } from './rd.ts';
 import { PERF } from './midi.ts';
 import { drive } from './music.ts';
@@ -33,11 +33,15 @@ export const vj = (() => {
     ckap: 'Bounce', cchi: 'Settle', cgam: 'Res. width', cknock: 'Kick knock', cstir: 'Stir sand', cfs: 'Pitch scale', cN: 'Shells', czoom: 'Zoom', 'ccmap-sel': 'Colors', csb: 'Sand bright.', imgK: 'Image', 
     beta: 'Reaction change', wfill: 'Erase ↔ fill', wpush: 'Wave push', alphaMax: 'α max', wspeed: 'Wave speed', btopk: 'Bands at once', mlam2: 'Cap strength', mtopk: 'Bands at once', mwpush: 'Wave push', mwspeed: 'Wave speed',
     lnMir: 'Mirror', lnN: 'Slices', lnRot: 'Rotate', lnSpin: 'Spin', lnTw: 'Twist', lnBul: 'Bulge', lnKick: 'Kick bulge',
+    lnFb: 'Trail amount', lnFbLen: 'Trail time', lnFbRot: 'Trail turn', lnFbZoom: 'Trail growth',
+    lnWarp: 'Flow warp', lnSplit: 'Color split', lnEdge: 'Edge lines', lnEdgeFill: 'Edge fill',
+    lnGradeBri: 'Brightness', lnGradeCon: 'Contrast', lnGradeSat: 'Saturation', lnGradeWarm: 'Warmth',
+    bgKind: 'Background', bgAngle: 'Backgr. angle', bgSize: 'Backgr. size', bgBlur: 'Backgr. blur', bgLight: 'Background',
     'pair:0': 'Sub + bass', 'pair:1': 'Low-mid + mid', 'pair:2': 'Pres. + air' };
   BAND_NAMES.forEach((n, i) => (NAME['g' + i] = n[0].toUpperCase() + n.slice(1)));
   const TOG = { flowPulse: 'Flow pulse', pulse: 'React. pulse', waves: 'Shockwaves', guard: 'Fill limiter', btop: 'Top bands',
     mpulse: 'Kick pulse', mwaves: 'Shockwaves', mcap: 'Peak cap', mcomp: 'Top bands', showWaves: 'Wavefronts', splats: 'Onset seeds',
-    fkToggle: 'F, k by music', reseed: 'Reseed', 'cmap-sel': 'Next colors', cjump: 'Kick moves x₀', cvib: 'Vibration', img: 'Image', lnMirOn: 'Mirror', lnRotOn: 'Rotate', lnSpinOn: 'Spin', lnTwOn: 'Twist', lnBulOn: 'Bulge', lnKickOn: 'Kick bulge', lnMir: 'Next mirror' };
+    fkToggle: 'F, k by music', reseed: 'Reseed', 'cmap-sel': 'Next colors', cjump: 'Kick moves x₀', cvib: 'Vibration', img: 'Image', lnMirOn: 'Mirror', lnRotOn: 'Rotate', lnSpinOn: 'Spin', lnTwOn: 'Twist', lnBulOn: 'Bulge', lnKickOn: 'Kick bulge', lnFbOn: 'Trails', lnWarpOn: 'Flow warp', lnSplitOn: 'Color split', lnEdgeOn: 'Edge lines', lnGradeOn: 'Color grading', lnMir: 'Next mirror' };
   const MAIN = { gs: ['stir', 'flow', 'rLo'], mfg: ['mtau', 'mon', 'meps'], cla: ['ckap', 'cchi', 'cgam'] };
   const TOGS = { gs: ['flowPulse', 'pulse', 'waves', 'guard', 'btop'], mfg: ['mpulse', 'mwaves', 'mcap', 'mcomp'], cla: ['cjump', 'cvib'] };
   const TITLE = { mfg: 'Aggregation–diffusion', cla: 'Chladni plate' }, CMAPSEL = { gs: 'cmap-sel', mfg: 'mcmap-sel', cla: 'ccmap-sel' };

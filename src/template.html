@@ -71,6 +71,7 @@ input[type=range]{width:100%;accent-color:var(--acc);height:28px}
 .chk{display:flex;align-items:center;gap:8px;margin:6px 0;font-size:13px;min-height:28px}.chk input{width:var(--cb-s,18px);height:var(--cb-s,18px);flex:none;margin:0;accent-color:var(--acc)}.chk:has(input:disabled){opacity:.45;cursor:not-allowed}
 .chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}.chips button{min-height:30px;padding:4px 9px;font-size:12px;border-radius:999px}
 .sub2{font-size:11.5px;color:var(--dim);margin:10px 0 2px}
+#bgSec input[type=color]{grid-column:span 2;width:100%;height:28px;padding:2px;box-sizing:border-box;background:none;border:1px solid var(--line);border-radius:4px;cursor:pointer}
 #geoBands summary{cursor:pointer;font-size:12px;padding:6px 0}
 #geoRoutes .row{grid-template-columns:60px minmax(0,1fr) 68px}
 #geoRoutes select,#geoRoutes input{width:100%;min-width:0;box-sizing:border-box}
@@ -316,6 +317,16 @@ body:not([data-kin=gs]) .kgs,body:not([data-kin=bru]) .kbru{display:none}
         <div id="geoRoutes"></div>
       </details>
       <div id="geoNote" class="hint">3D surfaces require WebGPU.</div>
+      <div id="bgSec" hidden>
+        <div class="sub2 groupTitle">Background</div>
+        <div class="row"><label for="bgKind">Behind shape</label><select id="bgKind" style="grid-column:span 2"><option value="0">Black</option><option value="1">Solid color</option><option value="2">Gradient</option><option value="3">Radial gradient</option><option value="4">Live pattern</option></select></div>
+        <div class="row"><label for="bgColor">Color</label><input type="color" id="bgColor" value="#3b1c6b"></div>
+        <div class="row"><label for="bgColor2">Second color</label><input type="color" id="bgColor2" value="#06121f"></div>
+        <div class="row"><label for="bgAngle">Gradient angle</label><input type="range" id="bgAngle" min="0" max="360" step="5" value="0"><output id="bgAnglev"></output></div>
+        <div class="row"><label for="bgSize">Pattern size</label><input type="range" id="bgSize" min="-2" max="3" step="0.05" value="0"><output id="bgSizev"></output></div>
+        <div class="row"><label for="bgBlur">Pattern blur</label><input type="range" id="bgBlur" min="0" max="1" step="0.05" value="0.5"><output id="bgBlurv"></output></div>
+        <div class="row"><label for="bgLight">Brightness</label><input type="range" id="bgLight" min="0" max="2" step="0.05" value="1"><output id="bgLightv"></output></div>
+      </div>
       <div class="gsonly" id="domainControls">
         <div class="sub2 groupTitle">Simulation domain</div>
         <div class="row"><label for="domainMode">Grid shape</label><select id="domainMode" style="grid-column:span 2">
@@ -341,6 +352,21 @@ body:not([data-kin=gs]) .kgs,body:not([data-kin=bru]) .kbru{display:none}
       <div class="row sw"><input type="checkbox" id="lnTwOn" aria-label="Twist"><label for="lnTwOn">Twist</label><input type="range" id="lnTw" min="-360" max="360" step="10" value="90" aria-label="Twist angle"><output id="lnTwv"></output></div>
       <div class="row sw"><input type="checkbox" id="lnBulOn" aria-label="Pinch ↔ bulge"><label for="lnBulOn">Pinch ↔ bulge</label><input type="range" id="lnBul" min="-1" max="1" step="0.05" value="0.5" aria-label="Pinch ↔ bulge amount"><output id="lnBulv"></output></div>
       <div class="row sw"><input type="checkbox" id="lnKickOn" aria-label="Kick pinch ↔ bulge"><label for="lnKickOn">Kick pinch ↔ bulge</label><input type="range" id="lnKick" min="-1" max="1" step="0.05" value="0.5" aria-label="Kick pinch ↔ bulge amount"><output id="lnKickv"></output></div>
+      <div class="sub2 groupTitle">Picture effects</div>
+      <div class="row sw" data-mode="gs cla"><input type="checkbox" id="lnWarpOn" aria-label="Flow warp"><label for="lnWarp">Flow warp</label><input type="range" id="lnWarp" min="0" max="1" step="0.05" value="0.3"><output id="lnWarpv"></output></div>
+      <div class="row sw"><input type="checkbox" id="lnSplitOn" aria-label="Color split"><label for="lnSplit">Color split</label><input type="range" id="lnSplit" min="0" max="1" step="0.05" value="0.2"><output id="lnSplitv"></output></div>
+      <div class="row sw"><input type="checkbox" id="lnEdgeOn" aria-label="Edge lines"><label for="lnEdge">Edge lines</label><input type="range" id="lnEdge" min="0" max="1" step="0.05" value="1"><output id="lnEdgev"></output></div>
+      <div class="row sw"><span></span><label for="lnEdgeFill">Edge fill</label><input type="range" id="lnEdgeFill" min="0" max="1" step="0.05" value="0.1"><output id="lnEdgeFillv"></output></div>
+      <div class="sub2 groupTitle">Color grading</div>
+      <div class="row sw"><input type="checkbox" id="lnGradeOn" aria-label="Color grading"><label for="lnGradeBri">Brightness</label><input type="range" id="lnGradeBri" min="-2" max="2" step="0.05" value="0"><output id="lnGradeBriv"></output></div>
+      <div class="row sw"><span></span><label for="lnGradeCon">Contrast</label><input type="range" id="lnGradeCon" min="-1" max="2" step="0.05" value="0.3"><output id="lnGradeConv"></output></div>
+      <div class="row sw"><span></span><label for="lnGradeSat">Saturation</label><input type="range" id="lnGradeSat" min="0" max="3" step="0.05" value="1.3"><output id="lnGradeSatv"></output></div>
+      <div class="row sw"><span></span><label for="lnGradeWarm">Warmth</label><input type="range" id="lnGradeWarm" min="-1" max="1" step="0.05" value="0"><output id="lnGradeWarmv"></output></div>
+      <div class="sub2 groupTitle">Feedback trails</div>
+      <div class="row sw"><input type="checkbox" id="lnFbOn" aria-label="Feedback trails"><label for="lnFb">Trail amount</label><input type="range" id="lnFb" min="0" max="1" step="0.05" value="0.6"><output id="lnFbv"></output></div>
+      <div class="row sw"><span></span><label for="lnFbLen">Trail time</label><input type="range" id="lnFbLen" min="0.2" max="10" step="0.1" value="1.5"><output id="lnFbLenv"></output></div>
+      <div class="row sw"><span></span><label for="lnFbRot">Trail turn</label><input type="range" id="lnFbRot" min="-90" max="90" step="1" value="15"><output id="lnFbRotv"></output></div>
+      <div class="row sw"><span></span><label for="lnFbZoom">Trail growth</label><input type="range" id="lnFbZoom" min="-100" max="100" step="1" value="20"><output id="lnFbZoomv"></output></div>
     </div>
     <div class="sec opt closed" data-sec="trk">
       <div class="sec-h"><input type="checkbox" id="trk" aria-label="Flow tracers"><button class="sec-t" aria-expanded="false"><span>Flow tracers</span><span class="car" aria-hidden="true">▾</span></button></div>
@@ -414,6 +440,18 @@ body:not([data-kin=gs]) .kgs,body:not([data-kin=bru]) .kbru{display:none}
       <div id="midiWiz" hidden><p id="midiWizStep"></p><p class="sub2" id="midiWizHint"></p>
         <div class="chips"><button id="midiWizBack">Back</button><button id="midiWizSkip">Skip</button><button id="midiWizPads" hidden>No more pads</button><button id="midiWizCancel">Cancel</button></div></div>
       <pre id="midiLog" aria-label="Last MIDI messages"></pre>
+      <p class="sub2 groupTitle">Ableton Live or another DAW</p>
+      <div class="row"><label for="midiDawPort">Port</label><select id="midiDawPort" style="grid-column:span 2" title="The virtual MIDI port the DAW sends to"><option value="">Off</option></select></div>
+      <div id="midiDawSet" hidden>
+        <p class="sub2" id="midiDawState" role="status"></p>
+        <label class="chk" title="Play, stop and seek the loaded song with the DAW. Load the song you exported from it."><input type="checkbox" id="midiDawFollow" checked> Follow playback</label>
+        <label class="chk" title="You hear the DAW instead. Recordings still get the song."><input type="checkbox" id="midiDawMute" checked> Mute this app while following</label>
+        <div class="row"><label for="midiDawBar">File starts at bar</label><input type="number" id="midiDawBar" min="1" step="1" value="1" style="grid-column:span 2" title="The bar in the DAW where the exported file begins (4/4)"></div>
+        <div class="row"><label for="midiDawMs">Offset (ms)</label><input type="number" id="midiDawMs" min="-2000" max="2000" step="5" value="0" style="grid-column:span 2" title="Higher: the picture comes earlier"></div>
+        <div class="row"><label for="midiDawCh">Kick notes</label><select id="midiDawCh" style="grid-column:span 2" title="Notes on this channel are the kicks, instead of the ones found in the song"><option value="0">Off</option></select></div>
+        <div class="row"><label for="midiDawNote">Only note</label><input type="number" id="midiDawNote" min="0" max="127" step="1" placeholder="any" style="grid-column:span 2" title="MIDI note number, 0 to 127. Empty: every note on the channel"></div>
+        <div class="chips"><button id="midiDawGrid" title="Set Studio's BPM to the DAW's tempo and its first bar line to the start of the file">Use tempo for Studio's grid</button></div>
+      </div>
       <div id="midiDecks"></div>
       <div class="row"><label for="drive">Drive</label><input type="range" id="drive" min="0" max="1" step="0.01" value="0"><output id="drivev"></output></div>
       <div class="row"><label for="swirl">Jog swirl</label><input type="range" id="swirl" min="0" max="3" step="0.05" value="1"><output id="swirlv"></output></div>
@@ -429,7 +467,7 @@ body:not([data-kin=gs]) .kgs,body:not([data-kin=bru]) .kbru{display:none}
       <input type="file" id="midiFile" accept=".json,application/json" hidden>
     </div>
   </section>
-  <div class="acts2"><button id="reseed">Reseed</button><button id="hide">Hide panels</button><button id="fullBtn" title="F">Full screen</button><button id="vjBtn" title="V">VJ mode</button><button id="infoBtn" aria-controls="info" aria-expanded="false">Guide</button></div>
+  <div class="acts2"><button id="reseed">Reseed</button><button id="hide">Hide panels</button><button id="fullBtn" title="F">Full screen</button><button id="vjBtn" title="V">VJ mode</button><button id="scenesBtn" aria-controls="scenes" aria-expanded="false">Scenes</button><button id="infoBtn" aria-controls="info" aria-expanded="false">Guide</button></div>
   </div>
 </aside>
 
@@ -474,6 +512,30 @@ body:is(.bare,.vj) #info{display:none}
   </div>
   <button id="infoClose" aria-label="Close the guide" title="Close (Esc)">Close</button>
 </div>
+
+<style>
+/* Ready-made scenes (src/scenes.ts): a strip under the picture, so each one can be judged as it runs. */
+#scenes{position:fixed;z-index:9;left:14px;right:14px;bottom:96px;background:var(--desk);border:1px solid var(--line);padding:8px 14px 10px}
+#scenes header{display:flex;align-items:center;gap:12px;min-height:30px;font-size:12px;color:var(--dim)}
+#scenes header :is(b,button){flex:none}
+#scenes header b{font-size:14px;color:var(--ink)}
+#scenes header p{margin:0 auto 0 0}
+#scenes header button{min-height:28px;padding:3px 10px;font-size:12px;white-space:nowrap}
+#sceneList{display:flex;gap:10px;overflow-x:auto;padding:6px 3px 4px;scrollbar-width:thin;scrollbar-color:#42444b transparent}
+body[data-theme] #sceneList button{flex:1 0 148px;max-width:230px;display:grid;align-content:start;gap:3px;padding:0 0 4px;text-align:left;background:none;border:0;color:var(--dim)}
+#sceneList span{position:relative;aspect-ratio:16/9;overflow:hidden;background:#000;outline:1px solid var(--line)}
+#sceneList :is(img,video){position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+#sceneList button:hover span{outline-color:var(--dim)}
+#sceneList button[aria-pressed=true] span{outline:2px solid var(--acc)}
+#sceneList strong{font-size:13px;font-weight:600;color:var(--ink);margin-top:3px}
+#sceneList small{font-size:11.5px;line-height:1.35}
+body:is(.bare,.vj) #scenes{display:none}
+@media(max-width:600px),(max-height:560px){#scenes header p,#sceneList small{display:none}}
+</style>
+<section id="scenes" hidden aria-label="Scenes">
+  <header><b>Scenes</b><p id="sceneNote" role="status"></p><button id="sceneBack" hidden>Back to my settings</button><button id="sceneClose" aria-label="Close scenes" title="Close (Esc)">Close</button></header>
+  <div id="sceneList"></div>
+</section>
 
 <style>
 #bar{position:fixed;left:14px;right:14px;bottom:14px;display:flex;align-items:center;gap:12px;background:var(--glass);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:14px;padding:10px 14px;transition:opacity .25s}
@@ -793,10 +855,10 @@ body.rec #recMask{outline-color:#e0453a}
     <span id="kpInfo" class="st-dim"></span>
     <button id="kpApply" class="pri">Copy</button>
   </div>
-  <div id="stKickHelp" class="st-info" popover="manual" role="tooltip"><b>Kick lane</b><dl><dt>Click</dt><dd>Add a kick</dd><dt>Drag</dt><dd>Move it; up or down sets its strength</dd><dt>Double-click</dt><dd>Delete it</dd><dt>Right-click</dt><dd>Copy, paste here or set the kick type</dd><dt><kbd>Ctrl</kbd> + click</dt><dd>Select from the selected kick to here</dd><dt><kbd>Shift</kbd> + click</dt><dd>Select one more kick, or unselect it</dd><dt><kbd>1</kbd>–<kbd>9</kbd></dt><dd>Give the selected kicks that kick type</dd><dt><kbd>Ctrl</kbd> + <kbd>C</kbd> / <kbd>V</kbd></dt><dd>Copy the selected kicks; paste at the playhead</dd><dt><kbd>Alt</kbd> + drag</dt><dd>Ignore Snap</dd><dt><kbd>Ctrl</kbd> + <kbd>Z</kbd> / <kbd>Y</kbd></dt><dd>Undo, redo</dd></dl></div>
-  <div id="keHelp" class="st-info" popover="manual" role="tooltip"><b>Envelope</b><dl><dt>Click</dt><dd>Add a point on the curve; its shape stays</dd><dt>Drag a point</dt><dd>Move it</dd><dt>Click a point</dt><dd>Select it, or deselect it</dd><dt>Double-click a point</dt><dd>Delete it</dd><dt><kbd>Tab</kbd></dt><dd>Show or hide the selected point's value</dd><dt><kbd>Shift</kbd> + drag a point</dt><dd>Slide it along the curve</dd><dt><kbd>Shift</kbd> + drag the line</dt><dd>Bend it between two points</dd><dt><kbd>Ctrl</kbd> + click</dt><dd>Select from the selected point to here</dd><dt>Drag the box</dt><dd>Move the selection; its edges and corners stretch it</dd><dt><kbd>Shift</kbd> + drag the box</dt><dd>Place a copy; the rest of the curve stays</dd><dt><kbd>Ctrl</kbd> + <kbd>C</kbd></dt><dd>Copy the selection, or the whole curve</dd><dt><kbd>Ctrl</kbd> + <kbd>V</kbd></dt><dd>Paste at the selected point, or from the start</dd><dt>Right-click</dt><dd>Copy or paste here</dd><dt><kbd>Esc</kbd></dt><dd>Clear the selection</dd><dt><kbd>Ctrl</kbd> + <kbd>Z</kbd> / <kbd>Y</kbd></dt><dd>Undo, redo</dd></dl></div>
+  <div id="stKickHelp" class="st-info" popover="manual" role="tooltip"><b>Kick lane</b><dl><dt>Click</dt><dd>Add a kick</dd><dt>Drag</dt><dd>Move it; up or down sets its strength</dd><dt>Double-click</dt><dd>Delete it</dd><dt><kbd>Delete</kbd> or <kbd>Backspace</kbd></dt><dd>Delete the selected kicks</dd><dt>Right-click</dt><dd>Copy, paste here or set the kick type</dd><dt><kbd>Ctrl</kbd> + click</dt><dd>Select from the selected kick to here</dd><dt><kbd>Shift</kbd> + click</dt><dd>Select one more kick, or unselect it</dd><dt><kbd>1</kbd>–<kbd>9</kbd></dt><dd>Give the selected kicks that kick type</dd><dt><kbd>Ctrl</kbd> + <kbd>C</kbd> / <kbd>V</kbd></dt><dd>Copy the selected kicks; paste at the playhead</dd><dt><kbd>Alt</kbd> + drag</dt><dd>Ignore Snap</dd><dt><kbd>Ctrl</kbd> + <kbd>Z</kbd> / <kbd>Y</kbd></dt><dd>Undo, redo</dd></dl></div>
+  <div id="keHelp" class="st-info" popover="manual" role="tooltip"><b>Envelope</b><dl><dt>Click</dt><dd>Add a point on the curve; its shape stays</dd><dt>Drag a point</dt><dd>Move it</dd><dt>Click a point</dt><dd>Select it, or deselect it</dd><dt>Double-click a point</dt><dd>Delete it</dd><dt><kbd>Delete</kbd> or <kbd>Backspace</kbd></dt><dd>Delete the selected points</dd><dt><kbd>Tab</kbd></dt><dd>Show or hide the selected point's value</dd><dt><kbd>Shift</kbd> + drag a point</dt><dd>Slide it along the curve</dd><dt><kbd>Shift</kbd> + drag the line</dt><dd>Bend it between two points</dd><dt><kbd>Ctrl</kbd> + click</dt><dd>Select from the selected point to here</dd><dt>Drag the box</dt><dd>Move the selection; its edges and corners stretch it</dd><dt><kbd>Shift</kbd> + drag the box</dt><dd>Place a copy; the rest of the curve stays</dd><dt><kbd>Ctrl</kbd> + <kbd>C</kbd></dt><dd>Copy the selection, or the whole curve</dd><dt><kbd>Ctrl</kbd> + <kbd>V</kbd></dt><dd>Paste at the selected point, or from the start</dd><dt>Right-click</dt><dd>Copy or paste here</dd><dt><kbd>Esc</kbd></dt><dd>Clear the selection</dd><dt><kbd>Ctrl</kbd> + <kbd>Z</kbd> / <kbd>Y</kbd></dt><dd>Undo, redo</dd></dl></div>
   <div id="stSongInfo" class="st-info" popover="manual" role="tooltip"><b>Song and beat grid</b><dl><dt>Click or drag</dt><dd>Move the playhead</dd><dt><kbd>Shift</kbd> + drag</dt><dd>Slide the beat grid to line it up with the song</dd><dt><kbd>Ctrl</kbd> + drag</dt><dd>Stretch or squeeze the grid to change the BPM; the first bar line stays put</dd><dt><kbd>Ctrl</kbd> + scroll</dt><dd>Zoom</dd><dt><kbd>Shift</kbd> + scroll</dt><dd>Move along the song</dd></dl></div>
-  <div id="stLaneInfo" class="st-info" popover="manual" role="tooltip"><b>Every parameter lane</b><dl><dt>Click</dt><dd>Add a point on the curve; its shape stays</dd><dt>Drag a point</dt><dd>Move it</dd><dt>Click a point</dt><dd>Select it, or deselect it</dd><dt>Double-click a point</dt><dd>Delete it</dd><dt><kbd>Tab</kbd></dt><dd>Show or hide the selected point's value</dd><dt><kbd>Shift</kbd> + drag a point</dt><dd>Slide it along the curve</dd><dt><kbd>Shift</kbd> + drag the line</dt><dd>Bend it between two points</dd><dt><kbd>Shift</kbd> + click an audio curve</dt><dd>Turn it into a straight line</dd><dt><kbd>Ctrl</kbd> + click</dt><dd>Select from the selected point to here</dd><dt>Drag the box</dt><dd>Move the selection; its edges and corners stretch it</dd><dt><kbd>Shift</kbd> + drag the box</dt><dd>Place a copy; the rest of the curve stays</dd><dt><kbd>Ctrl</kbd> + <kbd>C</kbd> / <kbd>V</kbd></dt><dd>Copy; paste at the selected point</dd><dt>Right-click</dt><dd>Copy or paste here</dd><dt><kbd>Esc</kbd></dt><dd>Clear the selection</dd><dt><kbd>Alt</kbd> + drag</dt><dd>Ignore Snap</dd><dt><kbd>Ctrl</kbd> + <kbd>Z</kbd> / <kbd>Y</kbd></dt><dd>Undo, redo</dd><dt>Scroll</dt><dd>Move through the lanes</dd><dt><kbd>Ctrl</kbd> + scroll, or pinch</dt><dd>Zoom the timeline</dd><dt><kbd>Shift</kbd> + scroll</dt><dd>Move along the timeline</dd></dl></div>
+  <div id="stLaneInfo" class="st-info" popover="manual" role="tooltip"><b>Every parameter lane</b><dl><dt>Click</dt><dd>Add a point on the curve; its shape stays</dd><dt>Drag a point</dt><dd>Move it</dd><dt>Click a point</dt><dd>Select it, or deselect it</dd><dt>Double-click a point</dt><dd>Delete it</dd><dt><kbd>Delete</kbd> or <kbd>Backspace</kbd></dt><dd>Delete the selected points</dd><dt><kbd>Tab</kbd></dt><dd>Show or hide the selected point's value</dd><dt><kbd>Shift</kbd> + drag a point</dt><dd>Slide it along the curve</dd><dt><kbd>Shift</kbd> + drag the line</dt><dd>Bend it between two points</dd><dt><kbd>Shift</kbd> + click an audio curve</dt><dd>Turn it into a straight line</dd><dt><kbd>Ctrl</kbd> + click</dt><dd>Select from the selected point to here</dd><dt>Drag the box</dt><dd>Move the selection; its edges and corners stretch it</dd><dt><kbd>Shift</kbd> + drag the box</dt><dd>Place a copy; the rest of the curve stays</dd><dt><kbd>Ctrl</kbd> + <kbd>C</kbd> / <kbd>V</kbd></dt><dd>Copy; paste at the selected point</dd><dt>Right-click</dt><dd>Copy or paste here</dd><dt><kbd>Esc</kbd></dt><dd>Clear the selection</dd><dt><kbd>Alt</kbd> + drag</dt><dd>Ignore Snap</dd><dt><kbd>Ctrl</kbd> + <kbd>Z</kbd> / <kbd>Y</kbd></dt><dd>Undo, redo</dd><dt>Scroll</dt><dd>Move through the lanes</dd><dt><kbd>Ctrl</kbd> + scroll, or pinch</dt><dd>Zoom the timeline</dd><dt><kbd>Shift</kbd> + scroll</dt><dd>Move along the timeline</dd></dl></div>
   <div id="stWelcome" hidden>
     <svg width="48" height="32" viewBox="0 0 48 32" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M3 14v4m6-10v16M15 5v22m6-15v8M27 2v28m6-20v12m6-15v18m6-12v6"/></svg>
     <div><b>Start with a song</b><span>Drop audio here to edit kicks and automate settings.</span></div>
@@ -806,7 +868,7 @@ body.rec #recMask{outline-color:#e0453a}
     <div class="st-row"><div class="st-head"><div class="st-name"><b>Song</b><span id="stClock">0:00.00</span></div><button type="button" class="st-i" data-info="stSongInfo" aria-label="Song and beat grid controls">i</button></div><div class="st-cv"><canvas id="stRuler" style="height:54px" aria-label="Song waveform"></canvas><div class="st-hs" data-size="song" title="Drag to resize · double-click to reset"></div></div></div>
     <div class="st-row" id="ksRow" hidden>
       <div class="st-head"><div class="st-name"><b>Sections</b><span class="st-dim">Drag to draw or resize</span></div><button id="ksAdd" title="Add a section at the playhead">+ Add</button></div>
-      <canvas id="ksTrack" style="height:34px" title="Drag empty space to create a section. Drag a section to move it or an edge to resize it. Double-click to edit its kicks, right-click to delete it. Hold Alt to ignore snapping."></canvas>
+      <canvas id="ksTrack" style="height:34px" title="Drag empty space to create a section. Drag a section to move it or an edge to resize it. Double-click to edit its kicks, press Delete or right-click to delete it. Hold Alt to ignore snapping."></canvas>
     </div>
     <div class="st-row"><div class="st-head st-khead"><label class="st-on" title="On: these kicks drive the picture. Off: kicks are detected live."><input type="checkbox" id="stUseKicks" aria-label="Use the kick lane" checked></label><b>Kicks</b><button class="st-i" data-info="stKickHelp" aria-label="Kick lane controls" aria-describedby="stKickHelp">i</button><span id="stKickInfo" class="st-dim"></span>
       <div class="st-kbtns"><button id="stEditKick" aria-controls="ke" aria-expanded="false">Kick editor</button><button id="stFillToggle" popovertarget="stFillBar">Fill kicks</button></div></div><div class="st-cv"><canvas id="stKicks" style="height:54px" title="Click to add a kick · drag to move it (up/down: strength) · double-click to delete"></canvas><div class="st-hs" data-size="kicks" title="Drag to resize · double-click to reset"></div></div></div>
@@ -1002,7 +1064,7 @@ body.vj.bare #vj{display:none}body.vj.bare::after{content:none}
   <strong id="playBrand"></strong>
   <nav class="ctTabs" aria-label="Workspace"><button aria-pressed="true" id="playHome">Play</button><button id="studioHome" aria-pressed="false">Studio</button><button data-forward="vjBtn">VJ</button></nav>
   <nav id="playModes" class="ctTabs" aria-label="Simulation"></nav>
-  <button data-forward="infoBtn" aria-controls="info" aria-expanded="false">Guide</button><button data-forward="reseed">Reseed</button>
+  <button data-forward="scenesBtn" aria-controls="scenes" aria-expanded="false">Scenes</button><button data-forward="infoBtn" aria-controls="info" aria-expanded="false">Guide</button><button data-forward="reseed">Reseed</button>
   <button data-forward="hide" title="Hide all panels (H)">Hide UI</button>
   <button data-forward="fullBtn" aria-label="Full screen" title="Full screen (F)">⛶</button>
 </header>
@@ -1177,6 +1239,8 @@ body.contour #panel #flowTitle{margin-top:14px}
  body.contour{--head:94px;--top:46px;--bottom:56px}
  body.contour #playHead{padding-top:4px}
 }
+body.contour #scenes{left:0;right:var(--sidebar);bottom:var(--bottom);border-width:1px 0 0}
+body.contour.studio #scenes{right:0}
 /* The guide keeps one place in Play and Studio: over the picture in Play, over the left side of Studio. */
 body.contour #info{
  inset:var(--top) auto var(--bottom) 0;width:min(600px,calc(100% - var(--sidebar,360px)));
@@ -1312,6 +1376,52 @@ body.contour #stEmpty{margin:-32px 10px 10px 222px;font-size:12px}
  body.contour #stToolbar #stArm{margin-right:auto}
 }
 </style>
+<style>
+/* Slider modulation (src/modulation.ts): the button in the margin right of a slider's row, a violet mark at the live
+   value (--m, drawn behind the track on an image as wide as the thumb, so both line up), and the list of sources. */
+.modRow{position:relative}
+body.contour #panel{padding-right:22px}
+body.contour #panel .modBtn.modBtn.modBtn{right:-18px}
+body.contour.studio #panel{padding-right:0}
+body.contour.studio #panel > .stPane.stShown{padding-right:20px}
+body[data-theme] .modBtn.modBtn.modBtn{position:absolute;right:-15px;top:50%;width:14px;height:22px;min-height:0;margin:-11px 0 0;padding:0 1px;border:0;background:none;color:var(--dim);opacity:.45;cursor:pointer;grid-area:auto}
+body[data-theme] .modBtn.modBtn.modBtn svg{display:block;width:12px;margin:auto}
+body[data-theme] .modBtn.modBtn.modBtn:is(:hover,:focus-visible,[aria-expanded]),.modRow:hover>.modBtn.modBtn.modBtn{opacity:1;color:var(--ink)}
+body[data-theme] .modBtn.modBtn.modBtn.on{opacity:1;color:var(--acc)}
+#gains .modBtn.modBtn.modBtn{top:12px}
+body[data-theme] input[type=range].modded{background:linear-gradient(90deg,transparent 2px,var(--acc) 2px 6px,transparent 6px) var(--m) 50%/8px 14px no-repeat}
+#liveSlots>div{position:relative}
+body[data-theme] #liveSlots .modBtn.modBtn.modBtn{right:0;top:30px;opacity:0}
+body[data-theme] #liveSlots>div:is(:hover,:focus-within) .modBtn.modBtn.modBtn{opacity:.8}
+body[data-theme] #liveSlots .modBtn.modBtn.modBtn.on{opacity:1}
+body.contour #liveSlots input.modded{background:linear-gradient(transparent 6px,var(--acc) 6px 11px,transparent 11px) 50% calc(100% - var(--m))/34px 17px no-repeat,
+ repeating-linear-gradient(to top,#505159 0 1px,transparent 1px 10px) left/6px 100% no-repeat,
+ repeating-linear-gradient(to top,#505159 0 1px,transparent 1px 10px) right/6px 100% no-repeat}
+#modPop{position:fixed;z-index:40;box-sizing:border-box;width:268px;max-height:calc(100vh - 12px);overflow:auto;padding:10px 12px;background:#1a1b1f;border:1px solid #49484f;border-radius:4px;box-shadow:0 15px 48px #0009;color:var(--ink);font-size:12px;scrollbar-width:thin}
+#modPop[hidden]{display:none}
+#modPop .mpHead{display:flex;align-items:center;gap:8px}
+#modPop .mpHead b{font-size:13px;flex:1}
+#modPop .mpNow{font:11px Consolas,monospace;color:var(--acc)}
+#modPop :is([data-a=close],[data-a=del]){min-height:0;width:24px;height:24px;padding:0;border:0;background:none;color:var(--dim);font-size:16px}
+#modPop :is([data-a=close],[data-a=del]):hover{color:var(--ink)}
+#modPop fieldset{border:0;border-top:1px solid var(--line);margin:8px 0 0;padding:8px 0 0;min-width:0}
+#modPop fieldset.off>:not(.mpSrc){opacity:.4}
+#modPop .mpSrc{display:flex;align-items:center;gap:6px}
+#modPop .mpSrc input{margin:0}
+#modPop select{min-width:0;flex:1;min-height:28px;padding:3px 6px;color:var(--ink)}
+#modPop .mpLev{position:relative;height:3px;margin:7px 0 4px;background:#35373c}
+#modPop .mpLev i{position:absolute;top:0;bottom:0;background:var(--acc)}
+#modPop p{margin:4px 0;color:var(--dim);font-size:11.5px;line-height:1.4}
+#modPop fieldset label{display:grid;grid-template-columns:62px 1fr 54px;gap:6px;align-items:center}
+#modPop fieldset label input{width:100%;margin:0;--trk-fill:var(--trk-bg)}
+#modPop fieldset label output{font:11px Consolas,monospace;text-align:right}
+#modPop .mpOsc{display:flex;gap:6px;margin-top:4px}
+#modPop .mpAdd{width:100%;min-height:30px;margin-top:10px}
+#modPop .mpAll{display:flex;flex-wrap:wrap;gap:5px;align-items:center;border-top:1px solid var(--line);margin-top:10px;padding-top:8px;color:var(--dim)}
+#modPop .mpAll label{display:flex;align-items:center;gap:4px;width:100%}
+#modPop .mpAll button{min-height:22px;padding:1px 7px;font-size:11px}
+</style>
+<div id="modPop" role="dialog" hidden></div>
 <script>
 /*MAIN*/
 </script>

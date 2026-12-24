@@ -4,6 +4,7 @@ import { fillRange, ui } from './ui.ts';
 
 import { initStudioLayout } from './studioLayout.ts';
 import { lens } from './lens.ts';
+import { switchOf } from './modsource.ts';
 import { BAND_NAMES } from './bands.ts';
 
 const repeatSvg = (n: number, draw: (i: number) => string) => Array.from({length:n}, (_,i) => draw(i)).join('');
@@ -125,7 +126,7 @@ function initContour(){
       const src=slot.source;
       if(!src || src.disabled)return;
       // Moving an assigned motion fader is an explicit request to apply the effect.
-      const enable = $(src.id+'On');
+      const enable = $(switchOf(src.id));
       if(type==='input' && src.id.startsWith('ln') && enable && !enable.checked) enable.click();
       src.value=fader.value;
       src.dispatchEvent(new Event(type,{bubbles:true}));

@@ -26,6 +26,7 @@ src/kick.ts        time-domain kick detector (also runs as an AudioWorklet)
 src/music.ts       optional analysis worker, section events, Turing schedule and seeded random streams
 src/midi.ts        MIDI logic with no DOM: parsing, control classification, mapping, pickup,
                    the deck performance engine (MidiPerform)
+src/dawclock.ts    following a DAW's MIDI clock with no DOM: transport, tempo, song position in seconds
 src/desktop.ts     the only place the page and the desktop app differ: saving a file (download or Save
                    dialog) and window full screen
 src/domain.ts      surface charts: arc-length maps, automatic aspects, chemistry grid sizes, repeats, and
@@ -49,13 +50,19 @@ src/sim.ts         step(dt): the per-mode simulation steps, kick pulse, shockwav
 src/ui.ts          panel and bar: control bindings, meters, map, waveform, song / image loading
 src/boot.ts        start-up, the animation loop, window.__viz
 src/midiui.ts      Web MIDI ports, MIDI panel, guided setup, learn mode
+src/daw.ts         a DAW on one MIDI port: the song follows its transport, its notes are the kicks
 src/vj.ts          VJ overlay and pop-out window
 src/rec.ts         video recording (live take): canvas crop + audio tap → MediaRecorder
+src/trails.ts      feedback trails: fading, turning, growing copies of older frames, drawn after the lens
+src/fx.ts          picture effects: flow warp, color split, edge lines, color grading, drawn between the lens and the trails
+src/backdrop.ts    background behind a 3D surface: colors, gradients or the flat live picture (WebGPU)
 src/lens.ts        view lens: mirrors, kaleidoscope, rotate/spin, twist, bulge as a last screen pass
 src/lab.ts         hidden Stirred comparison harness, timed recording and offline frame capture
 src/kickcapture.ts Band-filtered waveform, centered RMS and simplified capture points
 src/kickcaptureui.ts Reference audio selection, decoding, overlays and capture controls
 src/kickmotion.ts  Cumulative motion and integrated angular speed at a given song time
+src/modsource.ts   what can move a slider: sources, oscillators, smoothing, saved routes (no DOM)
+src/modulation.ts  slider modulation: live values per frame, the button in each row, the list of sources
 src/bands.ts       Shared frequency ranges, shell defaults and wavenumber limits
 src/kicktargets.ts Grouped kick targets, bounds, defaults and mode hints
 src/kickmod.ts     Song-time trigger lookup, bank validation and envelope math
@@ -70,6 +77,8 @@ src/render.ts      HD render: fixed-step offline re-simulation of the song, WebC
 src/mp4.ts         MP4 muxer (H.264 + AAC, samples streamed, moov last); no DOM, Node-testable
 src/guide.ts       the user guide in the app: docs/USER_GUIDE.md as pages (##) and tabs (###), opened at the
                    running mode and reaction (matched by heading), with that model's equations
+src/scenes.ts      the Scenes strip: applies a complete set of panel settings, with a way back
+src/scenelist.ts   the scenes: what each one changes from the page's defaults; previews in src/scenes/
 
 build.py           bundles src/main.ts with esbuild into index.html
 package.json       dev tools (esbuild, TypeScript); tsconfig.json: type-check settings
@@ -273,6 +282,12 @@ when **Stir the sand** is on.
 - `MidiPerform` implements the deck layouts: Music / Visualizer deck modes, pages, hold-to-tune
   toggles, pads, and the crossfader morph between presets. The VJ overlay renders `MidiPerform.view()`,
   and its mouse actions call the same methods the controller does.
+- `src/daw.ts` gives one port to a DAW. `DawClock` measures the tempo from the clock's arrival times (least
+  squares over up to 512 clocks) and turns the start position into seconds; from there song time is real time.
+  The song is moved when it is more than 40 ms off, and runs 60 ms ahead of the DAW, which makes up for the
+  delay between analysis and picture. Kick notes reach Studio through `hooks.note` and stand in for the kick
+  track while the song plays; with Arm on they replace the track over the time they cover. Bindings on this
+  port skip knob pickup, and no LED messages go back to it, because a virtual cable would return them.
 - Jog wheels add a relaxing Gaussian vortex to the fluid (`SpectralFluid.addVortex`).
 
 ## Lens
@@ -284,6 +299,42 @@ wrap) and redraws the screen through a map of points: bulge (a radial power law)
 that fades as e^(−r²)), mirror fold (halves, quadrants, or N dihedral kaleidoscope slices), then
 rotation. The controls are one set of DOM elements, moved into the active mode's view section.
 Nothing in the simulation reads the lens.
+
+**Picture effects** (`src/fx.ts`) run next, in one pass that is skipped while they are all neutral. Flow warp follows the flow
+back from each pixel, dx/dt = −u(x) in 4 steps over a time s ≤ 1.5, and reads the picture there; the flow is laid over the
+screen at the picture's zoom (two tiles on the short edge over a 3D surface) and folded and turned as the lens does, so
+mirrors stay exact. Color split reads red at p(1 + c) and blue at p(1 − c). Edge lines are a Sobel gradient over the three
+channels, drawn over the dimmed picture. Grading is exposure, contrast about 0.3, warmth and saturation. WebGPU reads the
+velocity buffer, WebGL2 the velocity texture; α goes through every step.
+
+**Feedback trails** (`src/trails.ts`) run last, inside `lens.apply`, on the finished picture S. A history H (RGBA16F, screen
+size, two buffers) is updated as H(p) ← max(S(p), k·H(e^(−g·dt) R(ω·dt) p)), with k = 0.1^(dt/T), and max(S, a·H) is shown.
+With trails on, WebGPU draws the lens into a texture instead of the canvas, even when every lens effect is off; WebGL2 copies the
+canvas. The history restarts when trails are switched on, on a resize, and at the start of a render.
+
+**Background** (`src/backdrop.ts`, WebGPU, 3D surfaces only). The surface pass writes premultiplied color with alpha α: 1 on the shape, 0 beside it, and
+the distance fade in between inside a tube. The lens and the trails (the same max, on all four channels) keep α. When a background B is chosen they draw into an
+RGBA8 texture F instead of the canvas, and a last pass shows F + (1 − α)B. B is evaluated at the lens's source point (`lensPoint`, shared with the lens pass), so it
+is mirrored, twisted and turned with the shape. The live pattern samples the surface's own G-buffer as a flat repeating chart with square cells
+(`StirGPU.chart`), lit like the flat view; its blur is a mip level read through a cubic B-spline, with σ in short screen edges, up to the last mip level.
+
+## Slider modulation
+
+`src/modsource.ts` holds the sources, oscillators and checks of saved routes; `src/modulation.ts` the per-frame step and the controls.
+The live value of a slider is clamp(base + (max − min) Σ amountᵢ·levelᵢ) in slider units (log₂ for zoom). Music levels, ramps and pulses are
+in 0–1, the other oscillators and the simulation measurements in ±1. Smoothing is exponential and independent of the frame rate.
+
+- **Slots.** The code that binds a slider registers where it keeps its value (`slot(id, at, parse)`), or `offsetSlot(id)` if its reader adds
+  `hooks.mod.offset(id)` (F, k and the geometry sliders, whose stored values also size the simulation grid). A panel slider with a
+  slot gets the button; "Around tube" has none, because it changes that grid.
+- **Frame.** `step()` calls `hooks.mod.apply` after `feat.update`: live values are written into the slots. `lens.apply` ends with
+  `hooks.mod.restore`, so outside a frame only base values exist. Lanes and MIDI move the base, and `response()` (kicks) starts from the modulated value. Lab trials skip it.
+- **Time.** Oscillators are functions of song time and Studio's beat grid (120 BPM from 0 without one), so seeks and renders agree. With no song playing they run on a free clock.
+- **Measurements** (`Relative`): distance from the running mean over ~20 s in units of twice the spread, with a floor of 4% of the mean. On WebGPU they are a frame or more old.
+- **Lanes.** `src/modcurve.ts` works out a modulated slider's course over the song for its Studio lane: Studio's analysed features go through the same
+  scoring as `feat.update`, kicks come from the track, oscillators from the time. Measurements and onsets are recorded while the song plays (per song and mode).
+  The lane has no points, so it writes nothing, and it is left out of the saved lanes and undo until points are drawn on it.
+- **Saved** as `mod` in the panel settings (Studio files, HD render). Settings without `mod` clear it. Preset slots leave it out.
 
 ## Recording
 
@@ -350,6 +401,7 @@ Everything is stored in `localStorage`:
 | `stp.map` | whether the (F, L) map is shown              |
 | `stp.presets.v1` | the 16 preset slots                      |
 | `stp.midi.v1`  | MIDI bindings and roles                    |
+| `stp.daw.v1`   | the DAW port and its options               |
 | `stp.vj.v1`    | VJ mode on/off and the pads option         |
 | `stp.rec.v1`   | recording frame and "start the song" option |
 | `stp.img.v1`   | the loaded image's mask (grayscale PNG), its name and Invert |
@@ -360,6 +412,11 @@ Everything is stored in `localStorage`:
 | `stp.studioSize.v1` | Heights of Studio (with and without the kick editor) and of the song and kick rows; whether a selected point shows its value |
 | `stp.studioIdle.v1` | Studio's Pause with song setting (on by default) |
 | `stp.render.v1` | Render HD dialog choices, and the range per song |
+
+**Scenes** (`src/scenes.ts`) go through the same snapshot as Studio files (`applySettings` in `src/studio.ts`): the
+page's defaults read from the markup (`defaultSettings`), with the scene's own values on top. An unknown control id throws.
+The image, the particle counts, the grids and MIDI are left out, and nothing in Studio's data is touched. `studio.quietly` keeps an
+armed Studio from recording the change. The settings to go back to are kept for the session only.
 
 The defaults live in `P0` in `src/state.ts`. They must match the `value` / `checked` attributes in the
 template. `ui.init` also reads the checkboxes back into `prm`, because browsers can restore form

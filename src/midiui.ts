@@ -8,6 +8,7 @@ import { addSplats, step } from './sim.ts';
 import { tick, ui } from './ui.ts';
 import { last, loop } from './boot.ts';
 import { saveBlob } from './desktop.ts';
+import { slot } from './modsource.ts';
 
 // ---------------------------------------------------------------------------
 // MIDI controller glue (docs/DESIGN.md §9): Web MIDI ports → src/midi.ts → panel controls.
@@ -205,7 +206,9 @@ export const midi = (() => {
   function buildPerf() { perf = new MidiPerform(map.roles || {}, pio, map.present); perf.pickup = map.pickup; renderPerf(); }
 
   // ---- ports ----
-  function onMsg(dev, data) {
+  let dawDev = '', dawHook = null, onPorts = null;             // src/daw.ts: the port a DAW plays on
+  function onMsg(dev, data, t = performance.now()) {
+    if (!wiz && !(learn && learn.target) || data[0] >= 0xf0) if (dawHook?.(dev, data, t / 1000)) return;
     const m = midiParse(data); if (!m) return;
     const key = midiKey(dev, m);
     log.push(`${dev.slice(0, 14)} ${midiKeyLabel(key)} = ${m.raw}`); if (log.length > 6) log.shift();
@@ -217,7 +220,7 @@ export const midi = (() => {
       return;
     }
     perf.handle(dev, m);
-    map.handle(dev, m, io);
+    map.handle(dev, m, io, map.pickup && dev !== dawDev);
   }
   let shown = '';
   setInterval(() => { const s = log.join('\n'); if (s !== shown) { shown = s; $('midiLog').textContent = s; } }, 100);
@@ -231,8 +234,8 @@ export const midi = (() => {
   function ports() {
     outs.clear(); for (const o of access.outputs.values()) outs.set(devName(o.name), o);
     const names = [];
-    for (const i of access.inputs.values()) { const dev = devName(i.name); i.onmidimessage = (e: any) => onMsg(dev, e.data); if (i.state === 'connected') names.push(dev); }
-    map.present = new Set(names); perf.present = map.present;
+    for (const i of access.inputs.values()) { const dev = devName(i.name); i.onmidimessage = (e: any) => onMsg(dev, e.data, e.timeStamp); if (i.state === 'connected') names.push(dev); }
+    map.present = new Set(names); perf.present = map.present; onPorts?.(names);
     // no inputs at all: the OS has no MIDI port for the controller. Usually it is unplugged, its driver isn't
     // installed (many DJ controllers aren't class-compliant on Windows: Device Manager shows it with a warning),
     // or the browser was opened before the driver was installed and needs a restart
@@ -246,7 +249,7 @@ export const midi = (() => {
   // pads light where a preset is saved.
   function ledOut(key, on) {
     const mm = key.match(/\|(cc|note)(\d+):(\d+)$/), o = outs.get(midiDev(key)) || (outs.size === 1 ? [...outs.values()][0] : null);
-    if (o && mm) try { o.send([(mm[1] === 'cc' ? 0xb0 : 0x90) | (mm[2] - 1), +mm[3], on ? 127 : 0]); } catch (e) {}
+    if (o && mm && !(dawDev && devName(o.name) === dawDev)) try { o.send([(mm[1] === 'cc' ? 0xb0 : 0x90) | (mm[2] - 1), +mm[3], on ? 127 : 0]); } catch (e) {}
   }
   function leds() {
     if (!outs.size) return;
@@ -455,6 +458,7 @@ export const midi = (() => {
       map.binds = []; map.roles = null; map.rt.clear(); save(); buildPerf(); renderList(); renderZones();
     });
     for (const [id, key, fmt] of [['swirl', 'swirl', (v) => v.toFixed(2) + '×'], ['drive', 'drive', (v) => v.toFixed(2)]] as [string, string, (v: number) => string][]) {
+      slot(id, () => [prm, key]);
       const set = () => { prm[key] = +$(id).value; $(id + 'v').textContent = fmt(prm[key]); };
       $(id).addEventListener('input', set); set();
     }
@@ -471,7 +475,8 @@ export const midi = (() => {
   init();
   // testing without hardware: __viz.midi.inject('NS7', [0xb0, 7, 100])
   return { params: P_NUM, get map() { return map; }, get perf() { return perf; }, get presets() { return presets; }, get last() { return lastP; },
-    get connected() { return !!access && map.present.size > 0; }, set hudHook(f) { hudHook = f; },
+    get connected() { return !!access && map.present.size > 0; }, present: (dev) => map.present.has(dev),
+    set dawDev(d) { dawDev = d; }, set dawHook(f) { dawHook = f; }, set onPorts(f) { onPorts = f; }, set hudHook(f) { hudHook = f; },
     // presets from elsewhere (VJ panel): same as clicking / Shift+clicking a slot in the Presets section
     savePreset(i) { pio.save(i); hud(`Saved preset ${i + 1}`); },
     recallPreset(i) { if (presets[i]) { pio.recall(i, true); hud(`Preset ${i + 1}`); } else hud(`Preset ${i + 1} is empty`); }, io, inject: onMsg, setLearn, setWiz, connect, get wiz() { return wiz; }, ROLES };

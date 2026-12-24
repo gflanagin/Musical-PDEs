@@ -12,6 +12,8 @@ Press **Demo** or drop a song onto the page. Switch modes at the top while the m
 | [Aggregation-diffusion](#aggregation-diffusion) | A crowd gathers into clusters. Each part of the music makes its own size. |
 | [Chladni plate](#chladni-plate) | Sand settles along the quiet lines of a vibrating plate. |
 
+Not sure where to start? Press **Scenes** at the top and click a picture. See [Scenes](#scenes).
+
 ### Find your way around
 
 - The sidebar on the right holds the settings. **Model** has the simulation itself, **Bands** sets how strongly each part of the music counts, **Look** has colors and lighting, **View** has 3D surfaces and lens effects, and **Tools** has presets, MIDI and readouts.
@@ -22,6 +24,19 @@ Press **Demo** or drop a song onto the page. Switch modes at the top while the m
 - Press **S** or choose **Studio** at the top to plan changes along a song's timeline. See [Studio](#studio).
 
 If playback stutters, lower **Flow grid** or **Cell budget** in Reaction-Diffusion. On the plate, try fewer **Sand grains**.
+
+## Scenes
+
+A scene is a finished look to start from. It sets the simulation, the surface and camera, the colors and lighting, and how the bands and kicks move the picture, all together.
+
+- Press **Scenes** at the top to open the strip. Rest the pointer on a picture to see it move, and click it to use it. The strip stays open so you can try several.
+- After that, change anything you like. A scene only moves the ordinary controls in the sidebar.
+- **Back to my settings** returns to what you had before. If you try several scenes in a row, it goes back to before the first one. If you change something by hand in between, it goes back to that.
+- The song, a loaded image and everything in Studio stay as they are. Studio lanes keep moving their sliders, and custom kick effects still play on top of the scene.
+- To keep a scene you have changed, export the project from Studio. The numbered presets in **Tools** leave out the mode, the surface and the colors.
+- Some scenes use a 3D surface, which needs WebGPU. Without it they show as a flat picture.
+
+A scene starts a new pattern, so give it a few seconds to grow.
 
 ## Reaction-Diffusion
 
@@ -104,6 +119,20 @@ The song is split into six bands from **sub** to **air**. In every mode, low ban
 - Open **Bands** and raise a band's strength to give that part of the song more influence. In Reaction-Diffusion it drives the flow harder, in Aggregation the clusters, and on the plate the resonances in that range. Try turning down the treble to bring out the bass.
 - In Reaction-Diffusion and Aggregation, **k** sets the size of swirls or clusters. It is roughly how many fit across the simulation, so lower values make larger shapes.
 
+## Modulate any slider
+
+Any slider can move by itself. Press the small wave at the end of its row, or the one that appears on a live fader, and choose **Add a source**. The handle stays where you put it, and a violet mark shows the value in use right now.
+
+- **Amount** sets how far the source pushes, up to the slider's whole range. Below 0 it pushes the other way. Double-click it for no effect.
+- **Music** sources are kicks, onsets, the six bands, loudness and brightness. **Smoothing** makes a band react more slowly, and **Fade** sets how long a kick or onset lasts.
+- **Oscillator** repeats by itself. Its length can follow the beat, from a quarter beat to 16 bars, or be set in seconds. **Ramp down** over 1 bar gives a push on the first beat of each bar. **Ramp up** over 16 bars builds slowly. The beat comes from the song, and you can correct it in [Studio](#studio).
+- **Simulation** sources measure the picture itself: how much the pattern covers, how fast the fluid flows or spins, how dense the tightest cluster is, or how high the plate rings. They push up when the measurement is above its recent average and down when it is below. Try **Vorticity** on **Relief**, or **Pattern coverage** on **Zoom**.
+- A slider can have up to six sources, which add up. The checkbox beside a source switches it off without losing it. **Pause all modulation** stops everything at once.
+- With a song loaded, each modulated slider gets a lane in [Studio](#studio). The dashed line is the slider's own value and the solid curve is the value in use. Music and oscillator sources are drawn for the whole song. Simulation sources fill in as the song plays. Press **Modulation** on the lane to change its sources, or **×** to hide the lane.
+- You can still move a modulated slider, by hand, MIDI or a Studio lane. Kick effects from the **Kick editor** act on top.
+
+**Export** in Studio saves modulation with the other settings. Preset slots do not include it. Applying a scene or reloading the page clears it.
+
 ## Change the look
 
 The settings in **Look** and **View** change only how the picture is drawn, except for a few 3D options that say so below. Start with a **Look preset**. It sets the colors, material, light and the sliders under them in one step. Then adjust anything you like. **Restore previous settings** brings back what you had before.
@@ -132,16 +161,23 @@ These are in **View** under **Geometry** and need WebGPU. Try a **Torus** with a
 - **Bend radius** sets how wide the torus is. **Knot** picks the kind of knot and **Tube radius** its thickness.
 - **Lobes** and **Lobe depth** add ridges around a tube, and **Tube twist** winds them into a spiral.
 - **Along path** and **Around tube** set how many times the pattern repeats in each direction.
+- **Behind shape**, under **Background**, fills the space around the shape. It also colors the far end of the tunnel when you look from inside. Choose a **Solid color**, a **Gradient**, a **Radial gradient** or the **Live pattern**, which shows the same picture flat behind the shape.
+- **Pattern size** and **Pattern blur** change the live pattern. It is drawn darker than the shape so that the shape stands out. Raise **Brightness** to even them out.
 - **Geometry by audio band** lets each band move one of these settings.
 - **Boundaries**, **Grid shape**, **Surface diffusion** and **Surface flow** change the simulation. They make the pattern spread and flow as it would on the surface itself.
 
-### Lens and tracers
+### Lens, effects, trails and tracers
 
 - **Zoom** moves closer to or farther from the picture.
 - **Mirror** reflects the picture. **Kaleidoscope** repeats it in **Slices** around the center.
 - **Rotate** turns the picture by a fixed angle and **Spin** keeps it turning.
 - **Twist** winds up the center.
 - **Pinch ↔ bulge** shrinks the center to the left and swells it to the right. **Kick pinch ↔ bulge** does it on each kick.
+- **Flow warp** bends the finished picture along the flow, so it swirls when the music pushes and relaxes when it calms. It needs a flow, so it is not in Aggregation, and the Chladni plate needs **Stir the sand**. On 3D surfaces it bends the shape too.
+- **Color split** pulls red and blue apart toward the corners, like an old lens.
+- **Edge lines** draw glowing outlines around the pattern, with any material. **Edge fill** sets how much of the picture stays between them.
+- **Color grading** has one switch, beside **Brightness**, for **Brightness**, **Contrast**, **Saturation** and **Warmth**.
+- **Feedback trails** leave older frames behind the live picture. **Trail amount** has the on switch and sets how bright they are, and **Trail time** how many seconds they take to fade. **Trail turn** rotates them as they fade, and **Trail growth** makes them spread outward, or inward below 0. They show best on dark looks, because a trail only shows where it is brighter than the picture. Over a **Background** they always show.
 - **Flow tracers**, in Reaction-Diffusion, draws small particles carried by the flow. Set how many there are, how long their trails last, and their brightness and color. **Follow the wave push** lets shockwaves move them too.
 - **Smooth fine grids** averages the cells under each pixel when the simulation is finer than the screen.
 
@@ -150,6 +186,29 @@ These are in **View** under **Geometry** and need WebGPU. Try a **Torus** with a
 - In **Presets**, choose **Save current settings** and click a slot. Click the slot again to recall it. Pick the mode, kinetics and view separately.
 - For MIDI, use the desktop app or serve the page [locally](../README.md#running-the-application). Choose **Connect**, then **Guided setup**. Use **Learn** for extra knobs. If a knob seems stuck, turn it past the current value.
 - **V** opens the VJ controls. Use **Pop out** to keep the controls on your laptop and the picture on a projector.
+
+### Ableton Live and other DAWs
+
+The picture can follow a DAW on the same computer over MIDI. The DAW plays the sound. This app plays a muted copy of the same song, so that the picture still reacts to the music.
+
+**Set up**
+
+- On Windows, install a virtual MIDI cable such as **loopMIDI** and add a port in it. On a Mac, turn on the **IAC Driver** in **Audio MIDI Setup**.
+- In Live, open the MIDI settings. For that port under **Output Ports**, turn on **Sync** to send the transport and **Track** to send notes and knobs. If there is a **MIDI Clock Type**, choose **Song**. Do not turn on anything for the port under **Input Ports**.
+- Here, open **MIDI controller** in **Tools**, choose **Connect**, and pick the port under **Ableton Live or another DAW**.
+
+**Follow playback**
+
+- Export the song from bar 1 and load that file here. It then plays, stops and jumps with the DAW, and Studio's lanes play along. If the file starts at a later bar, enter it in **File starts at bar**.
+- If the picture comes late, raise **Offset**. If it comes early, lower it.
+- Use one tempo and 4/4 where you can. With tempo changes, start from the beginning of the file, because MIDI does not say where earlier changes were.
+- **Use tempo for Studio's grid** copies the DAW's tempo to Studio and puts bar 1 at the start of the file.
+
+**Kicks and knobs**
+
+- Send the kick's MIDI notes to the port on a channel of their own, such as 10, and pick that channel in **Kick notes**. They replace the kicks found in the song, and louder notes make stronger kicks. If the channel carries a whole drum kit, enter the kick's number in **Only note**.
+- To keep those kicks, press **Arm** in Studio and play the song. When it stops, they are in the kick lane, ready for the kick editor.
+- To automate a setting, send a MIDI control change to the port. Choose **Learn**, click the setting, then play the part that moves it. With **Arm** on, the moves are recorded into a lane.
 
 ## Studio
 
@@ -171,13 +230,13 @@ Plan changes along a song. Press **S** with a song loaded. Each lane moves one p
 
 Check the kicks first. Hover over the **i** beside **Kicks** to see the mouse and keyboard controls.
 
-- Click to add a kick, drag to move it or change its strength, and double-click to delete it.
+- Click to add a kick, drag to move it or change its strength, and double-click to delete it. **Delete** or **Backspace** removes the selected kicks.
 - To select several kicks, click the first and **Ctrl**-click (**Cmd** on a Mac) the last, as on a lane. **Shift**-click to add or remove kicks from your selection.
 - To give kicks a type, select them and press **1** to **9**, or right-click one and pick from **Set kick type**. A new kick gets the type chosen in the **Kick editor**, where **Add type** makes more. Each type can have its own effect.
 - **Ctrl+C** copies the selected kicks with their spacing and types, and **Ctrl+V** pastes them at the playhead, replacing the kicks there. You can also right-click the lane to paste.
 - **Snap** lines up edits with the beat grid.
 - **Fill kicks** places kicks on the beat or where they are detected in the song. To go back to the detected kicks, pick **Auto detect from song** and turn on **Replace current kicks**.
-- Draw sections in the **Sections** row. Double-click a section to edit its kicks, or right-click it to delete it.
+- Draw sections in the **Sections** row. Double-click a section to edit its kicks. Click it and press **Delete** to remove it.
 
 ### Kick editor
 
@@ -185,7 +244,7 @@ Shape what a kick does. Keep the switch beside **Kicks** on. In the **Kick edito
 
 - Pick a kick type and a section on the left to choose what you edit. **Default** is for kicks outside the sections. A section uses only what you set in it, unless you turn on **Use Default for the rest**.
 - Double-click a type or section to rename it, or right-click it for its color and more.
-- The dots on the curve work like those on a lane: click to add or select, **Ctrl**-click to select a stretch, **Shift** to bend or slide, **Ctrl+C** and **Ctrl+V** to copy. With nothing selected, **Ctrl+C** copies the whole curve, and you can paste it into another parameter. Hover over the **i** above the graph for the full list.
+- The dots on the curve work like those on a lane: click to add or select, **Ctrl**-click to select a stretch, **Shift** to bend or slide, **Ctrl+C** and **Ctrl+V** to copy, **Delete** to remove. With nothing selected, **Ctrl+C** copies the whole curve, and you can paste it into another parameter. Hover over the **i** above the graph for the full list.
 - **Intensity** scales everything the kick does, for that type and section. **Copy kick to…** copies all of the kick's settings to other types and sections, and **Clear** removes them.
 - While the song plays, the title bar shows the parameter's value now and where its slider is.
 - A parameter you add replaces its built-in reaction to kicks. **Mute built-in kick effects** turns off every other built-in reaction, for all kick types and sections: the flow, reaction and Aggregation pulses, shockwaves, the bass boost, the Chladni jump and knock, the lens bulge and the displaced-surface pulse. Shockwaves set to **On** in the editor still play.
@@ -199,7 +258,8 @@ Use a lane for a longer change. Choose a parameter on it and click to place poin
 - Drag a point to move it, or double-click it to delete it. Hold **Shift** while dragging a point to slide it along the curve without changing the shape. Hold **Shift** and drag between two points to bend the line.
 - Click a point to select it and type its value. Click it again to deselect it. Press **Tab** to hide or show the value.
 - To select a stretch, click a point and **Ctrl**-click (**Cmd** on a Mac) where it should end. Drag inside the box to move it, or drag an edge or corner to stretch it. Hold **Shift** while dragging to place a copy there and leave the rest of the curve as it was.
-- **Ctrl+C** copies the selected points and **Ctrl+V** pastes them from the selected point on, in any lane. You can also right-click a lane to copy or paste.
+- **Ctrl+C** copies the selected points and **Ctrl+V** pastes them from the selected point on, in any lane. You can also right-click a lane to copy or paste. **Delete** or **Backspace** removes them.
+- A slider you [modulate](#modulate-any-slider) gets its own lane, which shows the value it ends up with. Points you add there move the value it swings around.
 - The two numbers on a lane are the values at its bottom and top. Changing them keeps the shape.
 - **Add lane** is below the last lane. Drag the four dots on a lane to reorder the lanes. You can switch a lane to another parameter later.
 - A setting that several modes share, such as **Zoom** or **bass wavenumber**, is one parameter and changes all of them.
@@ -228,6 +288,7 @@ For a smoother export, choose **Render HD** in the recording options. Pick a tim
 | S | Toggle Studio |
 | Ctrl+Z, Ctrl+Y | Undo, redo in Studio |
 | Ctrl+C, Ctrl+V | Copy, paste lane points or kicks in Studio |
+| Delete, Backspace | Delete the selected kicks, points or section in Studio |
 | Tab | Show or hide the selected point's value |
 | E | Start or stop recording |
 | Esc | Close the guide |

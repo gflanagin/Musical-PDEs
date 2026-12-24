@@ -108,7 +108,8 @@ export class MidiMap {
 
   // Route one parsed message. io: get(target) → 0..1 | null, set(target, v) → value actually set (0..1),
   // nudge(target, ticks), press(target), release(target), page(zone, index). Returns the bindings hit.
-  handle(dev, m, io) {
+  // pickup: false for a source whose knobs may jump (a DAW's automation).
+  handle(dev, m, io, pickup = this.pickup) {
     const on = (b) => b.page === -1 || b.page === this.page(b.zone);
     const { hits, lsb } = midiHits(this.binds, (b) => b, dev, m, this.present, on);
     for (const b of hits) {
@@ -122,7 +123,7 @@ export class MidiMap {
           } else io.press(b.target);
         } else if (dec.release && !b.target.startsWith('page:')) io.release(b.target);
       } else if (dec.d !== undefined) { if (dec.d) io.nudge(b.target, dec.d); }
-      else if (midiPickup(rt, dec.v, this.pickup ? io.get(b.target) : null)) rt.sent = io.set(b.target, dec.v);
+      else if (midiPickup(rt, dec.v, pickup ? io.get(b.target) : null)) rt.sent = io.set(b.target, dec.v);
     }
     return hits;
   }

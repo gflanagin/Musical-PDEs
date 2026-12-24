@@ -29,6 +29,7 @@ export function geometryControls() {
       select.add(option);
     }
     amount.type='number';
+    amount.id='geoAmount'+i;   // saved with the settings, which are kept by id
     amount.setAttribute('aria-label',name+' geometry offset');
     row.append(label,select,amount); rows.append(row);
     const mapping:Mapping={id:'',amount:0};

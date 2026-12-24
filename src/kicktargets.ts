@@ -8,6 +8,7 @@ const group = (group:string, hint?:string) =>
 const flow = group('Flow and reaction');
 const sharedFlow = group('Flow and reaction', 'Affects Stirred and Chladni. In Chladni, raise Stir the sand or add a Stir the sand envelope.');
 const view = group('View and shading');
+const trailing = group('View and shading', 'Turn on Feedback trails in View, or add a Trail amount envelope.');
 const camera = group('Geometry', 'Select a 3D surface in View → Geometry.');
 const orbit = group('Geometry', 'Choose the Exterior camera in View → Geometry.');
 const tunnel = group('Geometry', 'Choose Cylinder, Torus or Torus knot. Lobes and twist need nonzero lobe depth.');
@@ -78,6 +79,10 @@ export const targets = {
   spin:view('Spin (°/s)',360,90,-360), rotate:view('Rotate (°)',360,45,-360), bloom:view('Bloom',1,.35),
   relief:view('Relief',4,2), zoom:view('Zoom (×)',4,1.5,1/16), multiScale:view('Broad slopes',1,.75),
   curvature:view('Curvature',1,.7), occlusion:view('Occlusion',1,.65),
+  fbMix:view('Trail amount',1,1), fbLen:trailing('Trail time (s)',10,4,.2), fbRot:trailing('Trail turn (°/s)',360,90,-360),
+  fbZoom:trailing('Trail growth (%/s)',300,120,-300),
+  fxWarp:view('Flow warp',1,.6), fxSplit:view('Color split',1,.6), fxEdge:view('Edge lines',1,.8),
+  fxBri:view('Brightness',2,.6,-2), fxCon:view('Contrast',2,.8,-1), fxSat:view('Saturation',3,2),
   ...geometryTargets,
   trTau:tracer('Tracer trail',1.5,.85), trA:tracer('Tracer brightness',1,.8,.05),
   imgH:img('Image hold',1,.3), imgR:img('Image refill',8,4), imgK:img('Image strength',1,.5),

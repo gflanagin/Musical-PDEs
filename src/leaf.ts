@@ -5,8 +5,9 @@ import * as rd from './rd.ts';
 import * as mfg from './mfg.ts';
 import * as chladni from './chladni.ts';
 import * as midi from './midi.ts';
+import * as dawclock from './dawclock.ts';
 import * as kick from './kick.ts';
 import { MusicLab } from './music.ts';
 import * as desktop from './desktop.ts';
 
-Object.assign(globalThis, fluid, rd, mfg, chladni, midi, kick, { MusicLab, desktop });
+Object.assign(globalThis, fluid, rd, mfg, chladni, midi, dawclock, kick, { MusicLab, desktop });

@@ -51,11 +51,12 @@ function pack(L, params, f: Float32Array, i: Int32Array, uu: Uint32Array, base) 
     }
   }
 }
+export const lensFields: [string, string][] = [['uRes','v2'], ['uMir','i'], ['uN','f'], ['uRot','f'], ['uTw','f'], ['uExp','f']];
 const SPEC = {
   claf: layout([['uM','a4:128'], ['uN','i']]),
   sseed: layout([['uSeed','f'], ['uImgOn','f'], ['uInv','f']]),
   sand: layout([['uDt','f'], ['uKap','f'], ['uChi','f'], ['uEps','f'], ['uSeed','f'], ['uStir','f'], ['uSub','i']]),
-  lens: layout([['uRes','v2'], ['uBloom','f'], ['uMir','i'], ['uN','f'], ['uRot','f'], ['uTw','f'], ['uExp','f'], ['uSpan','v2']]),
+  lens: layout([...lensFields, ['uBloom','f'], ['uSpan','v2'], ['uLayer','i']]),
   surface: layout([['res','v2'], ['shape','i'], ['exterior','i'], ['phase','f'], ['fov','f'], ['roll','f'],
     ['bend','f'], ['tiles','f'], ['tilt','f'], ['distance','f'], ['lobes','f'], ['depth','f'], ['twists','f'],
     ['displace','f'], ['wind','v2'], ['radius','f'], ['copies','f'], ['clipScale','v2'], ['boundary','i'], ['across','f'],
@@ -513,13 +514,14 @@ const BLUR = SAMPLE + SPEC.blur.wgsl + `
   }
   return vec4f(sum/total,0.0,0.0,1.0);
 }`;
-const LENS = SAMPLE + SPEC.lens.wgsl + `
+// The lens's map of screen points (src/lens.ts), up to its rotation: pixel → source point, in half short edges, y up.
+export const lensMap = `
 fn rot(p: vec2f, a: f32) -> vec2f {
   let c = cos(a); let s = sin(a); return vec2f(c*p.x-s*p.y,s*p.x+c*p.y);
 }
-@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+fn lensPoint(pos: vec2f) -> vec2f {
   let h = 0.5*min(u.uRes.x,u.uRes.y); let rc = length(0.5*u.uRes)/h;
-  var p = (pos.xy-0.5*u.uRes)*vec2f(1,-1)/h;
+  var p = (pos-0.5*u.uRes)*vec2f(1,-1)/h;
   let r = length(p);
   if (u.uExp != 1.0 && r>0.0) { p *= pow(r/rc,u.uExp-1.0); }
   if (u.uTw != 0.0) { p = rot(p,u.uTw*exp(-dot(p,p))); }
@@ -531,8 +533,14 @@ fn rot(p: vec2f, a: f32) -> vec2f {
     let t = abs(fract(atan2(p.y,p.x)/a)*a-0.5*a)-0.25*a;
     p = length(p)*vec2f(cos(t),sin(t));
   }
-  let uv = 0.5 + rot(p,u.uRot)*vec2f(h,-h)/u.uSpan;
-  var color = textureSampleLevel(picture,linear,uv,0.0).rgb;
+  return p;
+}`;
+const LENS = SAMPLE + SPEC.lens.wgsl + lensMap + `
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  let h = 0.5*min(u.uRes.x,u.uRes.y);
+  let uv = 0.5 + rot(lensPoint(pos.xy),u.uRot)*vec2f(h,-h)/u.uSpan;
+  let source = textureSampleLevel(picture,linear,uv,0.0);
+  var color = source.rgb;
   if (u.uBloom>0.0) {
     var glow = vec3f(0);
     for (var i=0; i<3; i++) {
@@ -541,7 +549,8 @@ fn rot(p: vec2f, a: f32) -> vec2f {
     }
     color += (1.0-color)*glow*(0.65*u.uBloom);
   }
-  return vec4f(color,1);
+  // A 3D surface keeps its alpha for the background; a flat picture's alpha is a height.
+  return vec4f(color,select(1.0,source.a,u.uLayer!=0));
 }`;
 
 const CMAP = `fn pal(t: f32) -> vec3f { return 0.5 + 0.5*cos(6.28318*(vec3f(1.0)*t + vec3f(0.0, 0.12, 0.25) + u.uHue)); }
@@ -870,10 +879,10 @@ function heightOnly(code: string) {
     '\n@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f { return vec4f(gbufferAt(pos).rest.a,0.0,0.0,1.0); }';
 }
 // How many times the picture repeats along and around a surface (as `span` in geometry.ts; the inside of
-// the tunnel reads 16 s², so 16 on average).
+// the tunnel reaches z = 64 s²).
 function meshSpan(p, copies: number) {
   let s = [2, 2];
-  if (p.shape === 1) s[0] = p.exterior === 0 ? 16 : 1.5;
+  if (p.shape === 1) s = [(p.exterior === 0 ? 64 : 6)/(2*Math.PI)*copies, copies];
   if (p.shape === 3) s[1] = 1;
   if (p.shape === 2 || p.shape === 6) s = [p.tiles*copies, (p.across || 1)*copies];
   if (p.boundary) s = [0.5*p.tiles, p.across || 1];
@@ -895,6 +904,7 @@ export class StirGPU {
   declare side: number;
   declare trail: GPUTexture;
   declare picture: GPUTexture;
+  declare chartSampler: GPUSampler;   // the sampler the last surface read the picture with
   private pathBuffers = new Map<Float32Array,GPUBuffer>();
   private metric: {key:string,buffer:GPUBuffer,substeps:number,limited:boolean} | null = null;
   declare depth: GPUTexture;
@@ -917,6 +927,7 @@ export class StirGPU {
   declare needsLens: () => boolean;
   declare surfacePeriod: () => number;
   declare continuous: () => boolean;
+  declare tunnel: () => boolean;
   declare outputSize: string;
   declare boundary: () => number;
   declare stripSampler: GPUSampler;
@@ -1200,7 +1211,7 @@ export class StirGPU {
     const entries: GPUBindGroupEntry[] = [{ binding: 1, resource: src },
       { binding: 2, resource: params?.surface ? this.clampSampler : this.sampler }];
     if (params) entries.push({ binding: 0, resource: { buffer: this.arena,
-      offset: this.uni(SPEC.lens, params, { uSpan: params.uSpan || params.uRes }), size: UBIND } });
+      offset: this.uni(SPEC.lens, params, { uSpan: params.uSpan || params.uRes, uLayer: params.uLayer || 0 }), size: UBIND } });
     const rp = this.encoder().beginRenderPass({ colorAttachments: [{ view, loadOp: 'clear', clearValue: [0,0,0,1], storeOp: 'store' }] });
     rp.setPipeline(pipe); rp.setBindGroup(0, this.dev.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries }));
     rp.draw(3); rp.end();
@@ -1221,8 +1232,9 @@ export class StirGPU {
       magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear' });
     this.stripSampler ||= this.dev.createSampler({ addressModeU: 'repeat', addressModeV: 'mirror-repeat',
       magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear' });
-    const periodic = params.shape === 2 || params.shape === 6 || params.boundary === 5;
+    const periodic = params.shape === 1 || params.shape === 2 || params.shape === 6 || params.boundary === 5;
     const surfaceSampler = periodic ? this.repeatSampler : params.boundary===4 ? this.stripSampler : this.sampler;
+    this.chartSampler = surfaceSampler;
     // Displaced: vertices in proportion to the cells along each direction, up to one per cell, within
     // meshBudget, never below twice the base mesh. The height is blurred by Smoothing (σ = 2(2^s − 1) cells)
     // and, where the vertices are Δ > 1 cells apart, by 0.6·√(Δ² − 1) more (in quadrature: the spline already
@@ -1257,7 +1269,7 @@ export class StirGPU {
       clipScale: [params.res[0]/span[0], params.res[1]/span[1]],
       material: look.uMaterial || 0, angle: look.uAngle || 0, focus: look.uFocus || 0 });
     const rp = this.encoder().beginRenderPass({
-      colorAttachments: [{ view, loadOp: 'clear', clearValue: [0,0,0,1], storeOp: 'store' }],
+      colorAttachments: [{ view, loadOp: 'clear', clearValue: [0,0,0,0], storeOp: 'store' }],
       depthStencilAttachment: { view: this[depthKey].createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'discard' }
     });
     rp.setPipeline(pipe);
@@ -1303,7 +1315,7 @@ export class StirGPU {
       source = this[key];
       const level = (baseMipLevel: number) => source.createView({ baseMipLevel, mipLevelCount: 1 });
       this.surface(surface, level(0), 'rgba8unorm', span, size);
-      params = { ...params, uRot: 0, uSpan: span };
+      params = { ...params, uRot: 0, uSpan: span, uLayer: 1 };
       if (params.uBloom) for (let i = 1; i < this.levels.length; i++)
         this.screenPass(level(i-1), level(i), 'rgba8unorm');
     }
@@ -1316,7 +1328,8 @@ export class StirGPU {
     if (!target && !this.ctx) { this.flush(); return; }
     const post = !target && this.needsLens?.();
     const period = post && this.surfacePeriod?.() || 0;
-    this.copies = period ? Math.max(1, Math.round(1/(period*params.uZoom))) : 1;
+    // At zoom 1 a cylinder has two periods around it, a torus or a knot one.
+    this.copies = period ? Math.max(1, Math.round((this.tunnel?.() ? 2 : 1)/(period*params.uZoom))) : 1;
     // Keep long charts detailed even when the window is much narrower than the field.
     const output = params.uRes;
     if (period && kind==='draw' && this.continuous?.()) {
@@ -1383,6 +1396,17 @@ export class StirGPU {
     else { const c = Math.min(n[0], n[1])/(Math.min(res[0], res[1])*params.uZoom); cpt = [c, c]; }
     const max = this.dev.limits.maxTextureDimension2D;
     return res.map((r: number, i: number) => Math.max(16, Math.min(max, Math.round(r*cpt[i])))) as number[];
+  }
+  // The last G-buffer as a flat, repeating picture (src/backdrop.ts): its size in units of its chart's short side,
+  // so that cells come out square, and the sampler that continues it as the surface does.
+  chart() {
+    const { kin, kind, params, period } = this.reliefJob, res = params.uRes, bc = this.boundary?.() || 0;
+    const n = kind === 'draw' ? [this.ngs, this.rows] : kind === 'clad' ? [1, 1] : [Number(kin), Number(kin)], side = Math.min(n[0], n[1]);
+    let tile: number[];
+    if (bc) tile = kind === 'draw' ? [2*n[0]/side, n[1]/side] : kind === 'clad' ? [2, 1] : [1, bc === 4 ? 0.5 : 1];
+    else if (period) tile = [n[0]*period/side, n[1]*period/side];
+    else tile = res.map((r: number) => r/(Math.min(res[0], res[1])*params.uZoom));
+    return { tile, sampler: this.chartSampler as GPUSampler };
   }
   relief(size: number[], sigma: number[], sampler: GPUSampler) {
     const { kin, kind, field, params, period } = this.reliefJob;

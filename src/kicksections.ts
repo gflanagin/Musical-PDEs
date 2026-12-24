@@ -225,7 +225,8 @@ export function kickSections(get:()=>Bank, types:ReturnType<typeof kickBank>, ed
     say('Copied the kick to '+to.length+(to.length>1?' places.':' place.'));
   };
   return {render,draw,reset,local,effective,writable,pushOpen,
-    pick:(i:number)=>{region=regions()[i] || null;}, get index(){return region?regions().indexOf(region):-1;},
+    pick:(i:number)=>{region=regions()[i] || null;},
+    removeChosen:()=>{const s=!hit && region; if (s) remove(s); return s ? s.name : '';}, get index(){return region?regions().indexOf(region):-1;},
     menu:types.open, say,
     get scoped(){return !!hit || rest();}, get parentName(){return hit ? 'what this kick would use otherwise' : 'Default';},
     get scopeKey(){return types.editing+'/'+(hit ? hit[0] : region ? regions().indexOf(region) : '');}, get dragging(){return !!drag;},

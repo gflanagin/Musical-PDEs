@@ -568,6 +568,7 @@ async function initWebGPU() {
     st.needsLens = () => wgx.needsLens?.();
     st.surfacePeriod = () => wgx.surfacePeriod?.() || 0;
     st.surfaceOn = () => !!wgx.surfaceOn?.();
+    st.tunnel = () => !!wgx.tunnel?.();
     st.continuous = () => prm.mode==='gs' && !!wgx.domain?.().active;
     st.boundary = () => wgx.boundary?.() || 0;
     st.clearWave();

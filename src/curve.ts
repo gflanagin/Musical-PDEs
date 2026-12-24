@@ -2,8 +2,9 @@
 // envelopes both edit them with these functions.
 import { clamp } from './config.ts';
 import { valueAt } from './kickmod.ts';
+export { FR } from './bands.ts';
+import { FR } from './bands.ts';
 
-export const FR = 50;   // music-feature frames per second
 // Ramer–Douglas–Peucker on a time series, vertical error ≤ tol
 export function simplify(p, tol) {
   if (p.length < 3) return p.slice();

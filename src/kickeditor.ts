@@ -22,7 +22,7 @@ export function kickEditor(bank: () => {only:boolean}, type: () => KickType, sav
   const graph = kickGraph({ current, writable:scope.writable, key:() => scope.scopeKey+'/'+selected, commit:() => { save(); refresh(); },
     focus, say:scope.say, showValue, menu:scope.menu, color:() => type().color, underlay:audioRef.draw });
   const preset = $('kePreset');
-  const viewIds = ['spin','twist','rotate','bulge','bloom','hue','relief','zoom','multiScale','curvature','occlusion'];
+  const viewIds = ['spin','twist','rotate','bulge','bloom','fbMix','fbLen','fbRot','fbZoom','fxWarp','fxSplit','fxEdge','fxBri','fxCon','fxSat','hue','relief','zoom','multiScale','curvature','occlusion'];
   const viewRoute = () => viewIds.includes(selected) || selected?.startsWith('geo') ? current() : null;
   preset.add(new Option('Apply shape…', ''));
   for (const name of Object.keys(presets)) preset.add(new Option(name, name));

@@ -158,6 +158,14 @@ export function kickGraph(o: { current: () => Route, writable: (r: Route) => Rou
     q = tidy(q, hold(), r ? [p, r] : [p]); write(q); pick(q.indexOf(p), r ? q.indexOf(r) : -1); o.commit();
   }
 
+  function remove() {   // the selected points → how many went; the curve's two ends stay
+    const r = o.current(); if (!sel || !r) return 0;
+    const [i, j] = group() || [sel.i, sel.i], q = copyOf(r.pts), gone = q.filter((_, n) => n >= i && n <= j && n && n < q.length - 1);
+    if (!gone.length) { o.say('The first and last points of a curve stay.'); return 0; }
+    for (const p of gone) unsplit(q, p);
+    write(q); sel = null; o.commit(); return gone.length;
+  }
+
   box.onchange = () => {
     if (!sel || sel.j >= 0 || box.value === '' || pinned(sel.i)) return;
     const q = copyOf(o.current().pts); q[sel.i].v = clamp(+box.value / 100, 0, 1); write(q); o.commit();
@@ -217,5 +225,5 @@ export function kickGraph(o: { current: () => Route, writable: (r: Route) => Rou
     }
     placeValue();
   }
-  return { draw, refresh, clear, copy, paste, get single() { return !!sel && sel.j < 0; }, get dragging() { return !!drag; } };
+  return { draw, refresh, clear, copy, paste, remove, get single() { return !!sel && sel.j < 0; }, get dragging() { return !!drag; } };
 }
