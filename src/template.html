@@ -25,6 +25,8 @@ button.pri{background:var(--acc);color:#04121a;border-color:transparent;font-wei
 .num{font-family:"Inter Tight",Inter,sans-serif;font-variant-numeric:tabular-nums;font-weight:600}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
+<!-- Keep the page hidden until the main script has arranged the layout; the last script removes this. -->
+<style id="boot">body{visibility:hidden}</style>
 </head>
 <body data-theme="studio">
 <canvas id="view" aria-label="Simulation view"></canvas>
@@ -1313,5 +1315,7 @@ body.contour #stEmpty{margin:-32px 10px 10px 222px;font-size:12px}
 <script>
 /*MAIN*/
 </script>
+<!-- A separate script, so the page still appears if the main one fails. -->
+<script>document.getElementById('boot').remove()</script>
 </body>
 </html>
