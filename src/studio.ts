@@ -27,6 +27,7 @@ import { P0, freshKap, freshMan, hooks, prm, renderState } from './state.ts';
 import { studioLayout } from './studioLayout.ts';
 import { fillRange, fmtT, ui, waveform } from './ui.ts';
 import { rec } from './rec.ts';
+import { geoBandRoutes } from './modsource.ts';
 import { midi } from './midiui.ts';
 import { daw } from './daw.ts';
 import { saveBlob } from './desktop.ts';
@@ -224,7 +225,11 @@ export function defaultSettings() {
 // ids that still differ (e.g. a control this page doesn't have).
 export function applySettings(s) {
   if (!s?.controls) return [];
-  const c = s.controls, fire = (e, ...evs) => { for (const ev of evs) e.dispatchEvent(new Event(ev, { bubbles: true })); };
+  const c = { ...s.controls };
+  // older files could have a negative displacement on the Möbius strip and the Klein bottle
+  if (['4', '5'].includes(String(c.geoShape)) && +c.geoDisplace < 0) c.geoDisplace = String(-c.geoDisplace);
+  if ('geoCamera' in c) { c.geoLookX ??= '0'; c.geoLookY ??= '0'; c.geoAim ??= '0'; }   // older files look straight ahead
+  const fire = (e, ...evs) => { for (const ev of evs) e.dispatchEvent(new Event(ev, { bubbles: true })); };
   for (const id in s.man || {}) if (prm.man[id] && Array.isArray(s.man[id])) prm.man[id] = s.man[id].slice();
   for (const id in s.kapM || {}) if (id in prm.kapM && Number.isFinite(s.kapM[id])) prm.kapM[id] = s.kapM[id];
   for (const id of ['mode-sel', 'kin-sel']) { const e = $(id); if (e && id in c) { e.value = c[id]; fire(e, 'change'); } }   // always: setKin reloads (F, k)
@@ -236,9 +241,11 @@ export function applySettings(s) {
   const order = (e) => e.tagName === 'SELECT' ? 0 : e.type === 'checkbox' || e.type === 'radio' ? 1 : 2;
   for (let pass = 0; pass < 2; pass++) for (const e of settingEls().sort((a, b) => order(a) - order(b))) set(e);
   if (typeof s.audioFK === 'boolean') ui.setFK(s.audioFK);
-  hooks.mod?.load(s.mod);   // slider modulation; none in older files
-  const now = captureSettings().controls, retired = ['pfix', 'ptau'];   // settings older files carry
-  return Object.keys(c).filter((id) => !retired.includes(id) && String(now[id]) !== String(c[id]));
+  const old = geoBandRoutes(c, (id) => +$(id)?.max - +$(id)?.min), mod = { ...s.mod };   // slider modulation; none in older files
+  for (const id in old) mod[id] = [...(mod[id] || []), ...old[id]];
+  hooks.mod?.load(mod);
+  const now = captureSettings().controls, retired = /^(pfix|ptau|geoAudio|geo(Band|Amount)\d)$/;   // settings older files carry
+  return Object.keys(c).filter((id) => !retired.test(id) && String(now[id]) !== String(c[id]));
 }
 
 export const studio: any = (() => {
@@ -1278,6 +1285,12 @@ export const studio: any = (() => {
       paintRuler(c, w, h);
     }
     g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(wcache, 0, 0); g.restore();
+    const c = song && hooks.clip?.range();   // the stretch a clip exports (src/clip.ts)
+    if (c) {
+      const a = X(c[0], w), b = X(c[1], w);
+      g.fillStyle = 'rgba(8,9,11,.62)'; g.fillRect(0, 0, a, h); g.fillRect(b, 0, w - b, h);
+      g.fillStyle = '#ffd678'; g.fillRect(a - 1, 0, 2, h); g.fillRect(b - 1, 0, 2, h);
+    }
     if (song) playhead(g, w, h);
   }
   function paintRuler(g, w, h) {
@@ -1391,7 +1404,7 @@ export const studio: any = (() => {
       editor.draw(preview ? preview.age : playing && applied ? hit.age : Infinity);
       if (route) {
         const meter = $('keValue'), reading = hooks.monitor === route.id && hooks.reading;
-        const unit = ['spin','geoSpeed'].includes(route.id) ? '°/s' : ['twist','rotate','hue','geoRoll','geoTravel','geoFov','geoTilt'].includes(route.id) ? '°' : '';
+        const unit = ['spin','geoSpeed'].includes(route.id) ? '°/s' : ['twist','rotate','hue','geoRoll','geoTravel','geoFov','geoTilt','geoLookX','geoLookY'].includes(route.id) ? '°' : '';
         const fmt = n => (unit ? n.toFixed(1) : String(+n.toPrecision(4))) + unit;
         // what the parameter is now, where its slider is, and why this curve may not be what moves it
         const why = preview ? 'testing' : reading && route.mode === 'multiply' && !reading.base ? 'the slider is at 0, so Multiply does nothing: use Target'
@@ -1816,7 +1829,12 @@ export const studio: any = (() => {
     const up = () => { for (const id of down) { const r = touch.get(id); if (r) r.last = performance.now(); } down.clear(); };
     document.addEventListener('pointerup', up, true); document.addEventListener('pointercancel', up, true);
     const ruler = $('stRuler');
-    let scrub = false, slide = null, stretch = null;
+    let scrub = false, slide = null, stretch = null, edge = null;
+    const clipEdge = (ev) => {   // the end of the clip under the pointer
+      const c = song && hooks.clip?.range(); if (!c) return null;
+      const x = px(ev), d = c.map((t) => Math.abs(X(t, ruler.clientWidth) - x)), i = d[1] <= d[0] ? 1 : 0;
+      return d[i] <= 6 ? i : null;
+    };
     ruler.addEventListener('pointerdown', ev => {
       if (ev.button !== 0 || !song) return;
       capture(ruler, ev);
@@ -1830,10 +1848,13 @@ export const studio: any = (() => {
         stretch = {x:px(ev), t0:G.t0, period, beat, scale, moved:false};
         return;
       }
+      if ((edge = clipEdge(ev)) !== null) return;
       scrub = true; seek(T(px(ev), ruler.clientWidth));
     });
     ruler.addEventListener('pointermove', ev => {
-      if (slide) moveGrid(slide.t0 + (px(ev)-slide.x)*slide.scale, false);
+      ruler.style.cursor = edge !== null || !scrub && !slide && !stretch && clipEdge(ev) !== null ? 'ew-resize' : '';
+      if (edge !== null) hooks.clip.drag(edge, T(px(ev), ruler.clientWidth), ev.altKey);
+      else if (slide) moveGrid(slide.t0 + (px(ev)-slide.x)*slide.scale, false);
       else if (stretch) {
         const dx = px(ev)-stretch.x;
         if (dx || stretch.moved) { stretch.moved = true; stretchGrid(stretch, dx*stretch.scale); }
@@ -1842,7 +1863,8 @@ export const studio: any = (() => {
     });
     ruler.addEventListener('lostpointercapture', () => {
       if (slide || stretch?.moved) save();
-      slide = stretch = null; scrub = false;
+      if (edge !== null) hooks.clip.done();
+      slide = stretch = edge = null; scrub = false;
     });
     ruler.addEventListener('wheel', wheel, { passive: false });
     kickInput($('stKicks'));
@@ -1942,7 +1964,7 @@ export const studio: any = (() => {
     hooks.mod?.reset();
     if (open) build();
   }
-  return { show, rewind, quietly, captureSettings, applySettings, get song() { return song; }, get open() { return open; }, get data() { return data; }, get kicks() { return kicks(); }, get found() { return found; },
+  return { show, check, rewind, quietly, captureSettings, applySettings, get song() { return song; }, get open() { return open; }, get data() { return data; }, get kicks() { return kicks(); }, get found() { return found; },
     get scanning() { return !!scan; }, get featScanning() { return !!fscan; }, get feats() { return feats; }, get view() { return view; }, get armed() { return armed; },
     grid, valueAt, curveAt, laneAt, baseAt, simplify, estimateGrid, setArm, bake };
 })();

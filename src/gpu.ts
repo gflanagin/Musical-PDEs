@@ -126,7 +126,7 @@ try {
 // rectangle's own grid (velocities already in chart terms: VS = 1).
 const charts = new Map<string, ConformalChart>(), surfaceFlows = new Map<string, { metric: SurfaceFlow, shape: FlowShape }>();
 function conformalFor(set: MetricSettings, cover: number, ratio: number) {
-  const key = JSON.stringify([set.Shape, set.Bend, set.Knot, set.Radius, set.along, cover]);
+  const key = JSON.stringify([set.Shape, set.Bend, set.Knot, set.Radius, set.Turns, set.along, cover]);
   let c = charts.get(key);
   if (!c) {
     const { metric, Lx, Ly } = coverMetric(chartMetric(set), cover), aspect = ratio * Lx / Ly;

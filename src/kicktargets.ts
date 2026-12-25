@@ -11,12 +11,15 @@ const view = group('View and shading');
 const trailing = group('View and shading', 'Turn on Feedback trails in View, or add a Trail amount envelope.');
 const camera = group('Geometry', 'Select a 3D surface in View → Geometry.');
 const orbit = group('Geometry', 'Choose the Exterior camera in View → Geometry.');
+const inside = group('Geometry', 'Choose the camera inside the shape or on the strip in View → Geometry.');
 const tunnel = group('Geometry', 'Choose Cylinder, Torus or Torus knot. Lobes and twist need nonzero lobe depth.');
 export const geometryTargets = {
   geoSpeed: camera('Camera speed (°/s)',180,55,-180),
   geoTravel: camera('Path offset (°)',360,12,-360),
   geoRoll: camera('Camera roll (°)',180,25,-180),
   geoFov: camera('Field of view (°)',125,98,35),
+  geoLookX: inside('Look sideways (°)',180,30,-180),
+  geoLookY: inside('Look up / down (°)',90,20,-90),
   geoTilt: orbit('Orbit tilt (°)',90,58,-90),
   geoDistance: orbit('Orbit distance',2,.8,.65),
   geoBend: group('Geometry','Choose Torus.')('Bend radius',9,2,1.5),

@@ -557,12 +557,15 @@ export async function togglePlay() {
   audio.playing ? audio.pause() : audio.play(); ui.sync();
 }
 
+// The shape of the picture (width / height); 0: the window's. src/clip.ts sets it, so what is on screen is what a clip shows.
+export const shape = { aspect: 0 };
 export function resize() {
   if (renderState.on) return;   // src/render.ts owns the canvas size while rendering
   const dpr = Math.min(1.5, devicePixelRatio || 1);
   // the window's size, not the element's: Studio shows the picture smaller but it is drawn (and recorded) in full
-  const { clientWidth, clientHeight } = document.documentElement;
-  canvas.width = Math.round(clientWidth * dpr); canvas.height = Math.round(clientHeight * dpr);
+  let { clientWidth: w, clientHeight: h } = document.documentElement;
+  if (shape.aspect) { if (w > h * shape.aspect) w = h * shape.aspect; else h = w / shape.aspect; }
+  canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
   const g = $('viewgpu'); if (g) { g.width = canvas.width; g.height = canvas.height; }
 }
 addEventListener('resize', resize); resize();

@@ -131,7 +131,7 @@ Any slider can move by itself. Press the small wave at the end of its row, or th
 - With a song loaded, each modulated slider gets a lane in [Studio](#studio). The dashed line is the slider's own value and the solid curve is the value in use. Music and oscillator sources are drawn for the whole song. Simulation sources fill in as the song plays. Press **Modulation** on the lane to change its sources, or **×** to hide the lane.
 - You can still move a modulated slider, by hand, MIDI or a Studio lane. Kick effects from the **Kick editor** act on top.
 
-**Export** in Studio saves modulation with the other settings. Preset slots do not include it. Applying a scene or reloading the page clears it.
+**Export** in Studio saves modulation with the other settings. Preset slots do not include it. Applying a scene replaces it, and reloading the page clears it.
 
 ## Change the look
 
@@ -156,14 +156,26 @@ These are in **View** under **Geometry** and need WebGPU. Try a **Torus** with a
 
 - **Surface** wraps the picture around a shape. **Camera** views it from inside or outside.
 - **Speed** moves the camera along the surface from inside, or turns the shape from outside. **Path offset** moves to a fixed place along it. **Field of view** widens the view and **Roll** tilts it sideways.
-- **Orbit tilt** and **Distance** place the outside camera.
-- **Displacement** pushes the bright parts of the pattern out of the surface, or into it below 0. **Smoothing** rounds off the bumps. Raise it if the edges look rough.
+- **Drag** on the picture to move the camera. From outside, sideways turns the shape and up or down changes **Orbit tilt**. **Scroll** to change **Distance**. From inside, or on the strip, a drag looks around in any direction and **scroll** changes **Field of view**. The **arrow keys** turn the camera too.
+- On the strip, the bottle and the knot the view normally turns with the surface. When you look around by hand, that stops (**Free look**) while the camera keeps moving along. **Double click** to go back.
+- **Facing** chooses where the inside camera looks: **Along the path**, **Center of the loop** or **Free look**. The choices depend on the shape. On the strip, the strip itself is in the way of the center for part of each lap.
+- Hold **Shift** and drag up or down, or press the up and down arrows, to change **Displacement**.
+- These move the sliders below, so you can also set them there, or record a drag in Studio with **Arm**.
+- **Orbit tilt** and **Distance** place the outside camera. **Look sideways** and **Look up / down** turn the inside one.
+- **Displacement** pushes the bright parts of the pattern out of the surface, or into it below 0. The **Möbius strip** and the **Klein bottle** have no inside, so there it starts at 0 and the pattern bulges out of both sides. **Smoothing** rounds off the bumps. Raise it if the edges look rough.
 - **Bend radius** sets how wide the torus is. **Knot** picks the kind of knot and **Tube radius** its thickness.
+- **Half twists** sets how often the Möbius strip turns over on its way around: 1, 3 or 5 times.
 - **Lobes** and **Lobe depth** add ridges around a tube, and **Tube twist** winds them into a spiral.
 - **Along path** and **Around tube** set how many times the pattern repeats in each direction.
-- **Behind shape**, under **Background**, fills the space around the shape. It also colors the far end of the tunnel when you look from inside. Choose a **Solid color**, a **Gradient**, a **Radial gradient** or the **Live pattern**, which shows the same picture flat behind the shape.
-- **Pattern size** and **Pattern blur** change the live pattern. It is drawn darker than the shape so that the shape stands out. Raise **Brightness** to even them out.
-- **Geometry by audio band** lets each band move one of these settings.
+- **Behind shape**, under **Background**, fills the space around the shape. It also colors the far end of the tunnel when you look from inside. Choose a **Solid color**, a **Gradient**, a **Radial gradient**, the **Live pattern**, which shows the same picture flat behind the shape, or one of the moving backgrounds.
+- **Deep space** has drifting stars and clouds. **Water caustics** is the net of light on the floor of a pool: waves on the surface bend the light, and it is brightest where rays cross. **Wave interference** adds up **Plane waves** that cross at even angles and have the same length, so it always solves the Helmholtz equation. With 2 waves you get squares and with 3 a hexagonal pattern. With 4 or more it never repeats.
+- These three move on their own and do not follow the music. **Drift speed** sets how fast. To tie them to the music, use the modulation button on their sliders.
+- **Use the palette's colors** takes the background's colors from the current palette in place of your own two.
+- **Reflection** sets how much the **Liquid chrome** and **Obsidian** materials mirror the background. Only the pattern reflects, not the empty space around it. It is there when one of them is on and you look from outside. It starts at 0, because it slows the picture down a little.
+- The live pattern and the moving backgrounds turn with the camera, like something far behind the shape, so it looks like you fly around the shape. **Speed**, **Path offset**, **Orbit tilt** and looking around all do this. Set **Speed** to 0 to stop it. Colors and gradients stay in place.
+- The background ignores it when the lens pinches, bulges, twists or turns the shape, or the camera rolls. **Lens effects move the background** makes it follow. **Mirror** always applies to both.
+- **Pattern size** scales the live pattern and the moving backgrounds, and **Pattern blur** softens the live pattern. The live pattern is drawn darker than the shape so that the shape stands out. Raise **Brightness** to even them out.
+- To make the shape follow the music, press the small wave beside any of these sliders. See [Modulate any slider](#modulate-any-slider).
 - **Boundaries**, **Grid shape**, **Surface diffusion** and **Surface flow** change the simulation. They make the pattern spread and flow as it would on the surface itself.
 
 ### Lens, effects, trails and tracers
@@ -173,7 +185,7 @@ These are in **View** under **Geometry** and need WebGPU. Try a **Torus** with a
 - **Rotate** turns the picture by a fixed angle and **Spin** keeps it turning.
 - **Twist** winds up the center.
 - **Pinch ↔ bulge** shrinks the center to the left and swells it to the right. **Kick pinch ↔ bulge** does it on each kick.
-- **Flow warp** bends the finished picture along the flow, so it swirls when the music pushes and relaxes when it calms. It needs a flow, so it is not in Aggregation, and the Chladni plate needs **Stir the sand**. On 3D surfaces it bends the shape too.
+- **Flow warp** bends the finished picture along the flow, so it swirls when the music pushes and relaxes when it calms. It needs a flow, so it is not in Aggregation, and the Chladni plate needs **Stir the sand**. On 3D surfaces it bends the shape too, so it is gentler there.
 - **Color split** pulls red and blue apart toward the corners, like an old lens.
 - **Edge lines** draw glowing outlines around the pattern, with any material. **Edge fill** sets how much of the picture stays between them.
 - **Color grading** has one switch, beside **Brightness**, for **Brightness**, **Contrast**, **Saturation** and **Warmth**.
@@ -272,9 +284,25 @@ Edits stay in this browser for the song. **Export** saves the lanes, kicks, grid
 
 ## Record a video
 
+### Make a clip
+
+For a short video to post, press **Clip** in the bottom bar. The picture takes the shape of the clip, so you see the same framing you will get.
+
+- The yellow box on the waveform is the clip. Drag it to move it, or drag an end to change its length. Drag anywhere else to draw a new one. A plain click moves the playhead.
+- **Find a drop** moves the clip so it starts a little before a drop. Press it again for the next drop.
+- **Snap to bars** starts and ends the clip on bar lines, so it repeats in time. It uses the beat grid from Studio. Hold **Alt** while dragging to place the clip freely.
+- **Loop** repeats the clip while you change settings.
+- In Studio, you can also drag the ends of the clip on the song row.
+
+**Export clip** plays that part again in the background and saves every frame. It keeps your settings, lanes and kicks, and starts simulating 15 seconds before the clip. Keep the window visible until it finishes. **Instagram** files are ready to upload. **Editing** files are close to lossless and much larger. **Quick draft** is half the size, for checking a clip first.
+
+### Record live
+
 Press **E** to start and again to stop. The video includes the music and picture without the controls. Check the options beside **Rec** first if you want a vertical crop or want to start partway through the song.
 
-For a smoother export, choose **Render HD** in the recording options. Pick a time range and size, then **Start render**. Try a short clip first. Keep the window visible until saving finishes.
+### Render the whole song
+
+For a longer or larger video, choose **Render HD** in the recording options. Pick a time range and size, then **Start render**. Try a short clip first. Keep the window visible until saving finishes.
 
 ## Shortcuts
 
@@ -284,6 +312,7 @@ For a smoother export, choose **Render HD** in the recording options. Pick a tim
 | H | Hide or show controls |
 | F | Toggle full screen |
 | R | Restart the pattern or reseed the sand |
+| Arrow keys | Turn the camera of a 3D surface, when no slider or menu is selected |
 | V | Toggle VJ mode |
 | S | Toggle Studio |
 | Ctrl+Z, Ctrl+Y | Undo, redo in Studio |

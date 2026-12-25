@@ -1,18 +1,19 @@
 import './fx.ts';   // load order: the previous module first (see src/main.ts)
 import { sections } from './music.ts';
 import { $, clamp } from './config.ts';
-import { geometryBand, response } from './sim.ts';
+import { response } from './sim.ts';
 import { hooks, prm, renderState, sim } from './state.ts';
-import { geometryControls } from './geomusic.ts';
 import { geometryTargets, type Target } from './kicktargets.ts';
 import { knots, knotPaths, bottlePath, domainPlan } from './domain.ts';
 import { compatibleMetric } from './metric.ts';
 import { syncDomain } from './gpu.ts';
 import { wgActive, wgx, P, bindTex, canvas, gl, renderReady, mfg, pass, prog, setUniforms, tex, vao } from './gpu.ts';
 import { last } from './boot.ts';
+import { fillRange } from './ui.ts';
 import { rec } from './rec.ts';
 import { trails, type Trails } from './trails.ts';
 import { backdrop, type Backdrop } from './backdrop.ts';
+import { orbit, eyeAxes, freeLook, type Camera } from './orbit.ts';
 import { NEUTRAL, fx, type Fx } from './fx.ts';
 import { offsetSlot, slot } from './modsource.ts';
 
@@ -94,17 +95,34 @@ void main(){
     return { mix: clamp(mix, 0, 1), len: Math.max(0.05, response('fbLen', st.fbLen)),
       turn: response('fbRot', st.fbRot) * Math.PI / 180, grow: response('fbZoom', st.fbZoom) / 100 };
   }
+  // A color of the current palette at t ∈ [0, 1], hue shift included (cmap and tint in src/stirgpu.ts).
+  function paletteColor(t: number): number[] {
+    const { uCm, uCmN, uHue = 0, uTint = [1, 0] } = wgx.st.look;
+    let c: number[];
+    if (uCmN < 2) c = [0, 0.12, 0.25].map((o) => 0.5 + 0.5 * Math.cos(2 * Math.PI * (0.15 + 0.7 * t + o + uHue)));
+    else {
+      const x = (0.1 + 0.9 * t) * (uCmN - 1), i = Math.min(Math.floor(x), uCmN - 2);
+      c = [0, 1, 2].map((k) => uCm[3 * i + k] + (uCm[3 * i + 3 + k] - uCm[3 * i + k]) * (x - i));
+    }
+    const s = (c[0] + c[1] + c[2]) / 3 * (1 - uTint[0]), y = uTint[1] / Math.sqrt(3);
+    return c.map((v, k) => clamp(v * uTint[0] + (c[(k + 2) % 3] - c[(k + 1) % 3]) * y + s, 0, 1));
+  }
+  // The lens and camera roll as the background sees them. It ignores them unless bgLens is on, but it is always mirrored,
+  // or a mirrored shape would stand before an unmirrored picture.
+  const behind = (lens, roll: number): [any, number] => bg.lens ? [lens, roll] : [{ ...lens, uRot: 0, uTw: 0, uExp: 1 }, 0];
   // null: black. Only beside a 3D surface.
   function background(): Backdrop | null {
     if (!bg.kind) return null;
-    return { kind: bg.kind, a: bg.a, b: bg.b, angle: bg.angle * Math.PI / 180, light: bg.light, size: bg.size, blur: 0.015 * bg.blur };
+    const [a, b] = bg.pal ? [paletteColor(0.72), paletteColor(0.12).map((x) => 0.22 * x)] : [bg.a, bg.b];
+    return { kind: bg.kind, time: bg.time, waves: bg.waves, reflect: bg.reflect, a, b, angle: bg.angle * Math.PI / 180, light: bg.light, size: bg.size, blur: 0.015 * bg.blur, turn: 0, shift: [0, 0] };
   }
   // null when nothing shows. Kick envelopes work with a switch off here too. Aggregation has no flow, nor has the
   // plate until it is stirred.
   function effects(): Fx | null {
     const flat = !(wgActive() && geo.Shape), gs = prm.mode === 'gs', flows = gs || (prm.mode === 'cla' && response('cstir', prm.cstir) > 0);
     const share = (id: Target, sw: boolean, v: number) => clamp(response(id, sw ? v : 0), 0, 1), g = on.grade;
-    const warp = flows ? share('fxWarp', on.warp, st.warp) : 0, split = share('fxSplit', on.split, st.split), edge = share('fxEdge', on.edge, st.edge);
+    const warp = flows ? share('fxWarp', on.warp, st.warp) * (flat ? 1 : 0.35) : 0,   // gentler on a 3D surface: it bends the outline too
+      split = share('fxSplit', on.split, st.split), edge = share('fxEdge', on.edge, st.edge);
     const grade = [response('fxBri', g ? st.bri : 0), response('fxCon', g ? st.con : 0), Math.max(0, response('fxSat', g ? st.sat : 1)), g ? st.warm : 0];
     if (!warp && !split && !edge && grade.every((v, i) => v === NEUTRAL[i])) return null;
     // the flow's tile is the pattern's; on the plate it covers 2 × 2 plates. A 3D surface gets two tiles on the short edge.
@@ -131,20 +149,27 @@ void main(){
       uTw: twist * D, uExp: Math.pow(2, bulge) };
     if (wgActive()) {
       const back = geo.Shape ? background() : null, layer = back ? backdrop.layer(wgx.st, W, H) : undefined;
+      bg.time += bg.speed * dt;
+      wgx.st.back = null;
       const target = fb ? trails.scene(wgx.st, W, H) : layer;
       const draw = (p) => {
+        if (p.surface) rolled = p.surface.roll - params.uRot;
+        if (back) {
+          const s = p.surface;
+          Object.assign(back, orbit.follow(s, H / Math.min(W, H) / 2, bg.lens ? 0 : s.roll - params.uRot));
+          backdrop.prepare(wgx.st, back, W, H);
+        }
         wgx.st.lens(p, ef ? fx.scene(wgx.st, W, H) : target);
         if (ef) fx.apply(ef, target);
         if (fb) trails.apply(fb, dt, layer);
-        if (back) backdrop.draw(back, params, p.surface.roll);
+        if (back) backdrop.draw(...behind(params, p.surface.roll));
       };
       if (!geo.Shape) return draw(params);
-      const offsets = music.offsets(geometryBand);
       function value(id:keyof typeof geometryTargets) {
         const {min,max} = geometryTargets[id];
-        const base = clamp(geo[id.slice(3)]+(offsets[id] || 0)+(hooks.mod?.offset(id) || 0),min,max);
+        const base = clamp(geo[id.slice(3)]+(hooks.mod?.offset(id) || 0),min,max);
         // Speed curves are integrated exactly on the kick timeline. Only
-        // free-running speed and live band changes advance the local clock.
+        // free-running speed and modulation advance the local clock.
         if (id==='geoSpeed') {
           if (hooks.monitor===id) hooks.reading={base,result:base+(hooks.motion?.geoSpeed || 0)};
           return base;
@@ -158,17 +183,34 @@ void main(){
       const repeats = prm.mode!=='gs' && (loop || plan.twisted);
       const tiles = loop || plan.active || repeats ? Math.round(value('geoTiles')) : 1;
       const tube = loop || geo.Shape===1;
-      return draw({ ...params, surface: {
+      const fov = value('geoFov')*D, look = [0,0];
+      let rear = 0;
+      if (!exterior) {
+        tip *= Math.exp(-4*dt);
+        if (Math.abs(tip)<1e-4 || geo.Aim!==2) tip = 0;
+        look[0] = value('geoLookX')*D;
+        look[1] = clamp(ahead()+value('geoLookY')*D,-Math.PI/2,Math.PI/2);
+      }
+      const surface = {
         res: params.uRes, shape: geo.Shape, exterior: geo.Camera, phase: (phase+value('geoTravel')/360)%4,
-        fov: value('geoFov')*D, roll: (value('geoRoll')%360)*D,
+        fov, look, aim: geo.Aim, tip, wind: knots[geo.Knot], turns: geo.Turns,
+        path: knot ? knotPaths[geo.Knot].inverse : geo.Shape===5 ? bottlePath.inverse : undefined,
+        tilt: (exterior ? value('geoTilt') : geo.Tilt)*D, roll: (value('geoRoll')%360)*D };
+      const eye = exterior ? [[1,0,0],[0,1,0],[0,0,1]] : eyeAxes(surface);
+      seen = surface;
+      if (!exterior) {
+        // How much of the cylinder's mesh goes behind the eye: none, half or all, by what the view can reach (with room for the lens).
+        const off = Math.acos(clamp(eye[2][2],-1,1)), reach = Math.atan(1.5*Math.tan(fov/2)*Math.hypot(1,W/H));
+        rear = off+reach<1.5 ? 0 : off-reach>1.65 ? 1 : 0.5;
+      }
+      return draw({ ...params, surface: { ...surface, behind: rear, eyeX: eye[0], eyeY: eye[1], eyeZ: eye[2],
         bend: geo.Shape===2 ? value('geoBend') : geo.Bend,
         tiles: plan.twisted ? (plan.active || repeats ? Math.min(19,2*Math.floor(tiles/2)+1) : 1) : tiles,
         across: plan.active ? plan.transverse : repeats && geo.Shape!==4 ? geo.Across : 1, continuous: plan.active || repeats,
-        tilt: (exterior ? value('geoTilt') : geo.Tilt)*D, distance: exterior ? value('geoDistance') : geo.Distance,
+        distance: exterior ? value('geoDistance') : geo.Distance,
         lobes: tube ? Math.round(value('geoLobes')) : geo.Lobes, depth: tube ? value('geoDepth') : geo.Depth,
-        twists: tube ? Math.round(value('geoTwists')) : geo.Twists, displace: value('geoDisplace'),
-        wind: knots[geo.Knot], radius: knot ? value('geoRadius') : geo.Radius,
-        path: knot ? knotPaths[geo.Knot].inverse : geo.Shape===5 ? bottlePath.inverse : undefined,
+        twists: tube ? Math.round(value('geoTwists')) : geo.Twists, displace: sheet() ? Math.max(0,value('geoDisplace')) : value('geoDisplace'),
+        radius: knot ? value('geoRadius') : geo.Radius,
         softness: value('geoSoft'), boundary: wgx.boundary(),
         // displaced mesh vertices, spread by cells per axis: live stays near the base mesh (dense meshes cost
         // far more than they show at window sizes), a render gets up to one vertex per cell
@@ -199,11 +241,17 @@ void main(){
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
   // ---- controls ----
-  let phase = 0, gpuAvailable = false;
+  let phase = 0, gpuAvailable = false, rolled = 0;   // rolled: the surface's roll on screen in the last frame (rad)
+  let seen: Camera | null = null, tip = 0;   // the last frame's camera; tip: the roll left over when free look began, eased away
   const domainMode = $('domainMode'), ratio = $('domainRatio');
   const geo = { Shape: 0, Camera: 0, Speed: 0, Fov: 0, Roll: 0, Bend: 0, Tiles: 0, Tilt: 0, Distance: 0,
-    Knot: 0, Radius: 0, Lobes: 0, Depth: 0, Twists: 0, Displace: 0, Soft: 0, BC: 0, Travel: 0, Across: 1 };
-  const bg = { kind: 0, a: [0, 0, 0], b: [0, 0, 0], angle: 0, size: 1, blur: 0, light: 1 };
+    Knot: 0, Radius: 0, Lobes: 0, Depth: 0, Twists: 0, Displace: 0, Soft: 0, BC: 0, Travel: 0, Across: 1, Turns: 1, LookX: 0, LookY: 0, Aim: 0 };
+  // On the strip and the bottle, straight ahead is a little down, towards the surface.
+  const ahead = () => geo.Aim ? 0 : geo.Shape===4 ? -0.33 : geo.Shape===5 ? -0.38 : 0;
+  // The strip and the bottle have no inside to push into: their displacement bulges out of both sides (geometry.ts).
+  const sheet = () => geo.Shape===4 || geo.Shape===5;
+  let inward = 0;   // the negative displacement another shape had, put back when leaving
+  const bg = { kind: 0, a: [0, 0, 0], b: [0, 0, 0], angle: 0, size: 1, blur: 0, light: 1, speed: 1, time: 0, waves: 7, reflect: 0, pal: false, lens: false };
   wgx.domain = () => domainPlan(geo,prm.mode==='gs' ? domainMode.value : 'square',
     clamp(+ratio.value || 1,.125,64),geo.Across);
   wgx.metricSettings = plan => {
@@ -213,8 +261,8 @@ void main(){
     $('metricInfo').textContent=available ? 'Grid diffusion' :
       'Grid diffusion. Set both repeat counts to 1 for surface diffusion.';
     if (!available || !$('metricDiffusion').checked) return null;
-    const {Shape,Bend,Knot,Radius}=geo;
-    return {Shape,Bend,Knot,Radius,along:plan.along};
+    const {Shape,Bend,Knot,Radius,Turns}=geo;
+    return {Shape,Bend,Knot,Radius,Turns,along:plan.along};
   };
   $('metricDiffusion').onchange=syncDomain;
   // the flow on the surface itself (a conformal chart; same availability as surface diffusion)
@@ -222,15 +270,30 @@ void main(){
     const available = plan.active && compatibleMetric(geo,plan.along,plan.transverse) && geo.Shape!==0;
     $('metricFlow').disabled=!available;
     if (!available || !$('metricFlow').checked) return null;
-    const {Shape,Bend,Knot,Radius}=geo;
-    return {Shape,Bend,Knot,Radius,along:plan.along};
+    const {Shape,Bend,Knot,Radius,Turns}=geo;
+    return {Shape,Bend,Knot,Radius,Turns,along:plan.along};
   };
   $('metricFlow').onchange=syncDomain;
-  const music = geometryControls();
   domainMode.onchange=()=>{showGeometry(); syncDomain();};
   ratio.onchange=()=>{ratio.value=String(clamp(+ratio.value || 1,.125,64)); syncDomain();};
+  function rangeDisplace() {
+    const el = $('geoDisplace'), min = String(sheet() ? 0 : geometryTargets.geoDisplace.min), v = +el.value;
+    if (el.min===min) return;
+    el.min = min;
+    if (sheet()) inward = Math.min(0,v);
+    el.value = String(sheet() ? Math.abs(v) : inward && v===-inward ? inward : v);
+    geo.Displace = +el.value; $('geoDisplacev').textContent = el.value; fillRange(el);
+  }
+  // The Facing choices a shape has (src/orbit.ts); the others have only the first.
+  const aims = () => geo.Shape===2 ? [0,1] : geo.Shape===5 ? [0,2] : geo.Shape===4 || geo.Shape===6 ? [0,1,2] : [0];
+  function checkAim() {
+    if (!geo.Shape || aims().includes(geo.Aim)) return;
+    for (const id of ['geoAim','geoLookX','geoLookY']) { const el = $(id); el.value = '0'; el.dispatchEvent(new Event(id==='geoAim' ? 'change' : 'input',{bubbles:true})); }
+  }
   function showGeometry() {
+    rangeDisplace();
     gpuAvailable = wgActive();
+    for (const o of $('geoAim').options) o.hidden = !aims().includes(+o.value);
     $('geoShape').disabled = !gpuAvailable;
     $('geoNote').hidden = gpuAvailable;
     const enabled = gpuAvailable && geo.Shape !== 0;
@@ -249,16 +312,18 @@ void main(){
       geo.Tiles=plan.along; $('geoTiles').value=String(geo.Tiles); $('geoTilesv').textContent=String(geo.Tiles);
     }
     const visible = { Bend: geo.Shape === 2, Tiles: loop || odd, Across: (plan.active || repeats) && geo.Shape!==4,
-      Knot: knot, Radius: knot, BC: geo.Shape===4 || geo.Shape===5,
-      Tilt: geo.Camera === 1, Distance: geo.Camera === 1, Lobes: tube, Depth: tube, Twists: tube };
+      Knot: knot, Radius: knot, Turns: geo.Shape===4, BC: sheet(),
+      Tilt: geo.Camera === 1, Distance: geo.Camera === 1, Aim: geo.Camera === 0 && aims().length>1, LookX: geo.Camera === 0, LookY: geo.Camera === 0, Lobes: tube, Depth: tube, Twists: tube };
     $('geoCamera').options[0].textContent = geo.Shape === 4 ? 'Follow strip' : geo.Shape === 5 ? 'Follow bottle' : 'Interior';
     for (const key of Object.keys(geo)) {
       if (key !== 'Shape') $('geo'+key).closest('.row').hidden = !enabled || visible[key] === false;
     }
     $('bgSec').hidden = !enabled;
-    for (const [id, kinds] of [['bgColor', [1, 2, 3]], ['bgColor2', [2, 3]], ['bgAngle', [2]], ['bgSize', [4]], ['bgBlur', [4]], ['bgLight', [1, 2, 3, 4]]] as [string, number[]][])
-      $(id).closest('.row').hidden = !kinds.includes(bg.kind);
-    music.refresh(enabled);
+    canvas.classList.toggle('draggable',enabled);
+    const mirrors = (prm.material === 1 || prm.material === 2) && !(tube && geo.Camera === 0);   // see geometry.ts
+    for (const [id, kinds] of [['bgPal', [1, 2, 3, 5, 6, 7]], ['bgLens', [2, 3, 4, 5, 6, 7]], ['bgColor', bg.pal ? [] : [1, 2, 3, 5, 6, 7]], ['bgColor2', bg.pal ? [] : [2, 3, 5, 6, 7]], ['bgAngle', [2]], ['bgSize', [4, 5, 6, 7]],
+      ['bgSpeed', [5, 6, 7]], ['bgWaves', [7]], ['bgBlur', [4]], ['bgLight', [1, 2, 3, 4, 5, 6, 7]], ['bgReflect', mirrors ? [1, 2, 3, 4, 5, 6, 7] : []]] as [string, number[]][])
+      $(id).closest('.row,.chk').hidden = !kinds.includes(bg.kind);
   }
   for (const key of Object.keys(geo)) {
     const el = $('geo'+key), out = $('geo'+key+'v');
@@ -266,11 +331,12 @@ void main(){
     const update = () => {
       geo[key] = +el.value;
       if (out) out.textContent = el.value + (key === 'Speed' ? '°/s' :
-        ['Roll','Tilt','Fov','Travel'].includes(key) ? '°' : key === 'Distance' ? '×' : '');
+        ['Roll','Tilt','Fov','Travel','LookX','LookY'].includes(key) ? '°' : key === 'Distance' ? '×' : '');
       if (key === 'Shape' || key === 'Camera' || key==='BC') showGeometry();
+      if (key === 'Shape') checkAim();
     };
     el.addEventListener('input', update); el.addEventListener('change', update); update();
-    if (['Shape','Bend','Radius','Knot','Tiles','Across','BC'].includes(key)) el.addEventListener('change',syncDomain);
+    if (['Shape','Bend','Radius','Knot','Turns','Tiles','Across','BC'].includes(key)) el.addEventListener('change',syncDomain);
   }
   showGeometry();
   const bind = (id, key, fmt, parse = parseFloat) => {
@@ -313,12 +379,32 @@ void main(){
     const el = $(id), set = () => { bg[key] = [1, 3, 5].map((i) => parseInt(el.value.slice(i, i + 2), 16) / 255); };
     el.addEventListener('input', set); el.addEventListener('change', set); set();
   }
+  slotIn('bgSpeed', 'speed', (v) => v.toFixed(2) + '×');
+  slotIn('bgWaves', 'waves', (v) => String(Math.round(v)));
+  slotIn('bgReflect', 'reflect', (v) => (v ? Math.round(100 * v) + '%' : 'off'));
+  $('bgPal').addEventListener('change', () => { bg.pal = $('bgPal').checked; showGeometry(); });
+  bg.pal = $('bgPal').checked;
+  $('bgLens').addEventListener('change', () => { bg.lens = $('bgLens').checked; });
+  bg.lens = $('bgLens').checked;
+  $('material').addEventListener('change', showGeometry);
   $('bgKind').addEventListener('change', () => { bg.kind = +$('bgKind').value; showGeometry(); });
   bg.kind = +$('bgKind').value; showGeometry();
   place();
-  // src/render.ts: start the spin and the camera's travel from 0, as a fresh page does
-  function rewind() { st.phase = 0; phase = 0; trails.reset(); }
+  // src/render.ts: start the spin, the camera's travel and the background from 0, as a fresh page does
+  function rewind() { st.phase = 0; phase = 0; tip = 0; bg.time = 0; orbit.reset(); trails.reset(); }
   // the frame ends here: modulated sliders get their base values back
   const applyFrame = (dt) => { try { apply(dt); } finally { hooks.mod?.restore(); } };
-  return { st, on, apply: applyFrame, applyGL, rewind, place };
+  // what src/drag.ts needs to turn a drag into slider moves; null: the picture is flat
+  function camera() {
+    if (!wgActive() || !geo.Shape) return null;
+    return { shape: geo.Shape, exterior: geo.Camera===1, fov: geo.Fov*Math.PI/180, roll: rolled-tip, pitch: ahead()+geo.LookY*Math.PI/180 };
+  }
+  // The hand takes over the camera: where the view turns with the surface, change to free look without a jump. Returns
+  // the new values of the look sliders (°), or null when nothing has to change.
+  function takeOver() {
+    if (geo.Aim===2 || !aims().includes(2) || !seen || seen.exterior || seen.shape!==geo.Shape) return null;
+    const [x,y,roll] = freeLook(seen);
+    return { x: x*180/Math.PI, y: y*180/Math.PI, start: () => { tip = roll; } };
+  }
+  return { st, on, apply: applyFrame, applyGL, rewind, place, camera, takeOver };
 })();

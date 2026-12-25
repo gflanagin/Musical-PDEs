@@ -26,6 +26,7 @@ function settingsOf(s: Scene) {
   }
   if (s.man) { all.audioFK = false; all.man = { ...freshMan(), [s.kin]: s.man }; }
   if (s.swing != null) all.kapM = { ...freshKap(), [s.kin]: s.swing };
+  all.mod = s.mod;
   return all;
 }
 

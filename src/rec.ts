@@ -3,7 +3,7 @@ import { $ } from './config.ts';
 import { audio } from './audio.ts';
 import { canvas, state, wgActive, wgx } from './gpu.ts';
 import { step } from './sim.ts';
-import { fmtT, resize, start } from './ui.ts';
+import { fmtT, start, ui } from './ui.ts';
 import { loop } from './boot.ts';
 import { vj } from './vj.ts';
 import { saveBlob } from './desktop.ts';
@@ -29,7 +29,7 @@ export const rec = (() => {
     'video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
   const mimeType = () => (typeof MediaRecorder === 'undefined' || !HTMLCanvasElement.prototype.captureStream) ? ''
     : TYPES.find((t) => MediaRecorder.isTypeSupported(t)) || '';
-  let mr = null, out = null, cx = null, track = null, aDest = null, chunks = [], t0 = 0, timer = 0, aspect = 1, busy = false, endStop = false;
+  let mr = null, out = null, cx = null, track = null, aDest = null, chunks = [], t0 = 0, timer = 0, aspect = 1, busy = false, endStop = false, stopAt = Infinity;
 
   // largest centred rectangle of aspect a (width / height) inside the canvas, in canvas pixels, even sizes (H.264)
   function crop(a) {
@@ -76,21 +76,24 @@ export const rec = (() => {
   // one video frame: called by the frame loop after step() has drawn
   function frame() {
     if (!mr || !cx || mr.state === 'paused') return;
+    if (audio.time >= stopAt) return end();
     const [x, y, w, h] = crop(aspect);
     cx.drawImage(wgActive() ? wgx.canvas : canvas, x, y, w, h, 0, 0, out.width, out.height);
     if (track.requestFrame) track.requestFrame();
   }
 
-  async function begin({ restart = st.restart } = {}) {
+  // span: only this stretch of the song, at the picture's own shape (src/clip.ts without WebGPU)
+  async function begin({ restart = st.restart, span = null }: { restart?: boolean, span?: [number, number] } = {}) {
     if (mr || busy) return;
     const type = mimeType();
     if (!type) return say('This browser cannot record video. Try Chrome, Edge, Safari or Firefox.');
     busy = true;
     try {
       await audio.init();
-      if (restart && audio.buffer) start();   // the song from 0:00, with fresh seeds and statistics
+      if (span) { audio.setRange(null); audio.play(span[0]); ui.sync(); stopAt = span[1]; }
+      else if (restart && audio.buffer) start();   // the song from 0:00, with fresh seeds and statistics
       endStop = !!audio.buffer && audio.playing && !audio.loop;
-      aspect = ASPECT[st.frame] || canvas.width / canvas.height;
+      aspect = (!span && ASPECT[st.frame]) || canvas.width / canvas.height;
       const [, , w, h] = crop(aspect);
       out = document.createElement('canvas'); out.width = w; out.height = h;
       cx = out.getContext('2d', { alpha: false });
@@ -132,7 +135,7 @@ export const rec = (() => {
     clearInterval(timer); timer = 0;
     if (aDest && audio.out) { try { audio.out.disconnect(aDest); } catch (e) {} }
     if (track) track.stop();
-    mr = null; out = null; cx = null; track = null; chunks = []; endStop = false;
+    mr = null; out = null; cx = null; track = null; chunks = []; endStop = false; stopAt = Infinity;
     show();
   }
   const toggle = () => (mr ? end() : begin());

@@ -59,6 +59,18 @@ export function loadRoutes(list: any): Route[] {
   return out;
 }
 
+// Files from before modulation had "Geometry by audio band": one destination and offset per band, scaled by the band's
+// strength. The same as routes. c: the file's controls; range: a slider's length.
+export function geoBandRoutes(c: Record<string, any>, range: (id: string) => number) {
+  const out: Record<string, any[]> = {};
+  if (c.geoAudio !== false) for (let i = 0; i < 6; i++) {
+    const id = c['geoBand' + i], span = id && range(id); if (!span) continue;
+    const amt = +(c['geoAmount' + i] ?? NaN) * +(c['g' + i] ?? 1) / span;
+    (out[id] ||= []).push({ src: 'b' + i, amt: Number.isFinite(amt) ? amt : 0.1, ms: 0 });   // the oldest files lost the amount
+  }
+  return out;
+}
+
 // ---- oscillators: functions of the phase in periods, so a seek or a render lands on the same value ----
 function hash(n: number, seed: number) {   // → [−1, 1)
   let h = Math.imul(n | 0, 0x9e3779b1) ^ Math.imul(seed | 0, 0x85ebca6b);

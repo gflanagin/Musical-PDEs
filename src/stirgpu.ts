@@ -13,7 +13,8 @@
 // buffers are laid out as readPixels returns a texture (row-major from row 0).
 // ---------------------------------------------------------------------------
 import { RD } from './rd.ts';
-import { surfaceShader, surfaceLight, strips, segments } from './geometry.ts';
+import { surfaceShader, mirror, noMirror, surfaceLight, strips, segments } from './geometry.ts';
+import { scenery, sceneryFields } from './scenery.ts';
 import { uniformPath } from './domain.ts';
 import { surfaceMetric, type MetricSettings } from './metric.ts';
 
@@ -60,7 +61,7 @@ const SPEC = {
   surface: layout([['res','v2'], ['shape','i'], ['exterior','i'], ['phase','f'], ['fov','f'], ['roll','f'],
     ['bend','f'], ['tiles','f'], ['tilt','f'], ['distance','f'], ['lobes','f'], ['depth','f'], ['twists','f'],
     ['displace','f'], ['wind','v2'], ['radius','f'], ['copies','f'], ['clipScale','v2'], ['boundary','i'], ['across','f'],
-    ['material','i'], ['angle','f'], ['focus','f'], ['grid','v2']]),
+    ['material','i'], ['angle','f'], ['focus','f'], ['grid','v2'], ['turns','f'], ['behind','f'], ['eyeX','v3'], ['eyeY','v3'], ['eyeZ','v3']]),
   blur: layout([['step','v2'], ['sigma','f'], ['taps','i']]),
   trk: layout([['uH','f'], ['uDt','f'], ['uSeed','f'], ['uNG','f'], ['uPush','v2'], ['uSub','i']]),
   pt: layout([['uRes','v2'], ['uT0','v2'], ['uZoom','f'], ['uWs','f'], ['uUs','f'], ['uA','f'], ['uHue','f'],
@@ -879,15 +880,18 @@ function heightOnly(code: string) {
     '\n@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f { return vec4f(gbufferAt(pos).rest.a,0.0,0.0,1.0); }';
 }
 // How many times the picture repeats along and around a surface (as `span` in geometry.ts; the inside of
-// the tunnel reaches z = 64 s²).
+// the tunnel reaches z = 64, and as far behind the eye when that is in view).
 function meshSpan(p, copies: number) {
   let s = [2, 2];
-  if (p.shape === 1) s = [(p.exterior === 0 ? 64 : 6)/(2*Math.PI)*copies, copies];
+  if (p.shape === 1) s = [(p.exterior === 0 ? p.behind === 0.5 ? 128 : 64 : 6)/(2*Math.PI)*copies, copies];
   if (p.shape === 3) s[1] = 1;
   if (p.shape === 2 || p.shape === 6) s = [p.tiles*copies, (p.across || 1)*copies];
   if (p.boundary) s = [0.5*p.tiles, p.across || 1];
   return s;
 }
+// The background's parameters (src/scenery.ts), a second uniform next to a pass's own.
+const backLayout = layout(sceneryFields);
+export const BACK = { ...backLayout, wgsl: backLayout.wgsl.replace('struct U', 'struct Back').replace('@binding(0) var<uniform> u: U', '@binding(7) var<uniform> back: Back') };
 const COMPUTE = new Set(['trk', 'iseed', 'adv', 'splat', 'rd', 'wave', 'wfill']);
 export const STIR_PASSES = new Set([...COMPUTE, 'draw', 'claf', 'clad', 'sand', 'sseed']);
 
@@ -904,6 +908,7 @@ export class StirGPU {
   declare side: number;
   declare trail: GPUTexture;
   declare picture: GPUTexture;
+  declare back: any;                 // the background's parameters this frame (src/backdrop.ts), null: none
   declare chartSampler: GPUSampler;   // the sampler the last surface read the picture with
   private pathBuffers = new Map<Float32Array,GPUBuffer>();
   private metric: {key:string,buffer:GPUBuffer,substeps:number,limited:boolean} | null = null;
@@ -1217,9 +1222,12 @@ export class StirGPU {
     rp.draw(3); rp.end();
   }
   surface(params, view: GPUTextureView, fmt: GPUTextureFormat, span = params.res, size = params.res) {
-    const key = 'surface:'+fmt;
+    // Only the outside of a shape in Liquid chrome or Obsidian, before a background, with Reflection above 0, reflects.
+    const material = this.look?.uMaterial || 0, inTube = params.exterior === 0 && [1, 2, 6].includes(params.shape);
+    const mirrors = !!this.back?.kind && this.back.reflect > 0 && !inTube && (material === 1 || material === 2);
+    const key = (mirrors ? 'mirror:' : 'surface:')+fmt;
     if (!this.pipes.has(key)) {
-      const module = this.dev.createShaderModule({ label: key, code: SPEC.surface.wgsl + surfaceShader });
+      const module = this.dev.createShaderModule({ label: key, code: SPEC.surface.wgsl + surfaceShader + (mirrors ? BACK.wgsl + mirror + scenery : noMirror) });
       this.pipes.set(key, this.dev.createRenderPipeline({ layout: 'auto', vertex: { module },
         primitive: { topology: 'triangle-strip' },
         depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
@@ -1278,9 +1286,9 @@ export class StirGPU {
       { binding: 1, resource: this.gbuf.tex[0].createView() }, { binding: 2, resource: surfaceSampler },
       { binding: 3, resource: { buffer:pathBuffer } },
       { binding: 4, resource: this.gbuf.tex[1].createView() }, { binding: 5, resource: this.gbuf.tex[2].createView() },
-      { binding: 6, resource: (height || this.hDummy).createView() }
+      { binding: 6, resource: (height || this.hDummy).createView() }, ...(mirrors ? this.backEntries() : [])
     ] }));
-    // A displaced Möbius strip or Klein bottle draws both faces of a thickened sheet (see geometry.ts).
+    // A displaced Möbius strip or Klein bottle draws both faces of a solid sheet (see geometry.ts).
     const faces = params.displace && (params.shape === 4 || params.shape === 5) ? 2 : 1;
     rp.draw(2*(grid[0]+1), grid[1]*faces); rp.end();
   }
@@ -1398,15 +1406,23 @@ export class StirGPU {
     return res.map((r: number, i: number) => Math.max(16, Math.min(max, Math.round(r*cpt[i])))) as number[];
   }
   // The last G-buffer as a flat, repeating picture (src/backdrop.ts): its size in units of its chart's short side,
-  // so that cells come out square, and the sampler that continues it as the surface does.
-  chart() {
+  // so that cells come out square. chartSampler continues it as the surface does.
+  chartTile(): number[] {
     const { kin, kind, params, period } = this.reliefJob, res = params.uRes, bc = this.boundary?.() || 0;
     const n = kind === 'draw' ? [this.ngs, this.rows] : kind === 'clad' ? [1, 1] : [Number(kin), Number(kin)], side = Math.min(n[0], n[1]);
     let tile: number[];
     if (bc) tile = kind === 'draw' ? [2*n[0]/side, n[1]/side] : kind === 'clad' ? [2, 1] : [1, bc === 4 ? 0.5 : 1];
     else if (period) tile = [n[0]*period/side, n[1]*period/side];
     else tile = res.map((r: number) => r/(Math.min(res[0], res[1])*params.uZoom));
-    return { tile, sampler: this.chartSampler as GPUSampler };
+    return tile;
+  }
+  // Bindings of BACK, which the surface and the background pass share. Without a background: zeros and an empty texture.
+  backEntries(): GPUBindGroupEntry[] {
+    this.hDummy ||= this.dev.createTexture({ label: 'no relief', size: [1, 1], format: 'r16float', usage: GPUTextureUsage.TEXTURE_BINDING });
+    this.repeatSampler ||= this.dev.createSampler({ addressModeU: 'repeat', addressModeV: 'repeat',
+      magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear' });
+    return [{ binding: 7, resource: { buffer: this.arena, offset: this.uni(BACK, this.back || {}), size: BACK.size } },
+      { binding: 8, resource: this.back?.caustic || this.hDummy.createView() }, { binding: 9, resource: this.repeatSampler }];
   }
   relief(size: number[], sigma: number[], sampler: GPUSampler) {
     const { kin, kind, field, params, period } = this.reliefJob;

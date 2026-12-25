@@ -18,6 +18,7 @@ import { isDesktop, saveBlob } from './desktop.ts';
 // they are (or as a v7 Studio file set them on import); the Studio lanes, kick track and kick bank play through
 // their usual hooks, on song time. Options override the grids and the look for the render only; everything is
 // put back afterwards.
+// steps: simulation steps per frame, so a 30 fps file moves exactly as the 60 fps picture does.
 //   Same song + settings + Studio data + seed → the same frames (on the same machine and browser).
 // Timing: frame k shows the state after stepping to song time k/fps (features from the audio up to then), at
 // presentation time k/fps − from in the file.
@@ -143,13 +144,14 @@ window.__viz.render = (() => {
     if (rec.on || offline.on || window.__viz.lab?.busy) throw Error('Stop recording, the lab or offline mode first');
     if (studio.armed) throw Error('Disarm Studio recording first');
     const D = buf.duration;
-    const opt = { from: 0, to: D, width: 1080, height: 1920, fps: 60, chem: '2048', flow: 512, smooth: undefined, look: null, seed: 1,
+    const opt = { from: 0, to: D, width: 1080, height: 1920, fps: 60, steps: 1, chem: '2048', flow: 512, smooth: undefined, look: null, seed: 1,
       bitrate: 40e6, quantizer: null, warmup: null, audioBitrate: 256000, keyframe: 2, file: null, encode: true, save: true, hashes: [], grab: [], onProgress: null, ...o };
     opt.chem = String(opt.chem);
     const { from, to, width: W, height: H, fps } = opt;
     if (!(from >= 0 && to > from && to <= D + 1e-6)) throw Error(`Range must be inside 0–${D.toFixed(2)} s`);
     if (!(W > 0 && H > 0 && W % 2 === 0 && H % 2 === 0)) throw Error('Width and height must be even');
     if (!(Number.isInteger(fps) && fps >= 24 && fps <= 120)) throw Error('fps: an integer in 24–120');
+    if (!(Number.isInteger(opt.steps) && opt.steps >= 1 && opt.steps <= 4)) throw Error('steps: an integer in 1–4');
     if (opt.look && ![...$('surfaceLook').options].some((x: any) => x.value === opt.look)) throw Error('Unknown look: ' + opt.look);
     // quantizer (0–51, lower = better): constant quality, no bitrate cap (WebCodecs bitrateMode 'quantizer'). Fine
     // reaction–diffusion texture is close to noise for H.264: at 1080 × 1920 × 60 a faithful copy takes ~350–750
@@ -204,7 +206,9 @@ window.__viz.render = (() => {
       // warm-up: the simulation starts this long before `from` (null: at the song's start). Lanes, kick track
       // and kick moves are functions of song time, so they pick up anywhere; the audio features and the
       // pattern settle during the warm-up.
-      const start = opt.warmup === null || opt.warmup === undefined ? 0 : Math.max(0, from - Math.max(0, +opt.warmup));
+      const f0 = Math.round(from * fps), f1 = Math.round(to * fps), dt = 1 / fps;
+      const k0 = opt.warmup === null || opt.warmup === undefined ? 0 : Math.min(f0, Math.round(Math.max(0, from - Math.max(0, +opt.warmup)) * fps));
+      const start = k0 / fps;   // on a frame: the kick detector must never be asked for a time before its start
       log.start = start;
       Object.assign(offline, { buf, t: 0, det: null, pos: 0, mix: true, on: true });
       offline.seek(start);
@@ -240,16 +244,19 @@ window.__viz.render = (() => {
         });
         venc.configure(vcfg);
       }
-      const f0 = Math.round(from * fps), f1 = Math.round(to * fps), k0 = Math.min(f0, Math.round(start * fps)), dt = 1 / fps, hashAt = new Set(opt.hashes), reads = [];
+      const hashAt = new Set(opt.hashes), reads = [];
       let tPrev = performance.now(), fPrev = k0, rate = 0, maxSub = 0;
       const tLoop = tPrev;
       for (let k = k0; k < f1; k++) {
         if (cancel) throw Error('Render cancelled');
         if (encErr) throw encErr;
         if (!wgx.on) throw Error('The GPU device was lost');
-        offline.t = k * dt;
-        wgx.gf.unlimited = 4 * wgx.gf.maxSub;   // the flow at full speed: no GPU time limit (a domain change rebuilds gf)
-        step(dt); lens.apply(dt); wgx.st.flush();
+        for (let j = k === k0 ? 0 : opt.steps - 1; j >= 0; j--) {   // the first frame is the start itself
+          offline.t = (k * opt.steps - j) / (fps * opt.steps);
+          wgx.gf.unlimited = 4 * wgx.gf.maxSub;   // the flow at full speed: no GPU time limit (a domain change rebuilds gf)
+          step(dt / opt.steps); lens.apply(dt / opt.steps); wgx.st.flush();
+          if (j) { await wgx.dev.queue.onSubmittedWorkDone(); await yieldTask(); }   // the flow's readings arrive between steps, as they do at 60 fps
+        }
         if (k >= f0) {
           const i = k - f0;
           if (venc) {
@@ -296,7 +303,7 @@ window.__viz.render = (() => {
         const tick = () => ui_.say(`Saving the file (${mb} MB): the browser checks it before it appears · ${mmss((performance.now() - tClose) / 1000)}`);
         tick(); const timer = setInterval(tick, 1000);
         $('renderCancel').style.display = 'none';
-        try { log.saved = await sink.close(header, moov, fileName(W, H), opt.save); } finally { clearInterval(timer); }
+        try { log.saved = await sink.close(header, moov, opt.name || fileName(W, H), opt.save); } finally { clearInterval(timer); }
         log.closeSeconds = (performance.now() - tClose) / 1000;
       }
       log.seconds = (performance.now() - t0) / 1000;
@@ -343,8 +350,8 @@ window.__viz.render = (() => {
   const fields = { size: $('rdSize'), chem: $('rdChem'), flow: $('rdFlow'), look: $('rdLook'), quality: $('rdQuality'), warm: $('rdWarm'), seed: $('rdSeed') };
   const defaults = { size: '1080x1920', chem: '2048', flow: '512', look: '', quality: 'q20', warm: '10', seed: '1' };
   // Mbit/s measured at 1080 × 1920 × 60 on dense Industrial frames (size estimates only; it depends on the picture)
-  const RATE = { q16: 750, q20: 420, b40: 40 };
-  const estimateMB = (o: any) => (o.to - o.from) * (RATE[fields.quality.value] * o.width * o.height / (1080 * 1920) * 1e6 + 192000) / 8e6;
+  const RATE = { 16: 750, 20: 420 };
+  const estimateMB = (o: any) => (o.to - o.from) * ((o.quantizer == null ? o.bitrate : RATE[o.quantizer] * 1e6 * o.width * o.height / (1080 * 1920) * (o.fps || 60) / 60) + 192000) / 8e6;
   function read() {
     const D = audio.buffer?.duration || 0, from = parseT($('rdFrom').value), to = parseT($('rdTo').value);
     const [width, height] = fields.size.value.split('x').map(Number);
@@ -393,14 +400,20 @@ window.__viz.render = (() => {
     prefs.smooth = opts.smooth;
     if (songKey()) prefs.ranges[songKey()] = { from: opts.from, to: opts.to };
     try { localStorage.setItem(LS, JSON.stringify(prefs)); } catch {}
+    await save(opts, true);
+  }
+  // Render to a file. ask: choose where first; otherwise only for a video too big to keep in memory.
+  async function save(opts: any, ask = false) {
+    const say = (s: string) => { note.textContent = s; $('status').textContent = s; };
     let file = null;
-    const picker = (window as any).showSaveFilePicker;
-    if (picker) {
-      try { file = await picker({ suggestedName: fileName(opts.width, opts.height), types: [{ description: 'MP4 video', accept: { 'video/mp4': ['.mp4'] } }] }); }
+    const picker = (window as any).showSaveFilePicker, big = estimateMB(opts) * 1e6 > .6 * MEM_MAX;
+    if (big && !picker && estimateMB(opts) * 1e6 > MEM_MAX) return say('This video is too big to keep in memory. Pick a smaller quality or a shorter range.');
+    if (picker && (ask || big)) {
+      try { file = await picker({ suggestedName: opts.name || fileName(opts.width, opts.height), types: [{ description: 'MP4 video', accept: { 'video/mp4': ['.mp4'] } }] }); }
       catch (e) {
         if (e?.name === 'AbortError') return;   // cancelled: stay in the dialog
         // refused: keep it in memory, if it fits
-        if (estimateMB(opts) * 1e6 > MEM_MAX) { note.textContent = `The save window failed (${e?.message || e}), and this video is too big to keep in memory. Pick Small or a shorter range.`; return; }
+        if (estimateMB(opts) * 1e6 > MEM_MAX) return say(`The save window failed (${e?.message || e}), and this video is too big to keep in memory. Pick a smaller quality or a shorter range.`);
       }
     }
     closeDlg();
@@ -409,7 +422,7 @@ window.__viz.render = (() => {
     try {
       const l = await run({ ...opts, file });
       const where = l.saved === null ? 'not saved' : l.saved ? `saved “${l.saved}”` : 'saved to Downloads';
-      status.textContent = `Render ${where} (${mmss(opts.to - opts.from)}, ${(l.bytes / 1048576).toFixed(0)} MB, took ${mmss(l.seconds)}).`;
+      status.textContent = `Render ${where} (${mmss(opts.to - opts.from)}, ${(l.bytes / 1048576).toFixed(0)} MB, took ${mmss(l.seconds)}).` + (l.warning ? ' It has no sound: this browser cannot encode AAC.' : '');
     } catch (e) {
       status.textContent = 'Render stopped: ' + (e?.message || e);
     }
@@ -421,5 +434,5 @@ window.__viz.render = (() => {
   // keys typed here are the dialog's, not shortcuts (E, S, Space, …)
   dlg.addEventListener('keydown', (e: any) => { e.stopPropagation(); if (e.key === 'Escape') closeDlg(); if (e.key === 'Enter' && e.target.tagName === 'INPUT') startFromDialog(); });
 
-  return { run, cancel() { cancel = true; }, get busy() { return busy; }, get log() { return last; }, open: openDlg };
+  return { run, save, estimateMB, cancel() { cancel = true; }, get busy() { return busy; }, get log() { return last; }, open: openDlg };
 })();

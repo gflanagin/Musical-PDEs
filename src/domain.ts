@@ -1,7 +1,8 @@
 // Chart sizes in the undeformed geometry. Camera motion and audio modulation
 // never enter this calculation.
 export const knots = [[2,3], [2,5], [3,4], [3,5]];
-export type ShapeSettings = {Shape:number, Bend:number, Radius:number, Knot:number, Tiles:number, BC:number};
+export type ShapeSettings = {Shape:number, Bend:number, Radius:number, Knot:number, Tiles:number, BC:number,
+  Turns?:number};   // half twists of the Möbius strip, odd
 
 // Invert cumulative length once per path. The sample count is divisible
 // by both mesh densities (384 and 768) and all bottle profile intervals.

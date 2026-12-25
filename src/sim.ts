@@ -207,9 +207,6 @@ export function retuneBands({id, mode, max}, modulated = false) {
 // Resolve shared controls once per frame, before any gain ranking or plate sampling.
 // Restore the slider-defined shells on the first frame after custom playback stops.
 let gains:number[], bandsActive = false;
-export function geometryBand(i:number) {
-  return (audio.playing || offline.on) && !hooks.preview ? clamp((gains || prm.gain)[i]*feat.env[i],0,1) : 0;
-}
 function updateBands(active:boolean) {
   gains = active ? prm.gain.map((g,i) => response(('g'+i) as Target,g)) : prm.gain;
   if (active || bandsActive) for (const map of spatialMaps) retuneBands(map,active);

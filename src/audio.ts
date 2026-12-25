@@ -14,6 +14,8 @@ import { last, loop } from './boot.ts';
 export const audio: any = {
   ctx: null, analyser: null, out: null, src: null, buffer: null,
   playing: false, startedAt: 0, offset: 0, loop: false, name: '',
+  // a stretch [from, to) that playback repeats once it is inside it (src/clip.ts); looping: the one the source repeats now
+  range: null, looping: null,
   async init() {
     if (!this.ctx) {
       this.ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -46,6 +48,7 @@ export const audio: any = {
     if (offline.on) return offline.t;
     if (!this.buffer) return 0;
     const t = this.playing ? this.ctx.currentTime - this.startedAt : this.offset;
+    if (this.playing && this.looping) { const [a, b] = this.looping; return t < b ? t : a + (t - a) % (b - a); }
     return this.loop ? t % this.duration : Math.min(t, this.duration);
   },
   play(at) {
@@ -54,11 +57,21 @@ export const audio: any = {
     if (at !== undefined) this.offset = at;
     if (this.offset >= this.duration) this.offset = 0;
     const src = this.ctx.createBufferSource();
-    src.buffer = this.buffer; src.loop = this.loop;
+    src.buffer = this.buffer; this.repeat(src, this.offset);
     src.connect(this.analyser);
     src.start(0, this.offset);
     src.onended = () => { if (this.src === src) { this.playing = false; this.offset = 0; this.src = null; ui.sync(); if (this.onEnd) this.onEnd(); } };
     this.src = src; this.startedAt = this.ctx.currentTime - this.offset; this.playing = true;
+  },
+  repeat(src, t) {
+    const r = this.range, on = !!r && t >= r[0] && t < r[1];
+    this.looping = on ? r : null;
+    src.loopStart = on ? r[0] : 0; src.loopEnd = on ? r[1] : 0; src.loop = on || this.loop;
+  },
+  setRange(r) {   // also while playing, without a gap
+    const t = this.time;
+    this.range = r;
+    if (this.playing && this.src) { this.startedAt = this.ctx.currentTime - t; this.repeat(this.src, t); }
   },
   pause() { if (!this.playing) return; this.offset = this.time; this.stopSrc(); this.playing = false; },
   stopSrc() { if (this.src) { const s = this.src; this.src = null; s.onended = null; try { s.stop(); } catch (e) {} } },

@@ -1,4 +1,4 @@
-import './lens.ts';   // load order: the previous module first (see src/main.ts)
+import './drag.ts';   // load order: the previous module first (see src/main.ts)
 import { BRU } from './rd.ts';
 import { MusicLab, analyze } from './music.ts';
 import { audio, feat, offline } from './audio.ts';

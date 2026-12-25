@@ -115,6 +115,8 @@ struct Vertex {
   @location(4) pu: vec3f,      // ∂p/∂(picture texel), undisplaced
   @location(5) pv: vec3f,
   @location(6) disp: f32,      // displacement along n per unit height
+  @location(7) t: f32,         // 0…1 across the chart
+  @location(8) @interpolate(flat) face: f32,
 }
 fn turn(p: vec2f, a: f32) -> vec2f {
   return vec2f(cos(a)*p.x-sin(a)*p.y, sin(a)*p.x+cos(a)*p.y);
@@ -135,13 +137,13 @@ fn knot(a: f32) -> Frame {
   let z = normalize(along(v.x)*h*u.wind.x + (up*cos(v.y)-r*sin(v.y))*u.wind.y);
   return Frame(r*h+up*sin(v.y),mat3x3f(x,cross(z,x),z));
 }
-// A half-turn frame for the ribbon.
+// The Möbius strip's frame: u.turns (odd) half turns per lap.
 fn halfFrame(a: f32, offset: f32) -> Frame {
-  let c = cos(0.5*a);
-  let d = sin(0.5*a);
+  let c = cos(0.5*u.turns*a);
+  let d = sin(0.5*u.turns*a);
   let x = radial(a)*c+up*d;
   let y = up*c-radial(a)*d;
-  let z = normalize(along(a)*(3.0+offset*c)+0.5*offset*y);
+  let z = normalize(along(a)*(3.0+offset*c)+0.5*u.turns*offset*y);
   return Frame(radial(a)*3.0+x*offset,mat3x3f(x,cross(z,x),z));
 }
 // Profile in (x,y,radius). The neck pierces the shoulder, bends underneath
@@ -179,9 +181,18 @@ fn bottleFrame(s: f32, b: f32) -> Frame {
   let y = normalize(cross(f,v));
   return Frame(bottlePoint(s,b),mat3x3f(cross(y,f),y,f));
 }
+// Height along the cylinder. From inside it runs from the eye to 64 ahead; with the camera turned (u.behind), the share
+// u.behind of the mesh covers as much behind the eye. The small linear term keeps the tangent at the eye nonzero.
+fn cylinderZ(s: f32) -> f32 {
+  if (u.exterior != 0) { return 6.0*s-3.0; }
+  if (u.behind == 0.0) { return 64.0*s*s; }
+  let q = s-u.behind;
+  let r = abs(q)/select(u.behind,1.0-u.behind,q>0.0);
+  return sign(q)*64.0*r*(0.03+0.97*r);
+}
 fn uvAt(s: f32, t: f32) -> vec2f {
   let inside = u.exterior == 0;
-  let z = select(6.0*s-3.0,64.0*s*s,inside);
+  let z = cylinderZ(s);
   var uv = vec2f(2.0*s,2.0*t);
   // Whole periods around the tube and square tiles along it. The phase wraps at 4, which is 5 periods here.
   if (u.shape==1) { uv = vec2f(z/tau+select(0.0,u.phase*1.25,inside),t)*u.copies; }
@@ -190,6 +201,18 @@ fn uvAt(s: f32, t: f32) -> vec2f {
   if (u.shape==6) { uv = vec2f(s*u.tiles,t*u.across)*u.copies; }
   if (u.boundary!=0) { uv = vec2f(0.5*s*u.tiles,t*u.across); }
   return uv;
+}
+// Is the surface drawn as a solid sheet, both faces of it? (displaced strip or bottle)
+fn solid() -> bool { return u.displace!=0.0 && (u.shape==4 || u.shape==5); }
+// The strip's thickness goes to 0 at its two edges along a quarter ellipse, so its faces close into one rounded
+// band. Returns the profile and its derivative in t.
+fn rim(t: f32) -> vec2f {
+  if (u.shape!=4) { return vec2f(1.0,0.0); }
+  let width = 0.1+0.25*u.displace;   // as a share of the strip's width
+  let x = 1.0-min(t,1.0-t)/width;
+  if (x<=0.0) { return vec2f(1.0,0.0); }
+  let y = sqrt(max(1.0-x*x,0.0));
+  return vec2f(y,select(-1.0,1.0,t<0.5)*x/(width*max(y,0.02)));
 }
 struct Placed { p: vec3f, n: vec3f, fade: f32 }
 // The surface point in camera space: relief scales tube radii (orientable surfaces), thick offsets a face of
@@ -201,7 +224,7 @@ fn place(s: f32, t: f32, relief: f32, thick: f32, face: f32, needN: bool) -> Pla
   let ring = vec2f(cos(b),sin(b));
   let inside = u.exterior == 0;
   let tube = u.shape==1 || u.shape==2 || u.shape==6;
-  let z = select(6.0*s-3.0,64.0*s*s,inside);
+  let z = cylinderZ(s);
   var radius = select(1.0+relief,1.0,u.shape==4 || u.shape==5);
   if (tube) {
     let twist = select(a, z*0.5, u.shape==1);
@@ -231,8 +254,7 @@ fn place(s: f32, t: f32, relief: f32, thick: f32, face: f32, needN: bool) -> Pla
     bound = 4.0+u.radius;
     if (inside) {
       let eye = knot(tau*pathParameter(fract(u.phase)));
-      p = transpose(eye.basis)*(p-eye.origin);
-      n = transpose(eye.basis)*n;
+      p -= eye.origin;
     }
   } else if (u.shape==5) {
     let meridian = pathParameter(s);
@@ -242,23 +264,17 @@ fn place(s: f32, t: f32, relief: f32, thick: f32, face: f32, needN: bool) -> Pla
     bound = 3.55;
     if (inside) {
       let eye = bottleFrame(pathParameter(u.phase),0.0);
-      p = transpose(eye.basis)*(p+vec3f(0.32,-0.4,0)-eye.origin);
-      p = vec3f(p.x,turn(p.yz-vec2f(0.52,0),-0.38));
-      n = transpose(eye.basis)*n;
-      n = vec3f(n.x,turn(n.yz,-0.38));
+      p += vec3f(0.32,-0.4,0)-eye.origin-0.52*eye.basis[1];
     }
   } else {
     let frame = halfFrame(a,0.0);
-    n = normalize(cross(along(a)*(3.0+(2.0*t-1.0)*cos(a*0.5))
-        +frame.basis[1]*(t-0.5),frame.basis[0]));
+    n = normalize(cross(along(a)*(3.0+(2.0*t-1.0)*cos(a*0.5*u.turns))
+        +frame.basis[1]*u.turns*(t-0.5),frame.basis[0]));
     p = frame.origin+frame.basis[0]*(2.0*t-1.0)+face*thick*n;
     bound = 4.2;
     if (inside) {
       let eye = halfFrame(angle,0.0);
-      p = transpose(eye.basis)*(p-eye.origin);
-      p = vec3f(p.x,turn(p.yz-vec2f(0.65,0),-0.33));
-      n = transpose(eye.basis)*n;
-      n = vec3f(n.x,turn(n.yz,-0.33));
+      p -= eye.origin+0.65*eye.basis[1];
     }
   }
   var fade = 1.0;
@@ -270,8 +286,11 @@ fn place(s: f32, t: f32, relief: f32, thick: f32, face: f32, needN: bool) -> Pla
     n = vec3f(n.x,turn(n.yz,tilt));
     let aspect = u.res.x/u.res.y;
     p.z += bound*sqrt(1.0+pow(1.55/min(aspect,1.0),2.0))*u.distance;
-  } else if (u.shape != 3) {
-    fade = 1.0-smoothstep(1.0,select(12.0,38.0,u.shape==1),p.z);
+  } else {
+    // The camera's axes in the shape's space (eyeAxes in src/orbit.ts).
+    p = vec3f(dot(u.eyeX,p),dot(u.eyeY,p),dot(u.eyeZ,p));
+    n = vec3f(dot(u.eyeX,n),dot(u.eyeY,n),dot(u.eyeZ,n));
+    if (u.shape != 3) { fade = 1.0-smoothstep(1.0,select(12.0,38.0,u.shape==1),p.z); }
   }
   return Placed(p,n,fade);
 }
@@ -291,10 +310,10 @@ fn place(s: f32, t: f32, relief: f32, thick: f32, face: f32, needN: bool) -> Pla
   if (u.displace!=0.0) {
     let avg = heightAt(uv);
     relief = u.displace*(avg-0.5);
-    // A scalar times a normal is not defined on a non-orientable surface, but a thickness is: the strip
-    // and the bottle become sheets of half-thickness thick, drawn as both faces p ± thick·n (the
-    // orientation double cover, where n flips once per lap). Negative values thicken the background.
-    thick = 0.5*abs(u.displace)*select(1.0-avg,avg,u.displace>0.0);
+    // A scalar times a normal is not defined on a non-orientable surface, but a thickness is: the pattern
+    // bulges out of both sides of the strip and the bottle, drawn as both faces p ± thick·n (the
+    // orientation double cover, where n flips once per lap). There is no inward, so u.displace ≥ 0 here.
+    thick = 0.5*u.displace*max(avg,0.0)*rim(t).x;
   }
   let here = place(s,t,relief,thick,face,true);
   var out = face*normalize(here.n);
@@ -324,7 +343,7 @@ fn place(s: f32, t: f32, relief: f32, thick: f32, face: f32, needN: bool) -> Pla
   let aspect = u.res.x/u.res.y;
   let xy = turn(p.xy,u.roll)/vec2f(tangent*aspect,tangent);
   // Expand the frustum for lens warps without changing the camera's aspect or framing.
-  return Vertex(vec4f(xy*u.clipScale,p.z-0.025,p.z),uv,here.fade,p,out,pu,pv,rate);
+  return Vertex(vec4f(xy*u.clipScale,p.z-0.025,p.z),uv,here.fade,p,out,pu,pv,rate,t,face);
 }
 @fragment fn fs(v: Vertex, @builtin(front_facing) front: bool) -> @location(0) vec4f {
   let g0 = textureSample(picture,linear,v.uv);
@@ -336,9 +355,12 @@ fn place(s: f32, t: f32, relief: f32, thick: f32, face: f32, needN: bool) -> Pla
   // its CCW triangles are the inside wall. Hide the outside of overlapping bends.
   let inTube = u.exterior == 0 && (u.shape == 1 || u.shape == 2 || u.shape == 6);
   if (inTube && !front) { discard; }
+  // Of a solid sheet only the outside is visible. Where it is thin its faces nearly coincide.
+  let sheet = solid();
+  if (sheet && front != (v.face>0.0)) { discard; }
   // v.n is from the undisplaced surface. Its dot with V can cross zero on a
   // visible crest, flipping the lighting mid-wave if we use it to choose sides.
-  let side = select(-1.0,1.0,!inTube && dot(outward,V)>=0.0);
+  let side = select(-1.0,1.0,!inTube && (sheet || dot(outward,V)>=0.0));
   let nf = side*outward;
   // Bump normal n − ∇H with the metric of the undisplaced surface (g_ij = ∂_i p·∂_j p per texel).
   // The draw pass stores the slope of the height in texel units of height, so it scales with the
@@ -351,13 +373,19 @@ fn place(s: f32, t: f32, relief: f32, thick: f32, face: f32, needN: bool) -> Pla
     if (v.disp != 0.0) {
       // The gradient of the same spline the vertices follow, per height texel, then per picture texel.
       let da = slopeAt(v.uv)*vec2f(textureDimensions(height))/vec2f(textureDimensions(picture));
-      dH += side*v.disp*da;
+      let edge = rim(v.t);
+      dH += side*v.disp*edge.x*da;
+      if (edge.y != 0.0) {
+        let texels = select(2.0,u.across,u.boundary!=0)*f32(textureDimensions(picture).y);
+        dH.y += v.disp*max(heightAt(v.uv),0.0)*edge.y/texels;
+      }
     }
     N = normalize(nf-((G*dH.x-F*dH.y)*v.pu+(E*dH.y-F*dH.x)*v.pv)/det);
   }
   // One light, fixed relative to the camera (Orbit turns it about the view axis), as in the flat picture.
   let L = normalize(vec3f(turn(vec2f(-0.45,0.55),u.angle),-0.75));
-  let paint = lightSurface(g1.rgb,g2.w,N,V,L,g2.z,u.material);
+  var paint = lightSurface(g1.rgb,g2.w,N,V,L,g2.z,u.material);
+  paint = mirrored(paint,g1,nf,N,V,L);
   var shade = 1.0;
   if (u.exterior != 0) { shade = 0.52+0.48*max(0.0,dot(nf,L)); }
   var col = (g0.rgb*shade+g1.a*paint)*v.fade;
@@ -368,4 +396,21 @@ fn place(s: f32, t: f32, relief: f32, thick: f32, face: f32, needN: bool) -> Pla
   }
   // Premultiplied: alpha 0 is where the background shows (src/backdrop.ts).
   return vec4f(pow(max(col,vec3f(0.0)),vec3f(0.9)),pow(max(v.fade,0.0),0.9));
+}`;
+// Liquid chrome and Obsidian mirror the background: back.reflect mixes their studio light with it. The background is
+// a plane; a ray r leaves the shape to any side, so the half space behind the camera shows it mirrored.
+// The scenery is a lot of shader, so it is only compiled in when something reflects (surface() in src/stirgpu.ts).
+export const noMirror = `
+fn mirrored(col: vec3f, base: vec4f, nf: vec3f, N: vec3f, V: vec3f, L: vec3f) -> vec3f { return col; }`;
+export const mirror = `
+fn mirrored(col: vec3f, base: vec4f, nf: vec3f, N: vec3f, V: vec3f, L: vec3f) -> vec3f {
+  // The pattern's bumps only bend the reflection where there is pattern.
+  let r = reflect(-V,normalize(mix(nf,N,clamp(base.a,0.0,1.0))));
+  let q = 0.6*r.xy;
+  let room = scenery(q,max(back.pixel,0.7*max(length(dpdx(q)),length(dpdy(q)))));
+  let spec = pow(max(dot(reflect(-L,N),V),0.0),28.0);
+  let fresnel = pow(1.0-clamp(dot(N,V),0.0,1.0),3.0);
+  var lit = mix(vec3f(0.86,0.91,1.0),base.rgb,0.36)*(0.05+0.25*max(dot(N,L),0.0)+1.25*room)+0.45*spec;
+  if (u.material==2) { lit = base.rgb*(0.05+0.14*max(dot(N,L),0.0))+room*(0.45+0.75*fresnel)+0.6*spec*spec; }
+  return mix(col,lit,back.reflect);
 }`;

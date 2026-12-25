@@ -2,7 +2,7 @@ import { bottlePath, knots, knotPaths, surfaceAspect } from './domain.ts';
 import type { ShapeSettings } from './domain.ts';
 
 const tau = 2*Math.PI;
-export type MetricSettings = Pick<ShapeSettings,'Shape'|'Radius'|'Knot'|'Bend'> & {along:number};
+export type MetricSettings = Pick<ShapeSettings,'Shape'|'Radius'|'Knot'|'Bend'|'Turns'> & {along:number};
 
 // A single chemistry cell can only represent multiple points if their
 // metrics agree. Knot coefficients repeat once for each poloidal turn.
@@ -22,7 +22,7 @@ function parameter(table:Float32Array,s:number) {
 function column(g:MetricSettings,s:number) {
   switch(g.Shape) {
     case 2: return {length:tau*g.Bend,r:1,x:1/g.Bend,y:0,twist:0};
-    case 4: return {length:3*tau,r:1,x:Math.cos(Math.PI*s),y:0,twist:0};
+    case 4: return {length:3*tau,r:1,x:Math.cos((g.Turns ?? 1)*Math.PI*s),y:0,twist:0};
     case 6: {
       const [p,q]=knots[g.Knot], path=knotPaths[g.Knot];
       const angle=tau*q*parameter(path.inverse,s);
@@ -65,7 +65,7 @@ export function surfaceMetric(g:MetricSettings,w:number,h:number,data=new Float3
       const col=columns[i];
       let a=dx*(1+col.x*cos+col.y*sin), c=tau*col.r*dy;
       if(g.Shape===4) {
-        a=dx*Math.sqrt((3+offset*col.x)**2+.25*offset*offset)/3;
+        a=dx*Math.sqrt((3+offset*col.x)**2+(.5*(g.Turns ?? 1)*offset)**2)/3;
         c=2*dy;
       }
       const b=dx*col.twist;
@@ -97,7 +97,7 @@ export function chartMetric(g:MetricSettings) {
   return (s:number,t:number):[number,number,number] => {
     const col=column(g,(((s%1)+1)%1)/g.along), L=col.length/g.along;
     if(g.Shape===4) {
-      const o=2*t-1, a=L*Math.sqrt((3+o*col.x)**2+.25*o*o)/3;
+      const o=2*t-1, a=L*Math.sqrt((3+o*col.x)**2+(.5*(g.Turns ?? 1)*o)**2)/3;
       return [a*a,0,4];
     }
     const angle=tau*t, a=L*(1+col.x*Math.cos(angle)+col.y*Math.sin(angle)), b=L*col.twist, c=tau*col.r;

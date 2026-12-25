@@ -16,6 +16,7 @@ body{--studio-h:min(var(--studio-base),calc(100vh - 160px))}
 [hidden]{display:none!important}
 html,body{height:100%;margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 Inter,system-ui,sans-serif;overflow:hidden}
 #view,#viewgpu{position:fixed;inset:0;width:100%;height:100%;display:block}#viewgpu{pointer-events:none}
+#view.draggable{cursor:grab;touch-action:pinch-zoom;user-select:none}#view.dragging{cursor:grabbing}
 #view.framed,#viewgpu.framed{outline:1px solid var(--line)}
 button,select,input{font:inherit;color:inherit}
 button{background:rgba(255,255,255,.08);border:1px solid var(--line);border-radius:10px;padding:9px 14px;min-height:40px;cursor:pointer}
@@ -72,11 +73,6 @@ input[type=range]{width:100%;accent-color:var(--acc);height:28px}
 .chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}.chips button{min-height:30px;padding:4px 9px;font-size:12px;border-radius:999px}
 .sub2{font-size:11.5px;color:var(--dim);margin:10px 0 2px}
 #bgSec input[type=color]{grid-column:span 2;width:100%;height:28px;padding:2px;box-sizing:border-box;background:none;border:1px solid var(--line);border-radius:4px;cursor:pointer}
-#geoBands summary{cursor:pointer;font-size:12px;padding:6px 0}
-#geoRoutes .row{grid-template-columns:60px minmax(0,1fr) 68px}
-#geoRoutes select,#geoRoutes input{width:100%;min-width:0;box-sizing:border-box}
-#geoRoutes input{background:transparent;color:inherit;border:1px solid var(--line);border-radius:4px;padding:4px}
-#geoRoutes input:disabled{opacity:.35}
 .seg{display:grid;grid-template-columns:1fr 1fr;gap:0;border:1px solid var(--line);border-radius:10px;overflow:hidden;margin:2px 0 6px}
 .seg button{border:0;border-radius:0;min-height:34px;padding:6px 8px;font-size:12.5px;background:transparent;color:var(--dim)}
 .seg button+button{border-left:1px solid var(--line)}
@@ -293,12 +289,14 @@ body:not([data-kin=gs]) .kgs,body:not([data-kin=bru]) .kbru{display:none}
       <div class="sub2 groupTitle">Geometry</div>
       <div class="row"><label for="geoShape">Surface</label><select id="geoShape" style="grid-column:span 2"><option value="0">Flat</option><option value="1">Cylinder</option><option value="2">Torus</option><option value="3">Sphere</option><option value="4">Möbius strip</option><option value="5">Klein bottle</option><option value="6">Torus knot</option></select></div>
       <div class="row"><label for="geoCamera">Camera</label><select id="geoCamera" style="grid-column:span 2"><option value="0">Interior</option><option value="1">Exterior</option></select></div>
+      <div class="row"><label for="geoAim">Facing</label><select id="geoAim" style="grid-column:span 2"><option value="0">Along the path</option><option value="1">Center of the loop</option><option value="2">Free look</option></select></div>
       <div class="row"><label for="geoSpeed">Speed</label><input type="range" id="geoSpeed" min="-90" max="90" step="1" value="9"><output id="geoSpeedv"></output></div>
-      <div class="row"><label for="geoTravel">Path offset</label><input type="range" id="geoTravel" min="-360" max="360" step="1" value="0"><output id="geoTravelv"></output></div>
+      <div class="row"><label for="geoTravel">Path offset</label><input type="range" id="geoTravel" min="-360" max="360" step="0.5" value="0"><output id="geoTravelv"></output></div>
       <div class="row"><label for="geoFov">Field of view</label><input type="range" id="geoFov" min="35" max="125" step="1" value="75"><output id="geoFovv"></output></div>
       <div class="row"><label for="geoRoll">Roll</label><input type="range" id="geoRoll" min="-180" max="180" step="1" value="0"><output id="geoRollv"></output></div>
       <div class="row"><label for="geoBend">Bend radius</label><input type="range" id="geoBend" min="1.5" max="9" step="0.1" value="3"><output id="geoBendv"></output></div>
       <div class="row"><label for="geoKnot">Knot</label><select id="geoKnot" style="grid-column:span 2"><option value="0">Trefoil (2, 3)</option><option value="1">Cinquefoil (2, 5)</option><option value="2">Torus (3, 4)</option><option value="3">Torus (3, 5)</option></select></div>
+      <div class="row"><label for="geoTurns">Half twists</label><select id="geoTurns" style="grid-column:span 2"><option value="1">1</option><option value="3">3</option><option value="5">5</option></select></div>
       <div class="row"><label for="geoTiles">Along path</label><input type="range" id="geoTiles" min="1" max="20" step="1" value="1"><output id="geoTilesv"></output></div>
       <div class="row"><label for="geoAcross">Around tube</label><input type="range" id="geoAcross" min="1" max="8" step="1" value="1"><output id="geoAcrossv"></output></div>
       <div class="row"><label for="geoRadius">Tube radius</label><input type="range" id="geoRadius" min="0.15" max="0.8" step="0.01" value="0.46"><output id="geoRadiusv"></output></div>
@@ -308,24 +306,25 @@ body:not([data-kin=gs]) .kgs,body:not([data-kin=bru]) .kbru{display:none}
       <div class="row"><label for="geoDisplace">Displacement</label><input type="range" id="geoDisplace" min="-0.9" max="0.9" step="0.01" value="0"><output id="geoDisplacev"></output></div>
       <div class="row"><label for="geoSoft">Smoothing</label><input type="range" id="geoSoft" min="0" max="3" step="0.1" value="1.2"><output id="geoSoftv"></output></div>
       <div class="row"><label for="geoBC">Boundaries</label><select id="geoBC" style="grid-column:span 2"><option value="1">Match surface</option><option value="0">Periodic + mirrored view</option></select></div>
-      <div class="row"><label for="geoTilt">Orbit tilt</label><input type="range" id="geoTilt" min="-90" max="90" step="1" value="32"><output id="geoTiltv"></output></div>
+      <div class="row"><label for="geoLookX">Look sideways</label><input type="range" id="geoLookX" min="-180" max="180" step="0.5" value="0"><output id="geoLookXv"></output></div>
+      <div class="row"><label for="geoLookY">Look up / down</label><input type="range" id="geoLookY" min="-90" max="90" step="0.5" value="0"><output id="geoLookYv"></output></div>
+      <div class="row"><label for="geoTilt">Orbit tilt</label><input type="range" id="geoTilt" min="-90" max="90" step="0.5" value="32"><output id="geoTiltv"></output></div>
       <div class="row"><label for="geoDistance">Distance</label><input type="range" id="geoDistance" min="0.65" max="2" step="0.01" value="1"><output id="geoDistancev"></output></div>
-      <details id="geoBands" hidden>
-        <summary>Geometry by audio band</summary>
-        <label><input type="checkbox" id="geoAudio" checked> Enable band modulation</label>
-        <div class="sub2">Choose a destination and its signed offset at full level. Offsets add together before kick envelopes.</div>
-        <div id="geoRoutes"></div>
-      </details>
       <div id="geoNote" class="hint">3D surfaces require WebGPU.</div>
       <div id="bgSec" hidden>
         <div class="sub2 groupTitle">Background</div>
-        <div class="row"><label for="bgKind">Behind shape</label><select id="bgKind" style="grid-column:span 2"><option value="0">Black</option><option value="1">Solid color</option><option value="2">Gradient</option><option value="3">Radial gradient</option><option value="4">Live pattern</option></select></div>
+        <div class="row"><label for="bgKind">Behind shape</label><select id="bgKind" style="grid-column:span 2"><option value="0">Black</option><option value="1">Solid color</option><option value="2">Gradient</option><option value="3">Radial gradient</option><option value="4">Live pattern</option><option value="5">Deep space</option><option value="6">Water caustics</option><option value="7">Wave interference</option></select></div>
+        <label class="chk"><input type="checkbox" id="bgPal"> Use the palette's colors</label>
         <div class="row"><label for="bgColor">Color</label><input type="color" id="bgColor" value="#3b1c6b"></div>
         <div class="row"><label for="bgColor2">Second color</label><input type="color" id="bgColor2" value="#06121f"></div>
         <div class="row"><label for="bgAngle">Gradient angle</label><input type="range" id="bgAngle" min="0" max="360" step="5" value="0"><output id="bgAnglev"></output></div>
         <div class="row"><label for="bgSize">Pattern size</label><input type="range" id="bgSize" min="-2" max="3" step="0.05" value="0"><output id="bgSizev"></output></div>
+        <div class="row"><label for="bgSpeed">Drift speed</label><input type="range" id="bgSpeed" min="0" max="4" step="0.05" value="1"><output id="bgSpeedv"></output></div>
+        <div class="row"><label for="bgWaves">Plane waves</label><input type="range" id="bgWaves" min="2" max="9" step="1" value="7"><output id="bgWavesv"></output></div>
         <div class="row"><label for="bgBlur">Pattern blur</label><input type="range" id="bgBlur" min="0" max="1" step="0.05" value="0.5"><output id="bgBlurv"></output></div>
         <div class="row"><label for="bgLight">Brightness</label><input type="range" id="bgLight" min="0" max="2" step="0.05" value="1"><output id="bgLightv"></output></div>
+        <div class="row" title="How much Liquid chrome and Obsidian mirror the background"><label for="bgReflect">Reflection</label><input type="range" id="bgReflect" min="0" max="1" step="0.05" value="0"><output id="bgReflectv"></output></div>
+        <label class="chk" title="Pinch, bulge, twist, rotate, spin and camera roll. Mirrors always apply."><input type="checkbox" id="bgLens"> Lens effects move the background</label>
       </div>
       <div class="gsonly" id="domainControls">
         <div class="sub2 groupTitle">Simulation domain</div>
@@ -719,6 +718,7 @@ body.rec #recMask{outline-color:#e0453a}
   <button id="pick">Song…</button>
   <button id="studioBtn" aria-pressed="false" title="Studio: the song's kicks and automation lanes (S)">Studio</button>
   <span class="recg"><button id="rec" aria-pressed="false" title="Record the picture and the audio (E)">● Rec</button><button id="recOpt" aria-label="Recording options" aria-haspopup="dialog" aria-expanded="false" title="Recording options">▾</button></span>
+  <button id="clipBtn" aria-pressed="false" title="Pick a stretch of the song and export it as a video clip">Clip</button>
   <div class="meta"><div id="track">No song loaded</div><div id="time"></div><div id="status">Pick a song, play the demo, or drop an audio file anywhere.</div></div>
   <div id="timeline">
     <svg id="wave" aria-hidden="true">
@@ -730,6 +730,7 @@ body.rec #recMask{outline-color:#e0453a}
       <rect id="cursorWave" width="2" height="100%" fill="white"/>
     </svg>
     <input type="range" id="seek" min="0" max="1" step="0.0005" value="0" aria-label="Seek">
+    <div id="clipLane" hidden><i></i><div id="clipSel" tabindex="0" role="group" aria-label="Clip"><b data-edge="0"></b><b data-edge="1"></b></div><i></i></div>
   </div>
   <span id="dot" title="Onset"></span><span id="fps"></span>
   <input type="file" id="file" accept="audio/*" hidden>
@@ -884,6 +885,17 @@ body.rec #recMask{outline-color:#e0453a}
     <button id="stAdd" title="Add another lane">+ Add lane</button>
     <p id="stEmpty" class="st-dim">Choose a parameter, then click its lane to draw a curve. Use <b>Options</b> to follow the music.</p>
   </div>
+</section>
+<section id="clipBar" aria-label="Export a clip" hidden>
+  <div class="seg" id="clipShape" role="radiogroup" aria-label="Shape"><button role="radio" data-s="9:16">9:16</button><button role="radio" data-s="4:5">4:5</button><button role="radio" data-s="1:1">1:1</button><button role="radio" data-s="16:9">16:9</button></div>
+  <label>Length <select id="clipLen"><option value="10">10 s</option><option value="15">15 s</option><option value="20">20 s</option><option value="30">30 s</option><option value="60">60 s</option><option value="0">Custom</option></select></label>
+  <button id="clipFind" title="Move the clip to a drop, starting a little before it. Press again for the next one.">Find a drop</button>
+  <label class="chk" title="Start and end on bar lines, so the clip loops in time. Hold Alt while dragging to place it freely."><input type="checkbox" id="clipSnap"> Snap to bars</label>
+  <label class="chk" title="Play the clip over and over"><input type="checkbox" id="clipLoop"> Loop</label>
+  <output id="clipInfo"></output>
+  <label>For <select id="clipFor"><option value="post">Instagram, 30 fps</option><option value="post60">Instagram, 60 fps</option><option value="edit">Editing (large file)</option><option value="draft">Quick draft</option></select></label>
+  <button id="clipExport" class="pri">Export clip</button>
+  <button id="clipClose" aria-label="Close" title="Close">×</button>
 </section>
 <div id="recMenu" role="dialog" aria-label="Recording options" hidden>
   <div class="rm-h">Frame</div>
@@ -1218,7 +1230,6 @@ body:not(.mfg,.cla) #reactionSlot .row{display:block;position:absolute;inset:aut
 #panel .waveHelp:is(:hover,:focus-visible){color:var(--acc)}
 #panel .waveHint{width:min(250px,calc(100vw - 12px));padding:8px 10px;line-height:1.45}
 #panel #fkh{margin:0;padding:0;border:0;background:none}
-#panel #geoBands summary{font-size:13px;font-weight:600}
 #panel .opt>.sec-body{border:0;margin:0 0 8px;padding:0 0 0 24px}
 #panel .opt>.sec-h,#panel .chk{gap:6px;margin:5px 0}
 #panel .opt>.sec-h .sec-t{min-height:28px}
@@ -1283,7 +1294,6 @@ body.contour.studio #panel .row{min-height:25px;margin:3px 0;gap:5px;grid-templa
 body.contour.studio #panel .row.sw{grid-template-columns:var(--cb-s) 78px minmax(0,1fr) 42px}
 body.contour.studio #panel .row.sw.wide{grid-template-columns:var(--cb-s) 90px minmax(0,1fr) 42px}
 body.contour.studio #panel .row.btn button{grid-column:2/-1;justify-self:end}
-body.contour.studio #panel #geoRoutes .row{grid-template-columns:55px minmax(0,1fr) 57px}
 body.contour.studio #panel #gains .row{margin:5px 0;row-gap:0}
 body.contour.studio #panel .opt>.sec-body{padding-left:12px}
 body.contour.studio #panel :is(.chk,.opt>.sec-h){min-height:24px;margin:3px 0}
@@ -1420,6 +1430,34 @@ body.contour #liveSlots input.modded{background:linear-gradient(transparent 6px,
 #modPop .mpAll{display:flex;flex-wrap:wrap;gap:5px;align-items:center;border-top:1px solid var(--line);margin-top:10px;padding-top:8px;color:var(--dim)}
 #modPop .mpAll label{display:flex;align-items:center;gap:4px;width:100%}
 #modPop .mpAll button{min-height:22px;padding:1px 7px;font-size:11px}
+</style>
+<style>
+/* Clip export (src/clip.ts): a row above the transport, and the clip as a window on the song's waveform. */
+#clipBar{position:fixed;z-index:9;left:14px;right:14px;bottom:96px;display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;padding:8px 14px;background:var(--strip);border:1px solid var(--line);font-size:12px;color:var(--dim)}
+#clipBar[hidden],body:is(.bare,.vj) #clipBar{display:none}
+#clipBar .seg{display:flex;margin:0}
+#clipBar label{display:flex;align-items:center;gap:6px;white-space:nowrap}
+#clipBar input{margin:0}
+#clipBar :is(button,select){min-height:28px;padding:3px 9px;font-size:12px;white-space:nowrap}
+#clipInfo{margin-left:auto;color:var(--ink);font:12px Consolas,monospace;white-space:nowrap}
+#clipClose{background:none!important;border:0!important}
+body.contour #bar #clipBtn[aria-pressed=true]{background:#363041;color:var(--ink);box-shadow:inset 0 -2px var(--acc)}
+body.contour.clip{--clip:48px;--bottom:116px}
+body.contour.clip #bar{height:calc(var(--bottom) - var(--clip))}
+body.contour #clipBar{left:0;right:0;bottom:calc(var(--bottom) - var(--clip));height:var(--clip);box-sizing:border-box;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;border-width:1px 0 0}
+body.contour #clipBar>*{flex:none}
+body.clip :is(#view,#viewgpu){object-fit:contain!important;background:#000}
+#timeline #clipLane{position:absolute;inset:0 calc(var(--th-w)/2);display:flex;overflow:hidden;cursor:pointer;touch-action:none}
+#timeline #clipLane[hidden]{display:none}
+#clipLane>i{flex:none;background:rgba(8,9,11,.62)}
+#clipLane>i:last-child{flex:1}
+#clipSel{position:relative;flex:none;box-sizing:border-box;cursor:grab;outline:1px solid #ffd678;outline-offset:-1px;background:rgba(255,214,120,.1)}
+#clipSel:active{cursor:grabbing}
+#clipSel:focus-visible{outline-width:2px}
+#clipSel b{position:absolute;top:0;bottom:0;width:7px;cursor:ew-resize;background:linear-gradient(#ffd678,#ffd678) center/3px 100% no-repeat}
+#clipSel b:first-child{left:-2px}#clipSel b:last-child{right:-2px}
+@media(max-height:700px){body.contour.clip{--bottom:104px}}
+@media(max-width:1350px){body.contour #clipBar{gap:6px 9px;padding-inline:9px}}
 </style>
 <div id="modPop" role="dialog" hidden></div>
 <script>

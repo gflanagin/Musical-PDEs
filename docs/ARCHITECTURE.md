@@ -55,8 +55,10 @@ src/vj.ts          VJ overlay and pop-out window
 src/rec.ts         video recording (live take): canvas crop + audio tap → MediaRecorder
 src/trails.ts      feedback trails: fading, turning, growing copies of older frames, drawn after the lens
 src/fx.ts          picture effects: flow warp, color split, edge lines, color grading, drawn between the lens and the trails
-src/backdrop.ts    background behind a 3D surface: colors, gradients or the flat live picture (WebGPU)
+src/scenery.ts     WGSL of the backgrounds behind a 3D surface, and the ray mesh of the water caustics
+src/backdrop.ts    background behind a 3D surface: its passes and parameters (WebGPU)
 src/lens.ts        view lens: mirrors, kaleidoscope, rotate/spin, twist, bulge as a last screen pass
+src/drag.ts        dragging and scrolling on a 3D surface: moves the camera sliders
 src/lab.ts         hidden Stirred comparison harness, timed recording and offline frame capture
 src/kickcapture.ts Band-filtered waveform, centered RMS and simplified capture points
 src/kickcaptureui.ts Reference audio selection, decoding, overlays and capture controls
@@ -74,6 +76,8 @@ src/kickpresets.ts  Built-in multi-parameter kick presets
 src/kickbank.ts    Type management, kick selection and assignment
 src/studio.ts      Studio: per-song automation lanes and the editable kick track; panel settings snapshot
 src/render.ts      HD render: fixed-step offline re-simulation of the song, WebCodecs encode, seeded
+src/clip.ts        clip export: a stretch chosen on the waveform, previewed in its own shape, exported in one step
+src/clipmath.ts    clip lengths on bar lines and the drop finder; no DOM, Node-testable
 src/mp4.ts         MP4 muxer (H.264 + AAC, samples streamed, moov last); no DOM, Node-testable
 src/guide.ts       the user guide in the app: docs/USER_GUIDE.md as pages (##) and tabs (###), opened at the
                    running mode and reaction (matched by heading), with that model's equations
@@ -315,8 +319,14 @@ canvas. The history restarts when trails are switched on, on a resize, and at th
 **Background** (`src/backdrop.ts`, WebGPU, 3D surfaces only). The surface pass writes premultiplied color with alpha α: 1 on the shape, 0 beside it, and
 the distance fade in between inside a tube. The lens and the trails (the same max, on all four channels) keep α. When a background B is chosen they draw into an
 RGBA8 texture F instead of the canvas, and a last pass shows F + (1 − α)B. B is evaluated at the lens's source point (`lensPoint`, shared with the lens pass), so it
-is mirrored, twisted and turned with the shape. The live pattern samples the surface's own G-buffer as a flat repeating chart with square cells
-(`StirGPU.chart`), lit like the flat view; its blur is a mip level read through a cubic B-spline, with σ in short screen edges, up to the last mip level.
+is mirrored with the shape. Bulge, twist, rotation and camera roll are left out unless `bgLens` is on (`behind` in `src/lens.ts`). The live pattern samples the surface's own G-buffer as a flat repeating chart with square cells
+(`StirGPU.chartTile`), lit like the flat view; its blur is a mip level read through a cubic B-spline, with σ in short screen edges, up to the last mip level.
+Except for colors and gradients, B turns with the camera (`src/orbit.ts`): every frame the change of the camera's axes since the last one slides and turns the
+background's plane by what it does to a point infinitely far ahead. Sliding by f·tan of the angle, f the focal length, is exact at the middle of the view.
+What B can be is the WGSL function `scenery(q, w)` in `src/scenery.ts`, with its parameters in a second uniform (`BACK`, binding 7). The surface pass has a second version of its shader with the same function, used only while Reflection is above 0:
+with Liquid chrome or Obsidian it evaluates B along the reflected ray and mixes it into the studio light (`mirrored`). Deep space and the plane waves are functions of the point and
+the background's own clock. The caustics are drawn once a frame into a repeating 1024² r16float tile: a mesh of rays, moved by the gradient of the water's height, with its area ratio
+as brightness, blended additively.
 
 ## Slider modulation
 
@@ -391,6 +401,20 @@ frame, so the file has an exact frame rate and any size, whatever the GPU manage
   '2048', `flow` 512, `smooth` true, `look` null, `seed` 1, `bitrate` 40e6, `audioBitrate` 256000,
   `encode` true, `hashes` (frames whose chemistry hash goes into the log).
 
+## Clip export
+
+`src/clip.ts` (the **Clip** button) chooses a stretch of the song and hands it to `render.save`.
+
+- **Shape.** `shape.aspect` (`src/ui.ts`) makes `resize()` size both canvases to the clip's aspect, so every mode frames the
+  picture as the export will. The page shows them with `object-fit: contain`. VJ mode closes the clip row.
+- **Loop.** `audio.setRange([from, to])` repeats the stretch with the source's own loop points. It applies only when playback is
+  inside it, so clicking elsewhere on the waveform plays on normally.
+- **Bars.** Starts, ends and lengths follow Studio's beat grid (`hooks.grid`). `findDrops` compares the low end over the 8 s after and before each moment.
+- **Export.** The chemistry and flow grids are the ones in use, since the chemistry grid sets the size of the pattern. 30 fps files take two
+  simulation steps per frame (`steps`), so they move like the 60 fps picture. `from` and `to` are rounded to frames. Files up to 0.9 GB
+  stay in memory and are saved without asking; larger ones ask where to go first.
+- **Without WebGPU** it plays the stretch once and records it (`rec.begin({ span })`).
+
 ## Persistent state
 
 Everything is stored in `localStorage`:
@@ -411,6 +435,7 @@ Everything is stored in `localStorage`:
 | `stp.studioSnap.v1` | Studio's Snap setting |
 | `stp.studioSize.v1` | Heights of Studio (with and without the kick editor) and of the song and kick rows; whether a selected point shows its value |
 | `stp.studioIdle.v1` | Studio's Pause with song setting (on by default) |
+| `stp.clip.v1` | clip shape, length, file type, snap and loop, and the clip per song |
 | `stp.render.v1` | Render HD dialog choices, and the range per song |
 
 **Scenes** (`src/scenes.ts`) go through the same snapshot as Studio files (`applySettings` in `src/studio.ts`): the

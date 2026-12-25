@@ -36,7 +36,7 @@ export const vj = (() => {
     lnFb: 'Trail amount', lnFbLen: 'Trail time', lnFbRot: 'Trail turn', lnFbZoom: 'Trail growth',
     lnWarp: 'Flow warp', lnSplit: 'Color split', lnEdge: 'Edge lines', lnEdgeFill: 'Edge fill',
     lnGradeBri: 'Brightness', lnGradeCon: 'Contrast', lnGradeSat: 'Saturation', lnGradeWarm: 'Warmth',
-    bgKind: 'Background', bgAngle: 'Backgr. angle', bgSize: 'Backgr. size', bgBlur: 'Backgr. blur', bgLight: 'Background',
+    bgKind: 'Background', bgAngle: 'Backgr. angle', bgSize: 'Backgr. size', bgBlur: 'Backgr. blur', bgLight: 'Background', bgSpeed: 'Backgr. speed', bgWaves: 'Plane waves', bgReflect: 'Reflection',
     'pair:0': 'Sub + bass', 'pair:1': 'Low-mid + mid', 'pair:2': 'Pres. + air' };
   BAND_NAMES.forEach((n, i) => (NAME['g' + i] = n[0].toUpperCase() + n.slice(1)));
   const TOG = { flowPulse: 'Flow pulse', pulse: 'React. pulse', waves: 'Shockwaves', guard: 'Fill limiter', btop: 'Top bands',
